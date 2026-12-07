@@ -1,0 +1,634 @@
+# Voice Companion for Agents
+
+Voice Companion reads your coding agent aloud on your Mac, so a long task does
+not tie you to the screen. Hear the agent's own words as it works, hear one line
+when it finishes or needs you, or hear a short spoken version of each answer. It
+works with Claude Code, in the terminal, the desktop app and the VS Code
+extension.
+
+[![The demo: a reply as written, next to what is heard](docs/demo/poster.png)](docs/demo/voice-companion-demo.mp4)
+
+The demo is 27 seconds long and has sound: a reply as Claude wrote it, next to
+what you hear at the default rung. If no player shows above, open
+[the video file](docs/demo/voice-companion-demo.mp4).
+
+```text
+written   The fix is in the session file (`src/auth/session.py`). It took 350ms, down from 1.2s.
+spoken    The fix is in the session file. It took 350 milliseconds, down from 1.2 seconds.
+```
+
+## Why Voice Companion
+
+- **Free.** MIT license. No account, no API key, no subscription, and no limit
+  on how long it talks.
+- **The agent's exact words.** With Brief off you hear what the agent wrote, made
+  speakable by fixed rules. No second model retells it.
+- **Voices that stay on your Mac.** The voices macOS has, Siri voices included,
+  or Kokoro, an open neural voice. Your text never goes to a speech service.
+- **Any model inside Claude Code.** It hooks into Claude Code, not into a model,
+  so a session that runs DeepSeek, or any other model Claude Code is set up with,
+  is read the same way.
+
+## Install
+
+You need macOS, Python 3.8 or newer (the one that comes with the Xcode Command
+Line Tools is enough: `xcode-select --install`; without Python, a session says so
+once), and Claude Code on the same Mac:
+a cloud session runs on another machine and cannot play sound on yours. Codex and
+Gemini CLI are planned; [docs/architecture.md](docs/architecture.md) shows where
+another agent's adapter goes.
+
+In Claude Code:
+
+```text
+/plugin install voice-companion --marketplace BeardBourne/voice-companion-for-agents
+```
+
+or from a terminal:
+
+```sh
+claude plugin install voice-companion --marketplace BeardBourne/voice-companion-for-agents
+```
+
+Then start a new session, or type `/reload-plugins` in one that is already
+open. The next reply is read aloud, and the first time you hear the voice it says
+once how to stop a reading and how to change what is read. On Claude Code older than
+2.1.275, add the marketplace first:
+
+```text
+/plugin marketplace add BeardBourne/voice-companion-for-agents
+/plugin install voice-companion@voice-companion
+```
+
+Two optional steps:
+
+- **Siri voices and the media keys.** `/vc setup`, once. Both need PyObjC, which
+  macOS does not include; setup makes a private Python environment in
+  `~/.voice-companion/venv` and downloads it, about 17 MB. `/vc setup --remove`
+  deletes it. Without it Voice Companion works with the other system voices and
+  without the media keys.
+- **A neural voice.** `/vc setup kokoro` installs
+  [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), an open voice that runs on
+  your Mac: about 500 MB with 54 voices, on Apple silicon with macOS 14 or newer.
+  English is then read by Emma; `/vc voice kokoro` lists the others, and
+  `/vc voice auto` goes back to your Mac's voices. It reads English, Spanish,
+  French, Italian, Portuguese and Hindi; other languages keep your Mac's voices.
+  `/vc setup kokoro --remove` deletes it, and the engine's
+  [docs/engines.md](https://github.com/BeardBourne/voice-companion-engine/blob/main/docs/engines.md)
+  says what it installs.
+
+The speech engine behind all this is a separate project,
+[voice-companion-engine](https://github.com/BeardBourne/voice-companion-engine).
+The plugin carries a copy of it, so installing the plugin is enough.
+
+## What you hear
+
+One ladder says how much of a turn you hear. `/vc more` and `/vc less` move one
+rung, and `/vc` shows where you are. Pick the rung that fits where you are, and
+change it whenever you like.
+
+| Rung | For | What you hear |
+|---|---|---|
+| `ping` | being away from the screen | the first paragraph when a turn ends, and one line when something waits for you |
+| `final` | listening along now and then | the final reply |
+| `updates` (the default) | listening along, with the screen in view | the final reply, and the updates the agent writes between tool calls |
+| `steps` | following every move | all that, and the steps the agent takes: true verbose |
+
+No rung asks a model for anything, and the agent is told nothing. `/vc brief` is a
+switch on top of the ladder: while it is on, the final reply you hear is a short
+spoken version the agent writes of it, which costs one short extra exchange with
+the agent per turn. At `ping` it waits, because a ping asks the agent for nothing.
+And you can turn on [Confirm](#confirm), which checks what you dictated before
+the agent acts on it.
+
+### The agent's own words
+
+The agent's own text is read as it wrote it, through the rules below, and the
+conversation is what it would be without the plugin.
+
+- **The final reply** is read whole, with no length cap; the keys skip and stop
+  it. A reply that takes a minute or more to read says so first ("Final reply,
+  about two minutes.") and, the first three times, adds "Press next twice to skip."
+  A question in the desktop app's next-step box follows it, with the choices of
+  its reply buttons (see [What waits for you](#what-waits-for-you)).
+- **Updates** are what the agent writes before it runs a tool, all of it. A final
+  reply drops updates that still wait.
+- **Labels** say where you are: "Update." opens a run of updates, and "Final
+  reply." opens a final reply that follows updates. They are said quieter and
+  faster than the text, and a key never stops on one.
+
+### Ping
+
+When a turn ends you hear a short ping: who replied, the first paragraph of the
+reply, and the question the reply ends on, if it asks one.
+
+```text
+Voice companion engine replied: the stream bug is fixed. All tests pass. Question: push it now?
+```
+
+The first sentence is always said, and the whole sentences after it in its
+paragraph while the ping stays within about 50 words of it. A question at the end
+comes with the sentences of its own paragraph that lead up to it, within the same
+bound, so that "Want it?" says what it offers: "I can also write a short guide.
+Question: Want it?". A question that is a paragraph of its own is said alone.
+
+The name is the session's title, the one Claude Code shows (the name you gave it,
+or the title Claude Code made for it), or its folder's name read as words. A turn
+that ends on an error, such as a rate limit, says so: "Voice companion engine
+stopped on an error." No update or step is read. Play, with nothing playing, reads
+the whole reply that the last ping announced, with its question and the choices of
+the reply buttons under it. The ping itself leaves the choices out: it is a short
+reading between other readings, and they matter once you answer.
+
+### Brief
+
+The agent works as usual, and its reply stays on screen as it wrote it. When the
+turn ends, Voice Companion asks the agent once for a spoken version: a few plain
+sentences with no code, paths or lists, ending on one clear question when you must
+decide something. That is what you hear, a few seconds after the reply. It counts
+as a final reply, so Previous and Next reach it. Updates and steps are read as the
+ladder says.
+
+- The Stop hook goes on with the turn once, and the agent hands its spoken version
+  to a small speak tool and writes nothing else: one short exchange per turn stays
+  in the conversation. The plugin allows that one call and changes none of your
+  settings. The model has to call the tool when asked.
+- A turn with no spoken version is read as written. A session connects its tool
+  servers when it starts, so one that was open before the install has no speak
+  tool: after two such turns in a row the voice says so once and reads replies as
+  written; start a new session, or type `/vc brief on` to try again.
+- A reply that is already a few plain sentences, and a reply in plan mode, are
+  read as written, with nothing asked.
+- When the turn ends on a question in the desktop app's next-step box with reply
+  buttons, the agent is asked to end its spoken version on that question and say
+  the buttons' choices in their own words. If it leaves them out, a line of them
+  follows the spoken version at once, with nothing said between the two, also when
+  the turn ends on an error after it (see below).
+
+### What waits for you
+
+On every rung, each thing that waits for you is one line, said at once and in
+full: "Approval needed: stop the old controller." for a permission, "Question:
+Which name?" for a question (its options stay on the screen), "A plan waits for
+approval." for a plan. Such a line cuts an update or a step that is playing, after
+the sentence being said, and waits for a final reply to finish. The update that led
+up to the wait is not read after it, so the wait is the last thing you hear. No
+setting turns prompt lines off.
+
+The desktop app's next-step box can end a turn with a question and reply buttons
+under it. That question blocks nothing, so it is read after the reply, unless the
+reply asks it itself, and the buttons follow it, so you hear what a click would
+answer without looking:
+
+```text
+Question: Should the voice read the button choices aloud? Choices: yes read them, or not now.
+```
+
+The choices are the buttons' words as the agent wrote them, the last after "or". A
+comma inside one, or another mark the voice would say as a pause, is left out, so
+that each choice sounds like one; words in brackets are said without the brackets.
+A button that runs an action of the app, such as commit, is not said, and neither
+is a single reply button, which would sound like the only answer, a button with
+nothing to say, such as an emoji, nor buttons that would sound the same. Nor are
+buttons that the voice has said already, in the reply or its question: what counts
+is what you hear, so buttons written only in a table, a code block or a path, which
+the voice leaves out or says as "this", are still said. With Brief on the agent
+says them in its spoken version, or the line follows that at once; a ping stays
+short, and Play reads them after the reply's question.
+
+### Steps
+
+At the rung of steps you hear what the agent is doing the moment it starts, a
+little quieter than its text, at the same speed: "Running the tests." (the agent's own
+description of a command), "Checking the queue rules." (the step of its task list
+that began), "Reading.", "Editing.", "Searching the web for" and the query, "A
+helper starts: explore the auth module.", "Finished.", "Failed.", "Still
+working." after twenty quiet seconds (not after you stop a turn with Esc), and a
+short, quiet sound when your message arrives. A step is said only when nothing more
+important is playing and never waits: the newest wins, and the same words twice in
+a row are said once. Only the main agent's steps are said. The full list is in
+[docs/replies.md](docs/replies.md#steps). "Finished.", "Failed." and "Still
+working." are on trial and may go.
+
+The steps of a task list come from Claude Code's task tools, which are on by
+default only for some Claude models. Other models, such as DeepSeek in the command
+line and in VS Code, need them turned on: set `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in
+the environment Claude Code starts in, or in the `env` of your Claude Code
+settings; `/vc more` reminds you when it reaches the steps in a session that has
+not. The desktop app's own task list is read without it.
+
+### How code is read
+
+Code is not read out character by character.
+
+| Written | Spoken |
+|---|---|
+| `` `make test` `` | make test |
+| `` `now_playing_title` `` | now playing title |
+| `` `src/auth/session.py` `` | this |
+| `https://github.com/vitest-dev/vitest/releases` | this |
+| the session file (`` `src/auth/session.py` ``) | the session file |
+| a code block after a sentence that introduces it | the sentence, then "Code on screen."; the code is skipped |
+| a table that no sentence introduced | nothing: it is skipped |
+
+A literal in code marks is read when it is plain words or a number; anything else
+is "this", and several in a row are "these". A literal in brackets is not read.
+The rules are the engine's; its
+[rulebook](https://github.com/BeardBourne/voice-companion-engine/blob/main/docs/rulebook.md)
+lists every kind, and [docs/replies.md](docs/replies.md) says how a reply is
+picked out of a session.
+
+### While you speak
+
+Speech stops while a program records from your default microphone, as in a call
+or the macOS dictation: what plays or is paused ends, what waits is dropped, and
+nothing new is read until about a second after the microphone is free. A final
+reply that came meanwhile is in the list, so Previous or Next reads it from its
+start. No hold lasts longer than ten minutes, and there is no switch for it.
+
+## Keys and commands
+
+Type these in Claude Code. They run at once, without a model turn; only `setup`,
+which takes longer, runs as a normal turn. Capitals and a full stop at the end do
+not matter, so a dictated "/vc Less." works, and so does `vc` and one command
+without the slash, such as `vc help`. A word that is no command, or a command with
+words it does not take, gets one line that points to `/vc help`.
+
+| Command | What it does |
+|---|---|
+| `/vc` | Show the state: what is read, and what is happening now. It says nothing aloud |
+| `/vc help` | This list, and the media keys |
+| `/vc more`, `/vc less` | Hear more or less of a turn: ping, the final reply, the updates, the steps; while the voice is off, this turns it on |
+| `/vc brief` | Turn Brief on or off: the agent's short spoken version of each final reply |
+| `/vc confirm` | Turn Confirm on or off |
+| `/vc on`, `/vc off` | The master switch. The first `/vc off` suggests Ping |
+| `/vc here` | The voice moves to this session and stays there, whatever you do elsewhere, with no turn of the agent |
+| `/vc free` | The voice follows you again: a message or an answer in a session brings it there |
+| `/vc play`, `/vc pause`, `/vc stop` | Control the current reading; `stop` ends it and drops what waits, as a double press of the play/pause key does. While the voice is off, these and the two below say so |
+| `/vc previous`, `/vc next` | What the keys below do, for a key of your own |
+| `/vc voice [NAME]` | Use a voice; without a name, the voice each language gets |
+| `/vc speed [NUMBER]` | How fast it speaks, in words a minute |
+| `/vc say TEXT` | Read any text aloud |
+| `/vc test` | Speak one test sentence |
+| `/vc setup [kokoro \| quick-action]` | Add Siri voices and the media keys, a neural voice, or the Services entry |
+| `/vc doctor` | Check the installation, and list the sessions |
+
+With the media keys set up, the keyboard works too.
+
+| Media key | What it does |
+|---|---|
+| Play/pause | Pause or play |
+| Play/pause, twice | Stop: end what plays and drop what waits |
+| Previous | Say the sentence again; just after its start, the one before it |
+| Previous, twice | This reply from its start; at its start, the reply before it |
+| Next | Skip to the next sentence; with nothing newer, say where things stand |
+| Next, twice | Skip to the next reply |
+
+One press moves by a sentence, two quick presses by a reply, and a single press
+acts at once: it never waits to see whether a second one follows.
+
+Final replies (in Brief, spoken versions) make a list that Previous and Next walk
+through. It is a plain playlist: the reply you go to plays, and the later ones
+follow by themselves, in order, to the end of the list. Nothing remembers what was
+playing when you pressed the key: it stops there, and a reply is read from its
+start when the list comes to it. What was already waiting is said when the list
+has played to its end, or when Next leaves its newest reply, and a reply nobody
+has heard yet is read in its turn, as it would have been. Updates, steps, prompt
+lines and pings play live and are never in the list: Next skips one and plays
+what waits, and never goes back into a reply that was cut off before it. A
+replay gives way to anything new: the sentence being
+said finishes, the new reading plays, and the replay is over. Next, with nothing
+playing and nothing newer, says where things stand: how long your session has
+worked, its last step, what waits for you, and how the other sessions stand.
+Sending a message stops whatever is still being read.
+
+### Read anything, in any app
+
+`~/.voice-companion/bin/vc` runs the same commands in a terminal, and
+`vc say "text"`, `pbpaste | vc say` and `vc say --now` read any text with the same
+rules and voices. To read a selection in any app, such as a reply in the desktop
+app's Chat tab (which runs no hooks, so nothing reads it by itself), type
+`/vc setup quick-action`. That adds "Read with Voice Companion" to the Services
+menu of every app; give it a key in System Settings, Keyboard, Keyboard
+Shortcuts, Services, Text. Voice Companion never sets the key for you, and
+`/vc setup quick-action --remove` takes the entry away.
+
+## Several sessions
+
+One session has the voice: the session you last acted in. Your message moves it
+there at once and silently, and the media keys follow; so does an answer you give
+there to what waited for you (a permission, a question, a plan). Claude Code tells
+a plugin nothing of which session is in front, so what you do there is the sign.
+`/vc here` moves the voice to its session and holds it there: messages and answers
+elsewhere no longer move it, until `/vc here` in another session moves the hold
+there or `/vc free`, typed anywhere, lets the voice follow you again. A hold ends
+by itself when its session ends. Messages that
+Claude Code or another agent sends, such as the notice of a finished background
+task, prompts that come back by themselves (a `/loop`, a timer or a scheduled task
+when it fires), the first message of a session the desktop app starts or hands a
+task to, and scripted runs never move it.
+
+Every other session pings through the same voice, so two sessions never talk over
+each other: a ping when its turn ends, and the line of anything that waits for
+you there, after its name ("Voice companion engine waits for you. Approval needed:
+run the tests."). A ping cuts no reading: it comes at the next pause, after the
+replies of the session you are in, and a reply of yours cuts a ping that is being
+said, after its sentence. A session that finishes again before its ping is said is
+announced once, with its newest reply, and past three pings they merge ("Two more
+sessions finished."). A message you send stops what is
+being read, but the line of something that still waits in another session is
+said, by the session you typed in. Play, with nothing playing,
+reads the reply the last ping announced, from whichever session it came from, without
+adding it to this session's list. When the voice comes to a session, its list
+becomes that session's last ten replies, read from its transcript, so Previous and
+Next go through its own replies, those it finished while you were elsewhere too.
+
+`/vc doctor` lists the sessions and marks the one that has the voice. The voice is
+released when its session ends, `/clear` and `/resume` keep it in the same window,
+and a session that goes quiet for 24 hours loses it. While nobody has it, a session
+that starts takes it, and so does your next message.
+
+## Confirm
+
+Confirm checks what you dictated before the agent acts on it. It is a switch, not
+a rung: it works on any rung, with Brief or not, and with the voice off. It is off until you turn it
+on with `/vc confirm`; type it again to turn it off.
+
+With Confirm on, the agent restates each message you send in its own words and
+ends with one short yes-or-no question of its own, such as "Shall I go ahead?",
+whose yes means go ahead. It uses no tools and does no research until you answer,
+and you answer as you would answer a person:
+
+| You reply | What happens |
+|---|---|
+| Only words that confirm, such as `yes`, `go ahead` or `Yes, go ahead.` | The agent carries out the request it restated |
+| Only words that decline, such as `no`, `cancel` or `never mind` | The request is dropped |
+| Anything else | The agent judges it: a yes in other words is carried out; a change is restated again, even after a yes ("yes, but use baz"); a request about something else drops the one that waited and is a new message; a no is dropped |
+
+The first two are settled at once by the plugin, the rest by the agent. A reply
+settles at once when it is made only of the words of one list, in any order and as
+often as you like, with `and` or the marks of dictation between them: capitals, a
+full stop or a comma do not count. A word counts only whole, so `yesterday` is no
+`yes`, and `go ahead and delete everything` is for the agent to judge. The lists are
+settings, `confirm-words` and `decline-words` below; an empty one is the default
+again. An empty Enter cannot answer, because an empty send does not reach the
+plugin reliably; `y` can. A reply comes within the hour: a message sent later than
+that after a restatement is a new message, read back in its turn.
+
+A change that ends by saying to go ahead, such as "make it quux, all others I
+agree, go ahead", is carried out as changed, with no second read-back. A new
+message that says so itself, for example one that ends with "go ahead" or says
+there is no need to confirm, is carried out at once. The agent passes on what it
+judged with a small tool of the plugin, `unlock`, which runs without asking for
+permission and lets its other tools run again. Only your own message can lead to
+it: in a turn you did not start, such as a task notice or a scheduled wake-up,
+the agent cannot release your request.
+
+A plain yes or no to a question the agent asked you of its own accord is not read
+back either. When the agent's last turn ended on a question for you, such as
+"Shall I push the branch?" at the end of its reply, the question in the desktop
+app's next-step box, or with Brief on the question its spoken version ends on, a
+reply made only of the words that confirm is the answer: the agent takes it as its
+answer and carries on, and asks which one if its question offered a choice. One made
+only of the words that decline is a no, and the agent says so. Anything else, such
+as "Yes, but use baz" or a new request, is a new message, read back as before. Only
+the main agent's question from the turn just before counts, in the session where it
+was asked: not a helper agent's, not one from an earlier turn, not one asked while
+Confirm was off, and not the question that ends a read-back, which is answered as
+above. The question must be the last sentence of the reply: after "Shall I add a
+test? Let me know." a plain yes is read back. A command or a skill you type after it
+passes it over, while a `/vc` line other than `/vc setup` does not. While another
+session's question that came since still waits for you, a question its turn ended
+on or a permission it waits for, your plain yes may be meant for that one, so it is
+read back; once you have answered that one, the plain yes counts again. It counts
+however long you take, unlike a reply to a read-back, which comes within the hour:
+the question stays on the screen and holds nothing back, so only the next turn,
+turning Confirm off or the end of the session forgets it, or Confirm's clean-up two
+weeks later. A question in a dialog is answered in the dialog.
+
+A click on one of the reply buttons under the question in the desktop app's
+next-step box answers it too. The click sends the button's words as your message,
+such as "Yes, skip it" or "Keep themes later", and a message that is exactly those
+words is not read back: the agent reads a short note that names the option you
+picked and acts on it, whether it is a yes, a choice or a no; after a no it says so
+in one short sentence. Capitals and the marks of dictation do not count, so typing
+the words is the same as clicking: the plugin cannot tell the two apart, and either
+way the option is your answer. Only two buttons whose words differ in marks alone,
+such as "+1" and "-1", need the marks: a click sends them, and a typed "1" that
+could be either is read back. A message that only starts with the words, or adds
+words to them, such as "Yes, skip it and push", is a new message, read back as
+before. The rest is as for a plain yes: only the main agent's question from the turn
+just before, however long ago, and while a question another session asked you
+since still waits, a click is read back as a plain yes is. A button that runs an
+action of the app, such as commit, is no reply button.
+
+- Confirm cannot tell dictation from typing, so it checks every message you type,
+  in whichever session you type in. It leaves alone scripted runs such as
+  `claude -p`, a helper agent's own work, any message that starts with a slash,
+  such as a `/vc` command, and a `vc` command typed without it. A command or a
+  skill you type while a request waits drops that request, so that its tools run;
+  so does `/vc setup`, which the agent runs.
+- While a request waits for your answer, every tool the main agent tries is
+  refused, so nothing runs before you say yes; only `unlock`, and the tool search
+  that loads it, run. Nothing you write is stored: only whether a request waits,
+  what set it waiting, the turn, and when a turn ended on a question, with the
+  words of the reply buttons under it, which the agent wrote.
+- It needs the plugin's hooks. A session that was open when the plugin was
+  installed or updated does not run them: type `/reload-plugins`, or start a new
+  session. The `unlock` tool needs a new session: in a session that was open
+  before this version, only replies the lists settle answer a restatement.
+
+## Languages
+
+Each reply is read by a voice of the language it is written in, found from the
+text itself, on your machine. For every language Voice Companion picks the best
+voice installed: a Siri voice first, then Premium, Enhanced and basic voices.
+`/vc voice` shows the choice and says where a better voice would help; download
+voices in System Settings, Accessibility, Spoken Content, System Voice, Manage
+Voices. To choose one yourself, for every language or for one:
+
+```text
+/vc voice "Samantha (Enhanced)"
+/vc config voice.ja "Kyoko (Enhanced)"
+/vc voice auto
+```
+
+The words Voice Companion adds itself are English for now: the prompt lines, the
+pings, the steps and the first-run line. Other languages come back in a later
+round. The few phrases of the rules, such as "Table on screen.", also exist in
+Japanese, Chinese, Korean, Spanish, French, German, Portuguese and Italian, and
+the labels "Update." and "Final reply." in Japanese and Simplified Chinese.
+
+## Settings
+
+The commands above set the ladder, Brief, Confirm, the voice and its speed. The
+rest are in `~/.voice-companion/config.json`; `/vc config` lists them and
+`/vc config NAME VALUE` changes one. It is not in `/vc help`, because these are for
+a rare need, such as turning the media keys off.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ladder` | updates | How much of a turn is read: `ping`, `final`, `updates` or `steps` |
+| `brief` | off | The agent gives a short spoken version of each final reply, which is what is read |
+| `confirm` | off | The agent restates each new message and waits for your answer before it acts |
+| `confirm-words` | yes, y, go ahead, do it, go on, correct, right, you're right, you are right, you're correct, you are correct | With Confirm on, the replies that confirm a restated message at once, or say yes to a question the agent just asked, with commas between them: `/vc config confirm-words yes, sure, go ahead`. The list replaces the default, and `/vc config confirm-words ""` brings it back |
+| `decline-words` | cancel, no, never mind | The replies that drop it at once, or say no, the same way |
+| `voice` | auto | A voice name, an identifier or an engine voice such as `kokoro:bf_emma`, or `auto` |
+| `voice.LANG` | auto | A voice for one language, for example `voice.ja` |
+| `rate` | 204 | Words per minute, 90 to 400 |
+| `languages` | on | Read each reply with a voice of its own language |
+| `media-keys` | on | The media keys control playback |
+| `now-playing-title` | on | macOS Now Playing shows the first sentence being read |
+
+Claude Code marks background and child sessions unattended, and the plugin stays
+silent in them, because a scripted run has no listener. A background session a
+person is actually reading can opt in: `/vc attended on` (or `VC_ATTENDED=1`)
+makes this machine's sessions read from their next hook; `/vc attended off`
+removes the opt-in.
+
+Some behavior has no switch: a new message always stops what is still being read,
+a typed `/vc` command always runs at once, the labels are always said, a
+microphone in use always stops speech, and scripted runs such as `claude -p` are
+never read, so their output stays exactly as it was. `VC_OFF=1` in the environment
+Claude Code starts in keeps the plugin's hooks out of that run, as for a scripted
+one; the `vc` command and the speak tool still speak.
+
+## Privacy
+
+- Everything happens on your Mac. There is no server, account or API key, and
+  nothing is downloaded unless you ask (PyObjC from PyPI with `/vc setup`, the
+  Kokoro engine with `/vc setup kokoro`).
+- Replies are not kept. The list used for replay lives in memory and is gone
+  when the session ends; when the voice comes to a session, the list is made again
+  from that session's transcript. With Brief on, a reply waits on disk until its turn ends
+  with the spoken version, which takes a few seconds, and goes then, at your next
+  message in that session, or when the session ends.
+- While a reading plays, its first sentence is its title in macOS Now Playing, as
+  a song title would be. `/vc config now-playing-title off` shows only the name
+  Voice Companion there.
+- To stop while you dictate or talk, Voice Companion looks at whether a program is
+  recording. It reads properties of the audio system, never opens a microphone,
+  needs no permission and records nothing.
+- `~/.voice-companion` holds your settings; which sessions exist, with their
+  folder and title, and which has the voice; where each session stands (its name,
+  whether it works, waits or is done, its last step and the line of what waits,
+  never a reply); counters and flags; a question that waits to be read at the end
+  of a turn, with the words of the reply buttons under it, until your next message
+  (after the turn's end it is only there to know that end if it comes twice);
+  with Brief on, a reply until its spoken version comes, and whether that version
+  ends on a question and leaves the reply buttons to be said after it, with the
+  time of its call;
+  digests of the prompts a timer, a loop or a new session was set to send, never
+  their words; and, with Confirm on, which sessions wait for an answer, the id of
+  the turn that asked, and when a session's last turn ended on a question, with
+  the words of the reply buttons under it until your next message in that session
+  or until the session ends, never what you wrote or the question the agent asked.
+  Files there are readable only by you.
+
+## Troubleshooting
+
+Start with `/vc doctor`. It checks Python, the voice, the state folder, whether
+hooks are running in the session you are in, and which copy of the engine answers
+the shared `vc` command.
+
+- **A session is not read aloud.** `/vc` says why: another session has the voice,
+  the one you last acted in, so this one only pings (`/vc here` brings it); the master switch is
+  off (`/vc on`); or hooks are not running here, as in a session that was open when
+  the plugin was installed (type `/reload-plugins` or start a new session).
+- **Nothing is read, and `/vc` says speech is held.** A program is using the
+  microphone, and `/vc` names it. Speech comes back about a second after it stops.
+- **Brief reads replies as written.** The session was open before the install,
+  so it has no speak tool; `/vc` says so. Start a new session.
+- **The agent calls an older speak tool, `mcp__voice-companion__speak`.** The
+  Claude app still runs the speak server of an older setup for its Code tab. Voice
+  Companion refuses that tool, but quit the Claude app fully (Cmd+Q) and open it
+  again to remove it.
+- **The agent refuses tools and asks whether to go ahead.** Confirm is on and a
+  request waits for your answer. Say yes or no in your own words, or what to
+  change; `/vc confirm` turns Confirm off.
+- **You said yes, but the agent's tools stay refused.** The session was open
+  before this version was installed, so it has no `unlock` tool: a reply made only
+  of the words of the lists, such as `yes` or `go ahead`, still works, or start a
+  new session.
+- **A voice sounds robotic.** That language has only a basic voice. `/vc voice`
+  shows it; download a better one in System Settings.
+- **Kokoro is chosen but a Mac voice reads.** The engine failed and Voice Companion
+  fell back, so you are never left in silence. `/vc` shows the last error.
+- **The media keys do nothing.** Run `/vc setup`. Another app that is playing
+  media, such as a browser tab, may hold the keys; macOS gives them to the app that
+  played most recently.
+- **`/vc` says another version is reading.** A controller started by another copy
+  of the engine still holds this session. It leaves after the reading it is on, or
+  `/vc stop` ends it at once.
+- **It read something badly.** Please open an issue with the sentence as it was
+  written and what you heard.
+
+## Next to the reader
+
+The standalone reader,
+[voice-companion-engine](https://github.com/BeardBourne/voice-companion-engine), is
+the same engine without Claude Code: it reads selected text in any app. It and this
+plugin can be installed on one Mac, possibly at different versions of the engine.
+They share `~/.voice-companion` (the settings, the voices, the private Python
+environment and the Kokoro engine) and each keeps its own code. The reader answers
+`~/.voice-companion/bin/vc`, the Quick Action and the media keys when it is
+installed; inside Claude Code, `/vc`, the `vc` the agent runs and the hooks are
+always the plugin's own. A copy never sends commands to a controller of another
+version: it asks that one to finish its reading and leave, then starts its own
+(`/vc stop` always works). `/vc doctor` says which copy answers, and removing one
+leaves the other working.
+
+## Uninstall
+
+Without the standalone reader:
+
+```sh
+~/.voice-companion/bin/vc setup quick-action --remove   # only if you added it
+claude plugin uninstall voice-companion@voice-companion
+rm -rf ~/.voice-companion
+```
+
+That takes back the entry in the Services menu, uninstalls the plugin, and removes
+your settings, the private Python environment and the Kokoro engine. With the
+reader installed too, do not remove `~/.voice-companion`, because the reader lives
+there: run only the line that uninstalls the plugin.
+
+## Development
+
+```sh
+/usr/bin/python3 scripts/dev/run_tests.py        # the test suite, in parallel
+/usr/bin/python3 scripts/preview.py --latest     # how your last reply renders, as text
+/usr/bin/python3 scripts/dev/dry_run.py          # what the hooks read for one turn at each rung, with no sound
+scripts/dev/install_local.sh                     # try the current commit as an installed plugin
+claude plugin validate .
+```
+
+```text
+vc_agents/          what this plugin adds to the engine: the ladder and Brief, the
+                    prompt lines, pings, steps, Confirm, the vc command
+  claude_code/      the Claude Code hooks, and the reading of a transcript
+vendor/             the pinned copy of the engine; nobody edits it
+hooks/  skills/vc/  hook registration, and the /vc command
+tests/  docs/       unit tests and a sample corpus; how replies are read and how the pieces fit
+```
+
+The plugin reaches the engine's rules only through `voice_companion.prepare`, and
+its Python package, `vc_agents`, never shadows the engine's `voice_companion`.
+A plugin manager installs exactly one repository, so the engine is copied into
+`vendor/` at a commit instead of being a dependency. Change the engine in its own
+repository, then pin it again here:
+
+```sh
+scripts/release_engine.py ../voice-companion-engine           # pin the engine at its checkout's commit
+scripts/release_engine.py --check ../voice-companion-engine   # fails when vendor/ differs from the record
+```
+
+The demo video is made by `scripts/dev/make_demo.py` and
+`scripts/dev/demo_video.swift` from the real renderer and the Kokoro voice. To
+release, raise `version` in `.claude-plugin/plugin.json` and describe the change in
+`CHANGELOG.md`; Claude Code offers an update only when that version changes.
+[docs/architecture.md](docs/architecture.md) describes the layers.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Entry point for Claude Code hooks: vc-hook <name> runs the matching hook module.
+# A session keeps the hooks it loaded when it started, so after an update it may
+# name a hook that is gone. That is silence, not an error: an error shows in the
+# session, and a failed prompt hook can even hold the prompt back.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+HOOK="$ROOT/vc_agents/claude_code/$1_hook.py"
+if [ ! -f "$HOOK" ]; then
+    cat >/dev/null
+    exit 0
+fi
+# Without Python 3, as on a Mac before the Command Line Tools are installed, the launcher runs this script in
+# Python's place: the session is told once (see the script).
+VC_NO_PYTHON="$ROOT/vc_agents/claude_code/no_python.sh"
+export VC_NO_PYTHON
+# exec, so that the hook is this one process: whatever ends it on its timeout ends Python too.
+exec sh "$ROOT/bin/vc-python" "$HOOK"

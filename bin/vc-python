@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run a Python entry point of the plugin with the best available interpreter.
+# The choice is the engine's: the private environment made by `vc setup`, then
+# the system Python. It is made in one place, in the pinned copy of the engine.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+exec sh "$ROOT/vendor/bin/vc-python" "$@"

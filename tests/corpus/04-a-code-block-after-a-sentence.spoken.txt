@@ -1,0 +1,4 @@
+The new check is below.
+[[slnc 200]] It rejects a cookie once its expiry has passed.
+[[slnc 900]] The code stays on the screen and is not read.
+[[slnc 200]] The sentence before it says what it does, so nothing is lost by ear.

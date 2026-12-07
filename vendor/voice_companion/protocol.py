@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Which version of its conversation a program speaks.
+
+Playback controllers and engine servers live for hours and keep the code they
+started with. Several copies of Voice Companion can share one home folder: the
+standalone reader, and any program that carries a copy of its own. So a
+program never takes for granted that what answers on a socket speaks its own
+version. It asks first. What answers with another number, or with none, is not
+sent anything it might misread: it is asked to retire, and the program starts
+a controller of its own once that one has left.
+
+Raise CONTROL when a command of the controller, an argument or an answer
+changes meaning. A new command that an old controller refuses harmlessly needs
+no new number. Raise ENGINE_SERVER in the same way for the servers of the
+speech engines.
+
+A new field is not harmless when an old controller drops it without a word and
+the feature goes with it. That is why CONTROL went to 2. Number 1, the number of
+every engine before cues, takes the `segments` field of `enqueue`, reads `text` and
+says no cue, and nothing replaced it while the number was the same. With number 2
+it is asked to retire at the next reading, and a controller of ours reads that
+reading with its cues.
+
+CONTROL is 3 since the kinds of the plan of record: `final`,
+`update`, `prompt`, `step` and `ping`, with their priorities and gentle cuts. The
+kinds `mid` and `alert` are gone, and so is `enqueue_if_idle`: a `step` is said at
+once or not at all, and the answer of every `enqueue` says `added`. A controller of
+number 2 would read an `update`, a `step` or a `ping` as a final reply, so it is asked
+to retire; and one of number 3 refuses a kind it does not know.
+
+Number 3 was not released or installed when the review of its rules changed them,
+so they changed within it: updates are kept out of the history, a reading that comes
+while a microphone is in use is answered `added` false with `why` "held" (a final
+reply with `listed`), a replay gives way to anything new, and a stream reports
+`began` to its own controller, which is always of the same copy.
+
+CONTROL is 4 since a ping carries the reply it announces. The `enqueue` of a ping may
+hold `reply`, and Play with nothing playing reads it, whichever session it came from.
+A controller of number 3 takes the field without a word and Play then finds nothing,
+which is the case that raised the number to 2. With number 4 it is asked to retire at
+the next reading. Number 4 also says where things stand when Next finds nothing newer
+(see standing.py), and its answer then holds the line as `standing`; a copy that does
+not know the field ignores it.
+
+The hold of speech while a microphone is in use needed no number of its own. The
+`held` and `held_by` fields of `status` are answers that a copy which does not know
+them ignores.
+
+The heartbeat needed none either. `heartbeat` is a new command, which a controller
+that does not know it refuses as it refuses any command it does not know: the front
+end then goes without "Still working.", and nothing is misread. The `heartbeat` field
+of `status` is an answer that a copy which does not know it ignores.
+
+The reader bridge (bridge.py) added three things to number 2 and did not raise it. No copy with
+number 2 had been released or installed yet, so there was no controller of number 2 that lacked them
+to be misread. A text segment may carry a `source`, which the controller keeps for every chunk of the
+segment and hands back. `status` says where the voice is: `where`, the reading in play with the chunk
+being said and its source, and `moves` with, for an asker that passes `since`, the `trail` of the
+chunk starts after that number. And `end` ends the readings that are named and no others. A
+controller that does not know `end` refuses it, as any command it does not know; a front end that
+meets one reports that, and `interrupt` is not a fallback, because it would end the readings of
+other front ends too.
+
+Three changes of rules inside the controller needed no number either: `vc say`, the
+Quick Action and the reader bridge send a `final` where they sent a `prompt`; a `prompt`
+is kept out of the list, as an `update` is; and a microphone that comes into use ends a
+reading that the listener paused, which it left paused. No command, field or answer
+changed, so nothing is misread across copies. A `final` from a copy that has them goes
+into the list of an older controller, as any final reply does; a `prompt` from an older
+copy is said by a newer controller and not listed.
+
+The replay as a plain playlist needed no number either: a replay ends the reading that
+plays or is paused, where it set that reading aside and handed back to it when the
+replay ended with nothing new. No command, field or answer changed; the reading that a
+replay ends says `interrupted` at once.
+
+`watch`, `ends_on` and `chime` in a `heartbeat` needed none, nor `chimed` in its answer. A
+controller that does not know them arms the heartbeat as before: it may say "Still
+working." after a turn that the user stopped, and it plays no sound for a message.
+
+`continues` in an `enqueue` needed none. A final reply may name in it the reading whose
+text it goes on with (the reader bridge's next batch), and a replay of that reading does
+not give way to it. A controller that does not know the field is older than the plain
+playlist: it handed the reading that played back after a replay, and a batch added then
+waited behind it, as a final reply waits behind a live one.
+
+`follows` in an `enqueue` needed none. A final reply may name in it the reading it is
+said right after, such as a line of the answers a question offers after the reply that
+asks it, and nothing that comes later goes between them; when something else was said
+after that reading, the reply is not said, and the answer says `why` "late". A
+controller that does not know the field puts the reply in line as any final reply: a
+prompt line or a ping that comes meanwhile is said between the two, as before.
+
+`keep` in an `interrupt` needed none. It names kinds of reading that are kept: the hush of a
+new message passes ["prompt"], so that another session's prompt line that waits behind a
+reply is still said, and one that is being said is said to its end. With `hand_over` as
+well, the kept readings leave the controller instead, and its answer lists them in `handed`
+({reading_id, text, kind, language, voice, rate}, and a ping's `reply`), so that the front
+end gives them to the controller the voice moved to. A controller that does not know the
+fields ends everything, as every `interrupt` did before, and its answer has no `handed`: the
+line is dropped as it always was, and nothing is misread.
+
+ENGINE_SERVER stays 1. `volume` in a request to an engine server is a new field,
+and a server that does not know it plays the sound at its full level: every word
+is said, at the speed that was asked, and a cue is only not quieter. All the
+copies of the engine on a Mac share one server for an engine, and a copy that
+finds a server of another number retires it and loads the model again. A new
+number would make two copies that differ by it do that to each other whenever
+they take turns. A server that nobody uses leaves after fifteen minutes anyway.
+"""
+
+CONTROL = 4
+ENGINE_SERVER = 1
+
+# The kinds of reading `enqueue` takes (see controller.py, where the rules of each are).
+# The client refuses any other before it sends anything, and so does the controller.
+KINDS = ("final", "update", "prompt", "step", "ping")
+
+# Understood by every version, for good: "are you there, and which version",
+# "finish what you are reading, then leave" and "leave now". Nothing else is
+# sent to a controller whose number is not ours.
+ALWAYS = ("ping", "retire", "shutdown")

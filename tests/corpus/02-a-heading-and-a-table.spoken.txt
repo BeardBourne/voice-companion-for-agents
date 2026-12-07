@@ -1,0 +1,6 @@
+The migration finished and every check is green.
+[[slnc 200]] One table still needs a manual look, and you decide when to switch traffic.
+[[slnc 900]] Checks
+[[slnc 450]] The migration moved 12,400 rows from orders to order lines in 3 batches, and the row counts match on both sides.
+[[slnc 900]] Run make verify once more before you switch traffic, and keep this
+[[slnc 300]] at hand for the first hour.

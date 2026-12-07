@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Piper, an open text-to-speech engine, as a Voice Companion engine.
+
+This module runs only inside the engine's own Python environment, which
+`vc setup piper` builds: it needs numpy and onnxruntime through the piper-tts
+wheel. Everything from them is imported late, so merely naming this module
+costs nothing.
+
+The model of a voice is read once and kept in memory by the server. The voices
+in the table are 22050 Hz; the server opens one sound output for every voice it
+plays, so a voice of another rate is refused rather than played at the wrong
+speed.
+"""
+import os
+import re
+
+SAMPLE_RATE = 22050
+_VOICE = re.compile(r"^[A-Za-z0-9_.-]+$")
+# Piper raises every sentence it makes to full scale by itself. A reading is
+# made of many fragments, and each one would jump to the top of the scale on
+# its own: short ones 8 to 18 dB louder than they were read, with the noise
+# that brings, and nothing left for the sound output to use as headroom. One
+# gain for the voice keeps one level through a reading and leaves headroom.
+# Measured on the voices this copy offers, in dB.
+VOICE_GAIN_DB = {"en_GB-alba-medium": 6.0, "en_US-lessac-medium": 0.0}
+
+
+class Piper:
+    sample_rate = SAMPLE_RATE
+
+    def __init__(self, home):
+        self.home = home
+        self.voices = {}
+
+    def load(self):
+        """Read the default English voice now, so a broken install is found at setup."""
+        from voice_companion import engines
+        chosen = engines.PIPER_DEFAULTS.get("en")
+        if chosen:
+            self._voice(chosen)
+
+    def _voice(self, voice):
+        model = self.voices.get(voice)
+        if model is not None:
+            return model
+        if not _VOICE.match(voice or ""):
+            raise ValueError("Piper has no voice named %r" % voice)
+        path = os.path.join(self.home, "voices", voice + ".onnx")
+        if not os.path.exists(path):
+            raise ValueError("Piper has no voice named %r" % voice)
+        from piper import PiperVoice
+        model = PiperVoice.load(path, config_path=path + ".json")
+        if model.config.sample_rate != SAMPLE_RATE:
+            raise ValueError("Piper voice %s is %d Hz; only %d Hz voices are offered." % (
+                voice, model.config.sample_rate, SAMPLE_RATE))
+        self.voices[voice] = model
+        return model
+
+    def synthesize(self, text, voice, speed, language):
+        model = self._voice(voice)  # a bad voice is refused before the model library is needed
+        import numpy
+        from piper import SynthesisConfig
+        # level is set below, once for the voice: Piper's own per-sentence
+        # normalization is what makes fragments jump in level and noise
+        config = SynthesisConfig(length_scale=float(speed), normalize_audio=False)
+        chunks = [chunk.audio_float_array for chunk in model.synthesize(text, syn_config=config)]
+        if not chunks:
+            return b""
+        sound = chunks[0] if len(chunks) == 1 else numpy.concatenate(chunks)
+        gain = 10.0 ** (VOICE_GAIN_DB.get(voice, 0.0) / 20.0)
+        sound = numpy.clip(numpy.multiply(sound, gain), -1.0, 1.0)
+        return numpy.ascontiguousarray(sound, dtype="<f4").tobytes()

@@ -1,0 +1,592 @@
+#!/usr/bin/env python3
+"""Reply hook behaviour added for reliability: repeats, questions, ownership, a hook that never fails."""
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ENGINE = os.path.join(ROOT, "vendor")
+sys.path[:0] = [ROOT, ENGINE, os.path.dirname(os.path.abspath(__file__))]
+import test_hook as base  # noqa: E402
+from vc_agents.claude_code import reply_hook  # noqa: E402
+
+START_HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "start_hook.py")
+SESSION_HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "session_hook.py")
+CLI = os.path.join(ROOT, "vc_agents", "cli.py")
+
+
+def env_for(tmp, sleep="0.05"):
+    env = dict(os.environ)
+    # Without the session the suite may run in: inside one, `vc` writes its commands `/vc ...`.
+    for name in ("CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT", "VC_OFF", "CLAUDE_CODE_SESSION_ID"):
+        env.pop(name, None)
+    env.update(
+        {
+            "VC_HOME": os.path.join(tmp, "home"),
+            "VC_SAY": os.path.join(tmp, "say-stub"),
+            "VC_SAY_LOG": os.path.join(tmp, "say.log"),
+            "VC_SAY_SLEEP": sleep,
+            "VC_MEDIA": "0",
+        }
+    )
+    return env
+
+
+def run(tmp, event, transcript=None, session=base.SESSION, sleep="0.05", **fields):
+    if not os.path.exists(os.path.join(tmp, "home", "config.json")):
+        base.write_config(tmp)
+    payload = {"hook_event_name": event, "transcript_path": transcript, "session_id": session}
+    payload.update(fields)
+    return subprocess.run([sys.executable, base.HOOK], input=json.dumps(payload), text=True,
+                          capture_output=True, env=env_for(tmp, sleep), timeout=10)
+
+
+def request(tmp, session, payload):
+    path = os.path.join(tmp, "home", "control", session + ".sock")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(2)
+    try:
+        sock.connect(path)
+        sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+        return json.loads(data.decode("utf-8")) if data.strip() else {}
+    finally:
+        sock.close()
+
+
+def stop_controllers(tmp):
+    control = os.path.join(tmp, "home", "control")
+    if not os.path.isdir(control):
+        return
+    for name in os.listdir(control):
+        if name.endswith(".sock"):
+            try:
+                request(tmp, name[:-5], {"cmd": "shutdown"})
+            except OSError:
+                pass
+    deadline = time.time() + 3
+    while time.time() < deadline and any(n.endswith(".sock") for n in os.listdir(control)):
+        time.sleep(0.05)
+
+
+
+
+def spoken(tmp):
+    """The lines the stub received as text, without its argument lines."""
+    try:
+        log = base.read(os.path.join(tmp, "say.log"))
+    except OSError:
+        return []
+    return [line for line in log.splitlines()
+            if line and line not in ("-v", "-r", base.VOICE, "204") and not line.startswith("volume ")]
+
+
+def calls(tmp, volume=False):
+    """[(rate, text)] of what the stub was asked: it writes -v, the voice, -r, the rate, and then the text.
+
+    With `volume`, [(rate, text, volume)]: a label or a step is said a little quieter, and the stub writes
+    the volume the engine gives it in VC_VOLUME after the text (1.0 when there is none).
+
+    Only whole calls count: the stub writes the text after the rest.
+    """
+    try:
+        log = base.read(os.path.join(tmp, "say.log"))
+    except OSError:
+        return []
+    found, lines, index = [], log.split("\n"), 0
+    while index < len(lines):
+        if lines[index] == "-v" and index + 4 < len(lines) and lines[index + 2] == "-r":
+            loud = 1.0
+            if index + 5 < len(lines) and lines[index + 5].startswith("volume "):
+                loud = float(lines[index + 5].split()[1])
+            found.append((int(lines[index + 3]), lines[index + 4], loud) if volume else (int(lines[index + 3]), lines[index + 4]))
+            index += 5
+        else:
+            index += 1
+    return found
+
+
+def heard(tmp):
+    """[(a cue, words)]: what was said, with the pauses left out. A cue is the voice's own label: it is said quieter."""
+    return [(loud < 1, re.sub(r"\s+", " ", re.sub(r"\[\[slnc \d+\]\]", " ", words)).strip())
+            for _rate, words, loud in calls(tmp, volume=True)]
+
+
+class QuestionTest(unittest.TestCase):
+    """The question that a tool puts at the end of a turn is read after the reply, unless the reply asks it."""
+
+    def test_question_is_not_repeated(self):
+        self.assertEqual(reply_hook.add_question("Which name should we use?", "Which name should we use?"),
+                         "Which name should we use?")
+        self.assertEqual(reply_hook.add_question("Two options exist.", "Which name?"),
+                         "Two options exist.\n\nWhich name?")
+
+    def test_a_question_inside_a_longer_sentence_is_still_asked(self):
+        # The words of a short question are not enough: they must be a whole sentence of the text.
+        self.assertEqual(reply_hook.unasked("I can ship it now, but first check the tests.", "Ship it now?"),
+                         "Ship it now?")
+        self.assertEqual(reply_hook.unasked("Good, going ahead.", "Go?"), "Go?")
+        self.assertEqual(reply_hook.unasked("I already checked the file.", "Ready?"), "Ready?")
+        self.assertEqual(reply_hook.unasked("Let me look at the logs.", "Ok?"), "Ok?")
+        self.assertEqual(reply_hook.unasked("The branch is pushed and the tests pass.", "Push?"), "Push?")
+        # A question that is a sentence of its own, or a line, is asked, whatever is around it.
+        self.assertEqual(reply_hook.unasked("Done. Ship it now? Say yes.", "Ship it now?"), "")
+        self.assertEqual(reply_hook.unasked("Ship it now\n\nThen wait.", "Ship it now?"), "")
+        self.assertEqual(reply_hook.unasked("Ship it now? Say yes.", "Ship it now?\n\nGo?"), "Go?")
+
+    def test_the_question_that_ends_a_turn_follows_the_reply_as_a_question_line(self):
+        self.assertEqual(reply_hook._with_question("", "Which name?"), "Question: Which name?")
+        self.assertEqual(reply_hook._with_question("All done.", "Which name?"), "All done.\n\nQuestion: Which name?")
+        # A question that the reply asks itself is not added again, and nothing announces it.
+        self.assertEqual(reply_hook._with_question("Which name?", "Which name?"), "Which name?")
+
+    def test_the_choices_of_its_reply_buttons_follow_the_question(self):
+        replies = ["Yes, read them", "Not now"]
+        self.assertEqual(reply_hook._with_question("All done.", "Read the choices aloud?", replies),
+                         "All done.\n\nQuestion: Read the choices aloud?\n\nChoices: yes read them, or not now.")
+        # After a reply that asks the question itself, and with no reply at all.
+        self.assertEqual(reply_hook._with_question("Read the choices aloud?", "Read the choices aloud?", replies),
+                         "Read the choices aloud?\n\nChoices: yes read them, or not now.")
+        self.assertEqual(reply_hook._with_question("", "Read the choices aloud?", replies),
+                         "Question: Read the choices aloud?\n\nChoices: yes read them, or not now.")
+        # Named by the reply, or by the question it is followed by: not said again.
+        self.assertEqual(reply_hook._with_question("Done. Shall I push it, or wait for CI?", "Push it?",
+                                                   ["Push it", "Wait for CI"]),
+                         "Done. Shall I push it, or wait for CI?\n\nQuestion: Push it?")
+        self.assertEqual(reply_hook._with_question("Done.", "Push it, or wait for CI?", ["Push it", "Wait for CI"]),
+                         "Done.\n\nQuestion: Push it, or wait for CI?")
+
+
+class HookBehaviourTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+        base.write_executable(os.path.join(self.dir, "say-stub"), base.STUB_SAY)
+        self.log = os.path.join(self.dir, "say.log")
+        self.transcript = os.path.join(self.dir, "transcript.jsonl")
+        base.own(self.dir)  # the session of these tests has the voice
+
+    def tearDown(self):
+        stop_controllers(self.dir)
+        self.tmp.cleanup()
+
+    def test_same_words_in_a_later_turn_are_spoken_again(self):
+        base.append_turn(self.transcript, "1", "Done.")
+        run(self.dir, "Stop", self.transcript, last_assistant_message="Done.", prompt_id="p1")
+        base.wait_for(self.log, "Done.")
+        base.append_turn(self.transcript, "2", "Done.")
+        run(self.dir, "Stop", self.transcript, last_assistant_message="Done.", prompt_id="p2")
+        self.assertTrue(self._wait_count("Done.", 2))
+        # A second Stop for the very same turn is still a duplicate.
+        run(self.dir, "Stop", self.transcript, last_assistant_message="Done.", prompt_id="p2")
+        time.sleep(0.6)
+        self.assertEqual(spoken(self.dir).count("Done."), 2)
+
+    def _wait_count(self, line, count, timeout=6.0):
+        # The pause of a sentence boundary may lead the chunk that follows it, so a
+        # reading is counted in the joined text and not in whole say calls.
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if " ".join(spoken(self.dir)).count(line) >= count:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_dialog_question_is_read_even_when_updates_are_off(self):
+        base.append_turn(self.transcript, "1", "Let me check with you.")
+        run(self.dir, "PreToolUse", self.transcript, tool_name="AskUserQuestion",
+            tool_input={"questions": [{"question": "Which name should the project use?"}]})
+        base.wait_for(self.log, "Which name should the project use?")
+        self.assertNotIn("Let me check with you.", spoken(self.dir))
+
+    def test_question_already_in_the_text_is_read_once(self):
+        # The update before the dialog is not read (its line is), so the question is heard once.
+        base.write_config(self.dir, ladder="updates")
+        base.append_turn(self.transcript, "1", "Which name should the project use?")
+        run(self.dir, "PreToolUse", self.transcript, tool_name="AskUserQuestion",
+            tool_input={"questions": [{"question": "Which name should the project use?"}]})
+        base.wait_for(self.log, "Which name should the project use?")
+        time.sleep(0.4)
+        self.assertEqual(" ".join(spoken(self.dir)).count("Which name should the project use?"), 1)
+
+    def test_next_step_question_is_read_after_the_reply(self):
+        base.append_turn(self.transcript, "1", "All done here.")
+        run(self.dir, "PreToolUse", self.transcript, tool_name="mcp__ccd_turn__wrap_up",
+            tool_input={"recap": "Finished.", "ask": "Which batch should I build first?"})
+        # A reading reaches the voice about a second after its hook, so silence is checked for longer.
+        time.sleep(2.0)
+        self.assertEqual(spoken(self.dir), [])
+        run(self.dir, "Stop", self.transcript, last_assistant_message="All done here.", prompt_id="p1")
+        base.wait_for(self.log, "Which batch should I build first?")
+        text = " ".join(spoken(self.dir))
+        self.assertLess(text.index("All done here."), text.index("Which batch should I build first?"))
+
+    def test_a_question_kept_for_a_turn_that_never_stopped_is_not_read_later(self):
+        base.append_turn(self.transcript, "1", "All done here.")
+        run(self.dir, "PreToolUse", self.transcript, tool_name="mcp__ccd_turn__wrap_up",
+            tool_input={"recap": "Finished.", "ask": "Which batch should I build first?"})
+        # Esc ends the turn with no Stop. The user's next prompt is the user moving on.
+        open(os.path.join(self.dir, "home", "first-run"), "a").close()  # the first-run line is not what is tested
+        subprocess.run([sys.executable, START_HOOK], text=True, capture_output=True, env=env_for(self.dir),
+                       timeout=10, input=json.dumps({"hook_event_name": "UserPromptSubmit",
+                                                     "session_id": base.SESSION, "prompt": "Something else."}))
+        base.append_turn(self.transcript, "2", "Fixed the typo.")
+        run(self.dir, "Stop", self.transcript, last_assistant_message="Fixed the typo.", prompt_id="p2")
+        base.wait_for(self.log, "Fixed the typo.")
+        time.sleep(0.5)
+        self.assertNotIn("Which batch", " ".join(spoken(self.dir)))
+
+    def test_a_next_step_question_is_read_only_at_the_end_of_its_own_turn(self):
+        # Shown in a turn that never stopped (Esc, an error), the box's question is no question of a later turn, such
+        # as one a task notice starts, which no message of the user's forgets it for. A box shown again in its turn
+        # with no question asks nothing any more.
+        base.append_turn(self.transcript, "1", "All done here.")
+        run(self.dir, "PreToolUse", self.transcript, tool_name="mcp__ccd_turn__wrap_up", prompt_id="p1",
+            tool_input={"recap": "Finished.", "ask": "Which batch should I build first?"})
+        base.append_turn(self.transcript, "2", "The background build passed.")
+        run(self.dir, "Stop", self.transcript, last_assistant_message="The background build passed.", prompt_id="p2")
+        base.wait_for(self.log, "The background build passed.")
+        base.append_turn(self.transcript, "3", "Merged.")
+        for box in ({"recap": "Ready.", "ask": "Shall I merge it?"}, {"recap": "Merged after all."}):
+            run(self.dir, "PreToolUse", self.transcript, tool_name="mcp__ccd_turn__wrap_up", prompt_id="p3",
+                tool_input=box)
+        run(self.dir, "Stop", self.transcript, last_assistant_message="Merged.", prompt_id="p3")
+        base.wait_for(self.log, "Merged.")
+        # The question of the turn that ends is read after its reply.
+        base.append_turn(self.transcript, "4", "Tagged.")
+        run(self.dir, "PreToolUse", self.transcript, tool_name="mcp__ccd_turn__wrap_up", prompt_id="p4",
+            tool_input={"recap": "Done.", "ask": "Shall I push the tag?"})
+        run(self.dir, "Stop", self.transcript, last_assistant_message="Tagged.", prompt_id="p4")
+        base.wait_for(self.log, "Shall I push the tag?")
+        said = " ".join(spoken(self.dir))
+        self.assertNotIn("Which batch", said)
+        self.assertNotIn("Shall I merge it?", said)
+
+    def test_a_question_is_read_at_a_stop_with_no_reply_text(self):
+        with open(self.transcript, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"type": "user", "uuid": "u-1", "message": {"content": "turn 1"}}) + "\n")
+        run(self.dir, "PreToolUse", self.transcript, tool_name="mcp__ccd_turn__wrap_up",
+            tool_input={"recap": "Finished.", "ask": "Which batch should I build first?"})
+        run(self.dir, "Stop", self.transcript, last_assistant_message="", prompt_id="p1")
+        base.wait_for(self.log, "Which batch should I build first?")
+
+    def test_the_typed_command_is_said_as_its_words(self):
+        run(self.dir, "Stop", self.transcript, last_assistant_message="Run /vc status to see the mode.",
+            prompt_id="v1")
+        base.wait_for(self.log, "slash V C")
+        self.assertIn("Run slash V C status to see the mode.", " ".join(spoken(self.dir)))
+
+    def test_the_same_question_asked_again_is_read_again(self):
+        base.append_turn(self.transcript, "1", "Let me check with you.")
+        question = {"questions": [{"question": "Shall I go on?"}]}
+        run(self.dir, "PreToolUse", self.transcript, tool_name="AskUserQuestion",
+            tool_input=question, tool_use_id="toolu_first")
+        base.wait_for(self.log, "Shall I go on?")
+        # The very same call seen twice is one asking.
+        run(self.dir, "PreToolUse", self.transcript, tool_name="AskUserQuestion",
+            tool_input=question, tool_use_id="toolu_first")
+        time.sleep(0.5)
+        self.assertEqual(" ".join(spoken(self.dir)).count("Shall I go on?"), 1)
+        run(self.dir, "PreToolUse", self.transcript, tool_name="AskUserQuestion",
+            tool_input=question, tool_use_id="toolu_second")
+        self.assertTrue(self._wait_count("Shall I go on?", 2))
+
+    def test_a_plan_is_announced_every_time(self):
+        base.append_turn(self.transcript, "1", "Planning.")
+        for call in ("toolu_plan_1", "toolu_plan_2"):
+            run(self.dir, "PreToolUse", self.transcript, tool_name="ExitPlanMode",
+                tool_input={"plan": "Step one. Step two."}, tool_use_id=call)
+        deadline = time.time() + 6
+        while time.time() < deadline and len(spoken(self.dir)) < 2:
+            time.sleep(0.05)
+        self.assertEqual(len(spoken(self.dir)), 2, spoken(self.dir))
+        self.assertEqual(len(set(spoken(self.dir))), 1)
+
+    def test_a_question_kept_for_the_end_is_dropped_with_the_session(self):
+        base.append_turn(self.transcript, "1", "All done here.")
+        run(self.dir, "PreToolUse", self.transcript, tool_name="mcp__ccd_turn__wrap_up",
+            tool_input={"recap": "Finished.", "ask": "Which batch should I build first?"})
+        state = os.path.join(self.dir, "home", "hook-state.json")
+        self.assertIn("Which batch", base.read(state))
+        subprocess.run([sys.executable, SESSION_HOOK], text=True, capture_output=True,
+                       env=env_for(self.dir), timeout=10,
+                       input=json.dumps({"hook_event_name": "SessionEnd", "session_id": base.SESSION,
+                                         "reason": "other"}))
+        self.assertNotIn("Which batch", base.read(state))
+
+    def test_the_hook_never_fails_the_session(self):
+        base.write_config(self.dir)
+        env = env_for(self.dir)
+        broken = b'{"hook_event_name": "Stop", "session_id": "s", "last_assistant_message": "caf\xe9 \xff"}'
+        result = subprocess.run([sys.executable, base.HOOK], input=broken, capture_output=True, env=env, timeout=10)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        # A setting that is a number to JSON and to nobody else.
+        with open(os.path.join(self.dir, "home", "config.json"), "w", encoding="utf-8") as handle:
+            handle.write('{"rate": 1e999, "ladder": 7, "mode": ["read"], "voice": "%s"}' % base.VOICE)
+        result = run(self.dir, "Stop", session="s", last_assistant_message="Still fine.", prompt_id="p9")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        base.wait_for(self.log, "Still fine.")
+        # A state folder that cannot be written means silence, not an error.
+        locked = dict(env, VC_HOME="/dev/null/nowhere")
+        result = subprocess.run([sys.executable, base.HOOK], capture_output=True, env=locked, timeout=10,
+                                input=json.dumps({"hook_event_name": "Stop", "session_id": "s",
+                                                  "last_assistant_message": "Nobody hears this."}).encode())
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+
+    def test_a_transcript_with_broken_characters_is_still_read(self):
+        base.write_config(self.dir, ladder="updates")
+        with open(self.transcript, "wb") as handle:
+            handle.write(json.dumps({"type": "user", "uuid": "u1", "message": {"content": "go"}}).encode() + b"\n")
+            # A stray byte, and half of a character written as an escape.
+            handle.write(b'{"type":"assistant","uuid":"a\xff1","message":{"content":'
+                         b'[{"type":"text","text":"Halfway \\ud83d there."}]}}\n')
+        result = run(self.dir, "PreToolUse", self.transcript, tool_name="Bash")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        base.wait_for(self.log, "Halfway")
+
+    def test_a_reading_prepared_after_the_voice_moved_is_dropped(self):
+        home = os.path.join(self.dir, "home")
+        os.makedirs(home, exist_ok=True)
+        base.write_config(self.dir)
+        code = (
+            "import sys; sys.path[:0] = [%r, %r]\n"
+            "from voice_companion import ownership, state\n"
+            "from vc_agents import settings\n"
+            "from vc_agents.claude_code import reply_hook\n"
+            "ownership.is_owner('first')\n"
+            "ownership.move('second')\n"
+            "reply_hook._enqueue_text('first', 'Too late to say.', 'r1', 'final', settings.load())\n"
+            "reply_hook._enqueue_text('second', 'Right on time.', 'r2', 'final', settings.load())\n" % (ROOT, ENGINE)
+        )
+        subprocess.run([sys.executable, "-c", code], env=env_for(self.dir), timeout=20, check=True)
+        base.wait_for(self.log, "Right on time.")
+        self.assertNotIn("Too late to say.", spoken(self.dir))
+        self.assertFalse(os.path.exists(os.path.join(home, "control", "first.pid")))
+
+    def test_subagent_activity_is_not_spoken(self):
+        base.write_config(self.dir, ladder="updates")
+        base.append_turn(self.transcript, "1", "Working on it.")
+        run(self.dir, "PreToolUse", self.transcript, tool_name="Bash", agent_id="agent-1",
+            agent_type="Explore")
+        # A reading reaches the voice about a second after its hook, so the silence is checked for longer.
+        time.sleep(3.0)
+        self.assertEqual(spoken(self.dir), [])
+        # The main agent's own event reads the same text: the reading does come, when it should.
+        run(self.dir, "PreToolUse", self.transcript, tool_name="Bash")
+        base.wait_for(self.log, "Working on it.")
+
+    def test_the_owner_reads_another_session_pings_and_a_message_moves_the_voice(self):
+        open(os.path.join(self.dir, "home", "first-run"), "a").close()  # the first-run line is not what is tested
+        # The user sends a message in the first session: it has the voice, and reads its reply.
+        prompt = {"hook_event_name": "UserPromptSubmit", "session_id": "first", "prompt": "start"}
+        subprocess.run([sys.executable, START_HOOK], input=json.dumps(prompt), text=True, capture_output=True,
+                       env=env_for(self.dir), timeout=10)
+        run(self.dir, "Stop", session="first", last_assistant_message="First session speaking.", prompt_id="a1",
+            cwd="/work/alpha")
+        base.wait_for(self.log, "First session speaking.")
+        # Another session pings through the voice of the first: its first paragraph, and not the rest of its reply.
+        run(self.dir, "Stop", session="second", last_assistant_message="Second session speaking.\n\nMore of it.",
+            prompt_id="b1", cwd="/work/beta-app")
+        base.wait_for(self.log, "Beta app replied")  # the rulebook says the colon as a short pause
+        self.assertIn("Second session speaking.", [line for line in spoken(self.dir) if "Beta app" in line][0])
+        time.sleep(0.5)
+        self.assertNotIn("More of it.", " ".join(spoken(self.dir)))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "home", "control", "second.sock")))
+        # Play reads the reply the ping announced.
+        request(self.dir, "first", {"cmd": "resume"})
+        base.wait_for(self.log, "More of it.")
+
+        # `move` is no command: the voice follows the user, or `here` pins it (test_pings.PinTest).
+        for command in ("move",):
+            refused = subprocess.run([sys.executable, CLI, command, "--session", "second"],
+                                     capture_output=True, text=True, env=env_for(self.dir), timeout=10)
+            self.assertEqual((refused.returncode, refused.stdout.strip()),
+                             (1, "`%s` is not a command. Type `vc help` for the commands." % command))
+        # The user sends a message in the second session: the voice follows, silently.
+        prompt = {"hook_event_name": "UserPromptSubmit", "session_id": "second", "prompt": "go on"}
+        subprocess.run([sys.executable, START_HOOK], input=json.dumps(prompt), text=True, capture_output=True,
+                       env=env_for(self.dir), timeout=10)
+        run(self.dir, "Stop", session="second", last_assistant_message="Second session again.", prompt_id="b2",
+            cwd="/work/beta-app")
+        base.wait_for(self.log, "Second session again.")
+        run(self.dir, "Stop", session="first", last_assistant_message="First session again.\n\nAnd more.",
+            prompt_id="a2", cwd="/work/alpha")
+        base.wait_for(self.log, "Alpha replied")
+        self.assertIn("First session again.", [line for line in spoken(self.dir) if "Alpha replied" in line][0])
+        time.sleep(0.5)
+        self.assertNotIn("And more.", " ".join(spoken(self.dir)))
+        self.assertNotIn("Voice Companion is here.", " ".join(spoken(self.dir)))
+
+    def test_new_prompt_hushes_the_reading(self, **settings):
+        long_reply = "This reading takes a while. " * 6
+        if settings:
+            base.write_config(self.dir, **settings)
+        run(self.dir, "Stop", sleep="3", last_assistant_message=long_reply, prompt_id="p1")
+        base.wait_for(self.log, "This reading takes a while.")
+        self.assertTrue(request(self.dir, base.SESSION, {"cmd": "status"})["playing"])
+        payload = {"hook_event_name": "UserPromptSubmit", "session_id": base.SESSION,
+                   "prompt": "Now do something else."}
+        open(os.path.join(self.dir, "home", "first-run"), "a").close()  # the first-run line is not what is tested
+        subprocess.run([sys.executable, START_HOOK], input=json.dumps(payload), text=True,
+                       capture_output=True, env=env_for(self.dir), timeout=10)
+        status = request(self.dir, base.SESSION, {"cmd": "status"})
+        self.assertFalse(status["playing"])
+        history = request(self.dir, base.SESSION, {"cmd": "history"})["history"]
+        self.assertEqual(history[-1]["status"], "interrupted")
+
+    def test_a_new_prompt_always_hushes_the_reading(self):
+        # `hush_on_prompt` was a setting once: a file of an earlier version that turned it off changes nothing.
+        self.test_new_prompt_hushes_the_reading(hush_on_prompt=False)
+
+    WAITING = (("waiting-one", "/work/beta-app", "Beta app waits for you."),
+               ("waiting-two", "/work/gamma-app", "Gamma app waits for you."))
+
+    def wait_behind_a_reply(self, session, waiting=1):
+        """The owner reads a long reply, and other sessions' prompt lines wait behind it, as they never cut one."""
+        open(os.path.join(self.dir, "home", "first-run"), "a").close()  # the first-run line is not what is tested
+        run(self.dir, "Stop", sleep="3", session=session, last_assistant_message="This reading takes a while. " * 6,
+            prompt_id="p1")
+        base.wait_for(self.log, "This reading takes a while.")
+        for number, (other, cwd, _said) in enumerate(self.WAITING[:waiting], 1):
+            request_for = {"hook_event_name": "PermissionRequest", "session_id": other, "cwd": cwd,
+                           "tool_name": "Bash", "tool_input": {"command": "make test", "description": "Run the tests"}}
+            subprocess.run([sys.executable, os.path.join(ROOT, "vc_agents", "claude_code", "prompt_hook.py")],
+                           input=json.dumps(request_for), text=True, capture_output=True, env=env_for(self.dir, "3"),
+                           timeout=10)
+            deadline = time.time() + 10
+            while time.time() < deadline and request(self.dir, session, {"cmd": "status"}).get("queue") != number:
+                time.sleep(0.05)
+            self.assertEqual(request(self.dir, session, {"cmd": "status"})["queue"], number)
+
+    def answered(self, other="waiting-one"):
+        """The user answered that session's wait in its own window: its call ended (PostToolUse, to the step hook)."""
+        payload = {"hook_event_name": "PostToolUse", "session_id": other, "tool_name": "Bash", "tool_input": {},
+                   "tool_use_id": "t1"}
+        subprocess.run([sys.executable, os.path.join(ROOT, "vc_agents", "claude_code", "step_hook.py")],
+                       input=json.dumps(payload), text=True, capture_output=True, env=env_for(self.dir), timeout=10)
+
+    def message(self, session, sleep="0.05"):
+        payload = {"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": "Now do something else."}
+        subprocess.run([sys.executable, START_HOOK], input=json.dumps(payload), text=True, capture_output=True,
+                       env=env_for(self.dir, sleep), timeout=10)
+
+    def current(self):
+        with open(os.path.join(self.dir, "home", "current"), encoding="utf-8") as handle:
+            return handle.read().strip()
+
+    def test_a_new_prompt_ends_the_reading_and_says_the_line_of_another_session_that_waited(self):
+        # That session's agent is blocked until the user answers: the hush keeps its line (decision 21).
+        self.wait_behind_a_reply(base.SESSION)
+        self.message(base.SESSION)
+        base.wait_for(self.log, "Approval needed")
+        self.assertTrue(any("Beta app waits for you." in line for line in spoken(self.dir)), spoken(self.dir))
+        history = request(self.dir, base.SESSION, {"cmd": "history"})["history"]
+        self.assertEqual(history[-1]["status"], "interrupted")
+
+    def test_a_message_in_another_session_says_the_line_that_waited_there_and_the_keys_stay_with_the_user(self):
+        # The controller the voice left hands the line over: the session the user typed in says it, so one voice
+        # speaks, and the media keys stay with that session.
+        self.wait_behind_a_reply(base.SESSION)
+        self.message("third", sleep="3")  # the voice follows the user: what the session it left read stops
+        left = request(self.dir, base.SESSION, {"cmd": "status"})
+        self.assertEqual((left["playing"], left["queue"]), (False, 0))
+        base.wait_for(self.log, "Beta app waits for you.")
+        status = request(self.dir, "third", {"cmd": "status"})
+        self.assertEqual((status["playing"], status["current"]["kind"]), (True, "prompt"))
+        self.assertEqual(self.current(), "third")
+        self.assertFalse(request(self.dir, base.SESSION, {"cmd": "status"})["playing"])
+
+    def test_every_line_that_waited_is_said_where_the_user_typed_and_the_keys_never_go_back(self):
+        self.wait_behind_a_reply(base.SESSION, waiting=2)
+        self.message("third")
+        base.wait_for(self.log, "Gamma app waits for you.")
+        deadline = time.time() + 10
+        while time.time() < deadline and " ".join(spoken(self.dir)).count("Approval needed") < 2:
+            time.sleep(0.05)
+        said = " ".join(spoken(self.dir))
+        self.assertLess(said.index("Beta app waits for you."), said.index("Gamma app waits for you."))
+        self.assertEqual(said.count("Approval needed"), 2, said)
+        self.assertEqual(self.current(), "third")
+
+    def check_a_line_whose_wait_was_answered_is_dropped(self, typed_in):
+        # The user answered in that session's window, so no other session waits: the line is stale, and the hush and
+        # the move of the voice drop it, as every hush did before.
+        self.wait_behind_a_reply(base.SESSION)
+        self.answered()
+        self.message(typed_in)
+        status = request(self.dir, base.SESSION, {"cmd": "status"})
+        self.assertEqual((status["playing"], status["queue"]), (False, 0))
+        time.sleep(1.0)
+        self.assertNotIn("Approval needed", " ".join(spoken(self.dir)))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "home", "control", "third.sock")))
+
+    def test_a_line_whose_wait_was_answered_is_dropped_by_the_hush(self):
+        self.check_a_line_whose_wait_was_answered_is_dropped(base.SESSION)
+
+    def test_a_line_whose_wait_was_answered_is_dropped_when_the_voice_moves(self):
+        self.check_a_line_whose_wait_was_answered_is_dropped("third")
+
+
+class UnattendedTest(unittest.TestCase):
+    """Scripted runs have no listener and must keep their output format."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+        base.write_executable(os.path.join(self.dir, "say-stub"), base.STUB_SAY)
+        self.log = os.path.join(self.dir, "say.log")
+
+    def tearDown(self):
+        stop_controllers(self.dir)
+        self.tmp.cleanup()
+
+    def hook(self, script, payload, **extra):
+        if not os.path.exists(os.path.join(self.dir, "home", "config.json")):
+            base.write_config(self.dir)
+        env = env_for(self.dir)
+        env.update(extra)
+        return subprocess.run([sys.executable, script], input=json.dumps(payload), text=True,
+                              capture_output=True, env=env, timeout=10)
+
+    def test_scripted_run_is_not_spoken_and_gets_nothing(self):
+        stop = {"hook_event_name": "Stop", "session_id": "script", "last_assistant_message": "Scripted output."}
+        start = {"hook_event_name": "SessionStart", "session_id": "script", "source": "startup"}
+        for extra in ({"CLAUDE_CODE_SESSION_ATTENDED": "0"}, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, {"VC_OFF": "1"}):
+            self.hook(base.HOOK, stop, **extra)
+            self.assertEqual(self.hook(START_HOOK, start, **extra).stdout, "")
+        time.sleep(0.6)
+        self.assertEqual(spoken(self.dir), [])
+        # It did not take the voice either.
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "home", "owner.json")))
+
+    def test_attended_session_speaks(self):
+        stop = {"hook_event_name": "Stop", "session_id": "person", "last_assistant_message": "Attended output."}
+        self.hook(base.HOOK, stop, CLAUDE_CODE_SESSION_ATTENDED="1")
+        base.wait_for(self.log, "Attended output.")
+
+    def test_no_setting_reads_scripted_runs(self):
+        # `unattended` was a setting once: a file of an earlier version that turned it on changes nothing.
+        base.write_config(self.dir, unattended=True)
+        stop = {"hook_event_name": "Stop", "session_id": "script", "last_assistant_message": "Not read at all."}
+        start = {"hook_event_name": "SessionStart", "session_id": "script", "source": "startup"}
+        for extra in ({"CLAUDE_CODE_SESSION_ATTENDED": "0"}, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}):
+            self.hook(base.HOOK, stop, **extra)
+            self.assertEqual(self.hook(START_HOOK, start, **extra).stdout, "")
+        time.sleep(0.6)
+        self.assertEqual(spoken(self.dir), [])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "home", "owner.json")))
+
+
+if __name__ == "__main__":
+    unittest.main()

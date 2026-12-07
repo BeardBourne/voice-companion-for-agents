@@ -1,0 +1,16 @@
+{
+  "name": "voice-companion",
+  "description": "Voice Companion: hear your coding agent's replies read aloud",
+  "owner": {
+    "name": "BeardBourne",
+    "url": "https://github.com/BeardBourne"
+  },
+  "plugins": [
+    {
+      "name": "voice-companion",
+      "source": "./",
+      "description": "Hear your agent: its replies read aloud on macOS as it wrote them, in your language, with media-key control.",
+      "category": "productivity"
+    }
+  ]
+}

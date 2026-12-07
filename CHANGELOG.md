@@ -1,0 +1,1205 @@
+# Changelog
+
+## Unreleased
+
+### A fall back to the plainest voice is not silent
+
+The owner's report: the engine fell back to the system voice and the
+degradation went unnoticed. The controller leaves `last-fallback.json` when a
+voice fails and the plainest voice of the language reads instead; the Stop
+hook takes the note once and tells the agent, whose next reply tells the user.
+
+### Thinking notes are not read
+
+The owner's request of 2026-12-02: the ladder is about the final reply, the updates
+the agent writes and the steps it takes. A thinking note is none of them. It is no
+longer read in place of an update when the agent writes nothing before a tool call:
+a backend that returns its reasoning as plain text (an API model, for one) made the
+fallback read aloud what a model with signed thinking never showed.
+
+### One ladder, and Brief is a switch
+
+The owner's request of 2026-12-01: fewer commands. Ping is now the bottom rung of
+the ladder, under the final reply, the updates and the steps, and `/vc more` and
+`/vc less` move along all four; either one turns the voice on when it is off.
+Brief is a switch, `/vc brief` (or `/vc brief on|off`): while it is on, the final
+reply you hear is the agent's spoken version of it, at every rung above Ping.
+`/vc read` and `/vc ping` are gone as commands. The setting `mode` is gone: a
+config that names it becomes the rung of ping or Brief on the first time it is
+read, and the key is dropped. The first `/vc off` suggests `/vc less`.
+
+### The voice follows where you act, and /vc here
+
+The owner's request of 2026-12-01: the voice should follow the session in front of
+you, in a terminal, VS Code or the desktop app. Claude Code tells a plugin nothing
+of which session is in front, so what you do is the sign: an answer to what waited
+for you in a session (a permission, a question, a plan) now moves the voice there,
+as a message does. Each move makes the session's list its own replies.
+
+`/vc here` moves the voice to its session and holds it there: a message or an
+answer elsewhere no longer moves it. `/vc here` in another session moves the
+hold, and `/vc free`, typed anywhere, ends it. A hold ends with its session, so
+one left behind never keeps the voice from you. `here` came back at the owner's
+word: it went with `move` when messages began to move the voice, and messages
+alone do not follow where you look.
+
+### Structure you can hear
+
+The owner's request of 2026-12-01. The engine is pinned at its merged main, which
+reads Markdown with a ladder of pauses: list items 450 ms, paragraphs 700, a
+heading 900 before and 450 after, a bold line standing alone as a heading, a colon
+between words a comma and 250 ms, a bold label that opens an item 400 ms, and 600
+before and 1200 after "Table on screen.". Numbered items say their number again.
+Replies take about 4% longer to read.
+
+### Each session's list is its own replies
+
+The owner's request of 2026-12-01: after moving to another session, the keys
+should go through that session's replies. When the voice comes to a session now,
+its list becomes its last ten replies, read from its transcript and not played,
+so Previous and Next go through them, those it finished while another session
+had the voice included. Play after a ping reads the reply without adding it to
+the list of the session that has the voice. The engine is pinned at
+work/session-tracks for its `list` command.
+
+### Your reply before other sessions' pings
+
+The owner's request of 2026-12-01, with pings of a paragraph: three pings that
+waited ahead of your own session's reply could hold it back for a minute. The
+engine is pinned at work/queue-order, which changes what waits for what:
+
+- Your session's reply is said before the pings of other sessions that wait,
+  and cuts a ping that is being said, after its sentence. Play still reads the
+  reply that ping announced. Pings still go before updates.
+- An update no longer cuts the update that is being said: that one is said to
+  its end, and only the newest of those that come meanwhile waits.
+- A ping names its session, so a session that finishes again before its ping is
+  said is announced once, with its newest reply.
+
+### A ping says the first paragraph of the reply
+
+The owner's request of 2026-12-01. A ping said only the first sentence of a
+reply, which often said little ("Yes, five things, in order of how much they
+could cost you."), and a question at the end could be said alone, with nothing
+to tell what it asks ("Question: Want me to?"). Now:
+
+- A ping says the first paragraph: the first sentence always, cut at 40 words
+  as before, and the whole sentences after it in its paragraph while the whole
+  stays within 50 words (`PARAGRAPH_WORDS`). A lead-in at the end of the
+  paragraph says nothing alone and ends it. A first sentence that was cut has
+  nothing after it. Over 842 recent replies the first paragraph had a median of
+  21 words, and 35 % of them were one sentence, which is said as before.
+- The question the reply ends on comes with the sentences of its own paragraph
+  that lead up to it, from the paragraph's start and whole, within the same 50
+  words with the question: "I can also write a short guide. Question: Want it?".
+  A question that is a paragraph of its own is said alone, as before. The first
+  paragraph never takes in the question, so a reply of one paragraph says its
+  question once, after "Question:".
+- `pings.first_sentence` is `pings.first_paragraph`.
+- Still asks no model for anything. Play still reads the whole reply.
+
+### The choices of the reply buttons are said after the question
+
+The owner's request of 2026-11-29 ("Yes, read them" to "Should the voice read the
+button choices aloud after my question?"). A listener who does not look heard the
+next-step box's question but not what its buttons answer. Now:
+
+- After the question, one line of the engine's word list says the labels of the
+  reply buttons, the entries of the box's `actions` that have a `label` and no app
+  `action`, in their order, the last after "or" (`prompt.choices`): "Question:
+  Should the voice read the button choices aloud? Choices: yes read them, or not
+  now." An app action, such as commit, is never said.
+- The labels are the agent's words, each with a small first letter as in the
+  words of an approval line (a first word of one letter, "A first", keeps its
+  capital), without the mark it ends with, and without a comma of its own or
+  another mark the rulebook says as a pause (a semicolon or a colon before a
+  space, a dash between spaces, an em dash, the commas of Japanese, Chinese and
+  Arabic, a mark that ends a sentence inside it, as in "Fix it. Then push"). The
+  commas between the choices tell them apart: "Yes, read them" said with its comma
+  sounded like two choices. Brackets go and their words stay: the rulebook leaves
+  out what brackets hold, which in a label is often what tells two choices apart
+  ("Merge (squash)", "Merge (rebase)"). The line's own marks are a colon, commas
+  and a full stop, which the rulebook says as pauses; no quotes and no semicolon,
+  which a voice may say as words.
+- Only for two buttons or more: one alone would sound like the only answer,
+  while the user may answer anything and an app action may stand beside it. A
+  label with nothing a voice says, such as an emoji, is left out, and no line is
+  said when two would sound the same. Not when what is heard before the line names
+  every label already, its words in a row: in Read mode the reply with its
+  question line ("Shall I push it, or wait for CI?" names "Push it" and "Wait for
+  CI"), in Brief mode the spoken version. That is judged on what the voice says,
+  after the rulebook: labels written only in a table, a code block or a path,
+  which the voice leaves out or says as "this", were never heard, and the line
+  is said.
+- Read mode: the line follows the question line, in the same reading, also when
+  the reply asked the question itself and so has no question line.
+- Brief mode: the spoken version comes from the agent through the speak tool.
+  When the turn ends on the box with labels, Brief's request asks the agent to
+  end its spoken version on the box's question and then say the choices in the
+  buttons' own words, the last after "or", with no comma inside a choice
+  (`brief.CHOICES`, with the labels quoted). When it leaves them out after all,
+  the reply hook, which compares the text of Brief's speak call with the labels
+  at `PreToolUse`, has Brief keep a flag with the time of the call; the `Stop`
+  that ends the turn takes it once and hands the line over as a final reply that
+  names the spoken version, the first final reply of the session's list after
+  that time, in the engine's new `follows`: it is said right after it, with no
+  prompt line or ping of another session between them, which would make the
+  choices sound like the answers to that session's question, and not at all once
+  something else was said after it, nor when the spoken version is not in the
+  list. It goes into the list after the spoken version. A turn that ends on an
+  error after the speak call (`StopFailure`) says the line the same way, before
+  the line that it stopped. A turn with no spoken version reads the reply as
+  written, with the question and the line, as Read does.
+- Ping mode: the ping stays one short line, who replied, the first sentence and
+  the question, with no choices. A ping is for a listener away from the screen,
+  said between other readings, and past three they merge into one; the choices
+  matter once the user answers. The reply that goes with the ping has them after
+  its question, so Play reads them. A session without the voice pings the same
+  way.
+- Kept: nothing new but Brief's flag, which holds the time of the speak call.
+  The labels were kept for the end of the turn already.
+- The engine is pinned at the commit that adds `follows` to an `enqueue`.
+- The README (Read, Ping, Brief, What waits for you, Privacy), docs/replies.md
+  and docs/architecture.md say what is read after a question.
+
+### Confirm: the agent's own question counts until the next turn
+
+Found in the owner's live test of 2026-11-29: a click on "Yes, read them" more
+than three hours after the agent's question was read back, because a kept
+question counted only within the hour (`ANSWER_WITHIN`). Now the agent's own
+question, for a plain yes or no and for its reply buttons alike, counts until the
+session's next turn starts, Confirm is turned off, or the session ends, as before,
+and no longer within the hour: it stays on the screen and holds nothing back. Only
+Confirm's clean-up of records two weeks old still goes by the clock. While a
+question of another session that came since still waits for the user, a plain yes
+or no is read back, as before; once that one is answered, the agent's own
+question counts again. A request that waits for its read-back keeps its hour,
+which guards a request nobody confirmed: a message later than that is a new one,
+as before. `vc confirm` says that the answer counts however long you take, as do
+the README's Confirm section and docs/replies.md.
+
+- The flow of that turn is a test: in Brief mode with Confirm on, the box with a
+  question and two labels, the first `Stop` where Brief asks, the speak call, a
+  short text after it, the second `Stop`, then a click on a label three and a
+  half hours later, which the agent reads as the option picked. The box's
+  question and its labels went through the second `Stop` and the text after the
+  speak call already: what the agent writes after the speak call is no reply,
+  and that `Stop` still finds the box, which the first one leaves in Brief. Only
+  the hour read the click back.
+
+### The same Stop sent twice reads nothing twice and keeps the box
+
+Found in the review of the line of choices. Claude Code may send a turn's `Stop`
+twice. The second found no next-step box, which the first had taken to read its
+question: in Read mode it read the reply again without the question, and told
+Confirm that the turn asked nothing, or kept the reply's own question without the
+box's buttons, so that a click was read back. In Brief mode the first `Stop` sent
+again ended the turn there and then: it took the box before the speak call, so no
+line of choices came and the buttons were lost, and it ended the turn's heartbeat.
+Now:
+
+- The `Stop` that reads the box's question keeps it, marked with a digest of the
+  words that `Stop` ended on, until the next message: the same `Stop` again, the
+  same turn ending on the same words, finds the same question and labels, reads
+  nothing twice and tells Confirm the same. Any other `Stop` finds nothing, as
+  before.
+- In Brief, the `Stop` at which Brief asked, sent again, does nothing at all
+  (`at_stop` answers "again"), also once the turn has ended: Brief keeps a digest
+  of the reply it asked on.
+- A box kept for its own turn counts however long the turn takes; the ten minutes
+  after which a box is dropped apply only to one whose turn is not known. A Brief
+  continuation slowed by retries lost the box, its line of choices and its
+  buttons before.
+
+### Confirm: a click on a reply button answers the agent's question
+
+The owner's request of 2026-11-29. The desktop app's next-step box shows the
+agent's question with up to two buttons, and a click on a reply button sends its
+label as the user's message ("Yes, skip it", "Done, check it", "Keep themes
+later"). Such a message was read back unless it happened to be a plain list
+phrase. Now:
+
+- The labels of the reply buttons, the entries of the `mcp__ccd_turn__wrap_up`
+  call's `actions` that have a `label` and no app `action`, are kept with its
+  `ask` by the path that keeps the question: the reply hook keeps them at
+  `PreToolUse`, and at `Stop` passes them on to Confirm with the question, which
+  keeps them beside the question's time. They go whenever the question goes: a
+  message, another prompt that starts a turn, a later turn that ends, the box
+  shown again with no question, Confirm turned off, a cleared session, the end
+  of the session (`SessionEnd` now forgets Confirm's question too, and leaves a
+  request that waits).
+- With Confirm on and nothing waiting, a message that is one of those labels
+  answers that question, under the same conditions as a plain yes or no: the
+  main agent's question of the last turn, however long ago (see "Confirm: the
+  agent's own question counts until the next turn" above). A message is a label
+  when it is the label as written, spaces aside, or else the only label it
+  matches as the lists compare a reply (capitals and the marks dictation adds do
+  not count). Labels that differ only in marks, such as "+1" and "-1", are told
+  apart only as written: a message that could be either is read back, so that the
+  note never names the other one. Nothing is restated, nothing waits, no tool is
+  held, and the agent reads one short note that it picked the option, named as
+  the agent wrote it: the agent acts on it, whether it is a yes, a choice or a
+  no, and after an option that declines the offer says so in one short sentence.
+  A label is matched before the lists, so a "No" button is the option it names.
+- A question of another session that came since and still waits reads a plain
+  yes or no back, which may be meant for it, and a click too. The review had let
+  a click through there, as it is on this session's box; the owner chose to have
+  it read back ("No, read it back", 2026-11-29), so `confirm.clicked` is gone.
+- A `Stop` that comes again in the same turn, after another hook made the agent
+  go on (`stop_hook_active`), and asks nothing itself leaves the question the
+  turn's first `Stop` kept, buttons and all: that `Stop` took the box to read its
+  question, and the box still shows. Before, the second `Stop` forgot it, and a
+  click or a plain yes was read back. The box shown again in that turn with no
+  question still forgets it.
+- A message that only starts with a label, or adds words to it ("Yes, skip it and
+  push"), is a new message, read back as before. Typing a label counts as
+  clicking it: the hook cannot tell them apart. A plain yes or no that is no
+  label, a reply to a read-back, the unlock flow, Confirm off, scripted runs and
+  commands are as they were; a read-back's own box is refused like every tool
+  while its request waits, and keeps nothing.
+- Kept: the labels, which the agent wrote, never the user's words. The note names
+  no word of the user's either: it quotes the label as the agent wrote it, with
+  the label's own double quotes made typographic.
+- `vc confirm` says so, as do the README's Confirm section and what it says is
+  kept, docs/replies.md and docs/architecture.md.
+
+### Confirm: a plain yes to the agent's own question is not read back
+
+The owner's request of 2026-11-29. A plain "Yes." to a question the agent had just
+asked of its own accord was restated and asked about again, though it answered
+the agent's question. Now:
+
+- With nothing waiting, when the main agent's last turn in the session ended on a
+  question for the user, a message made only of the phrases of the confirm list
+  ("Yes.", "Go ahead.") is that question's answer: nothing is restated, nothing
+  waits, no tool is held, and the agent reads one short note, in place of a
+  read-back note, that the user said a plain yes, which it takes as its answer and
+  carries on, asking which one if its question offered a choice that a yes does
+  not settle. A message made only of the phrases of the decline list ("No.") is a
+  plain no, taken as the answer too: if the agent asked whether to do something,
+  it does not do it, and says so in one short sentence. The lists match as they
+  match a reply to a read-back, and a message of both lists is no plain answer.
+- Anything else is a new message, read back as before: "Yes, but use baz", a new
+  request, a long message. A plain yes counts however long after the turn it
+  comes (see "Confirm: the agent's own question counts until the next turn").
+- Which turn ended on a question is not guessed anew: the reply hook passes on,
+  at `Stop`, what it already reads there for the session's record. That is the
+  question of the desktop app's next-step box of that turn (the agent's
+  `mcp__ccd_turn__wrap_up` call with an `ask`, which the hook sees at `PreToolUse`
+  and keeps for the turn's end), else the question the reply ends on, and in a
+  turn Brief went on with, the reply Brief held. In Brief mode the question the
+  spoken version ends on counts too: the user heard it, and Brief's request asks
+  for one when the user must decide something, so the reply on screen may not
+  ask it. Brief keeps only that the spoken version ends on a question, as a flag
+  at the speak call it allows, and it counts while the session still has the
+  voice at the `Stop`. Left out: a question tool, whose answer comes in its own
+  dialog and never as a message, and a reply whose question is not its last
+  sentence ("Shall I add a test? Let me know.").
+- The next-step box's question belongs to its turn: it is kept with the call's
+  `prompt_id`, so a turn that never stops (Esc, an error) leaves it to no later
+  turn, such as one a task notice starts, and the box shown again in its turn
+  with no question drops it. The voice no longer reads such a stale question after
+  a later turn's reply either.
+- Only the last turn's question counts, in the session it was asked in: the
+  user's next message, and any other prompt that starts a turn (a command, a task
+  notice, a wake-up, `/vc setup`), forgets it, while any other typed `/vc` line,
+  which starts no turn, leaves it. A helper agent's question never reaches it, and
+  a turn that ends while a request waits is a read-back, whose question is
+  answered as before. Confirm off keeps nothing, and turning it off forgets what
+  was kept, so a question asked before Confirm was turned on is read back. Only
+  the time a turn ended on a question is kept, never its words.
+- When another session asked the user something after the question, its record
+  says so: a question its turn ended on, or a permission or a form it waits for,
+  written later. A plain yes may then be meant for that one, heard last as a ping
+  through the voice, so it is a new message and read back. A question the user
+  has answered in its own window waits no more there, and does not count.
+- `vc confirm` says so, as do the descriptions of the two lists, the README's
+  Confirm section and settings, docs/replies.md and docs/architecture.md. The
+  one-line descriptions of Confirm (`/vc`, `vc help`, the `confirm` setting) say
+  that the agent restates each new message.
+
+### Confirm: the agent asks in its own words and judges the answer
+
+The owner's request of 2026-11-29. Confirm judged replies by exact words, so "Yes,
+go ahead." and "... all others I agree. go ahead." were both taken as corrections
+and restated again. Now:
+
+- The restatement ends with one short yes-or-no question in the agent's own
+  words, such as "Shall I go ahead?", whose yes means go ahead, with no list of
+  replies after it.
+- A reply made only of the phrases of one list settles the request at once: the
+  replies that confirm ("yes", "y", "go ahead", "do it", "go on", "correct",
+  "right", "you're right", "you are right", "you're correct", "you are correct")
+  or those that decline ("cancel", "no", "never mind"), in any order, repeated,
+  with "and" or the marks of dictation between them. Capitals and those marks do
+  not count, an apostrophe is a mark as before, and a phrase counts only as whole
+  words: "yesterday", "go ahead and delete everything" and "yes but use baz"
+  settle nothing. The lists are new settings, `confirm_words` and `decline_words`
+  (`/vc config confirm-words yes, sure`, with or without quotes), whose defaults
+  are lines of the engine's word list; an empty or broken list is the default
+  again, and `/vc config confirm-words ""` brings it back.
+- Any other reply goes to the agent, with a note that asks it to judge: a plain
+  yes in any words is carried out; a change or an addition, even after a yes or a
+  no, is restated as it now stands and asked again, unless the message ends by
+  clearly saying to go ahead, and then it is carried out as changed; a request
+  about something else drops the one that waited and is a new message, so an
+  earlier request is never carried out without a yes to it; a no is dropped, in
+  one short sentence. A reply comes within the hour: a message sent later than
+  that after a restatement is a new message.
+- A new message is restated unless it clearly says to act without a read-back
+  (for example it ends with "go ahead", or says there is no need to confirm): the
+  agent judges that too, and carries it out at once. The fixed phrase "go on
+  without confirm" is gone.
+- The agent passes on what it judged with the `unlock` tool of the plugin's own
+  server, the pinned engine's `vc mcp`, with "go" or "drop". The hook releases the
+  request when it sees that call at PreToolUse, and allows it, so that it never
+  asks for permission; the tool itself only answers. Only a call in the turn of
+  the user's message releases anything: the hook keeps that turn's `prompt_id`,
+  and in a turn the user did not start, such as a task notice or a wake-up, it
+  refuses the call. While a request waits, every other tool is still refused,
+  except the tool search that loads `unlock`. The refusal follows what set the
+  request waiting: a new message is read back first, and a yes to an earlier
+  request does not count; after a reply, the user's latest message decides. One
+  server, not a second one: it is declared already, starts once per session, and
+  its tool says nothing of Claude Code or of Confirm's rules.
+- Each note names Voice Companion, says that the tool search loads `unlock`, that
+  the call needs no word (a word about it would be read aloud as an update), and
+  what to do in a session that has no `unlock` tool, such as one open before this
+  version: ask for a plain yes or no, which the lists settle.
+- What stays: a command typed while a request waits drops it, and now `/vc setup`
+  does too, since the agent runs it in a turn; scripted prompts are never
+  restated; Brief asks for no spoken version of a restatement; Confirm works in
+  every mode and with the voice off. `vc config confirm off` drops what waits, as
+  `vc confirm off` does. A message that starts with a tag of the user's own, such
+  as "<div> is misaligned", is restated: only a program's markup is passed over. A
+  state that cannot be written holds nothing back. `/vc confirm`, the state `/vc`
+  shows, the help, the skill, the README, docs/replies.md and
+  docs/architecture.md say the new rules. The engine is pinned at the commit that
+  adds the lists, the setting of phrases, the unlock tool, the commas of other
+  languages, unquoted lists and `Profile.changed`.
+
+### Steps and labels at the voice's own speed
+
+The engine now says a step and a label such as "Code on screen." at the rate of
+the reading, only a little quieter (the owner, 2026-11-29). The engine is pinned
+with that change, and the docs say so.
+
+### Playback fixes from the review of the night build
+
+The engine is pinned with the playback fixes the review of the night build found:
+
+- Next during an update, a step, a ping or a prompt line skips it and plays what
+  waits. When a reply had been cut off before, as sending a message cuts it, Next
+  went back into that reply at its next sentence and read on from there.
+- Next past the newest reply during a replay lets what waited be said, such as
+  another session's prompt line or a ping. It was dropped.
+- A microphone hold ends after the Mac slept, once the microphone has been found
+  free for two and a half seconds; a dictation that goes on is found again within
+  that time and keeps the hold. It never ended, and every reading was refused.
+- A final reply kept during a microphone hold is read from its start by Next too,
+  pressed once or twice. Next began at its second sentence, or said where things
+  stand, and a double press skipped the reply.
+- `vc say`, the Quick Action and Brief's speak tool read in the session that has
+  the voice even when its controller has left after an idle hour, and start it.
+  They read in a controller of their own, and the next ping started the owner's
+  controller beside it: two voices at once. That controller reads now only while
+  nobody has the voice, or while a reading begun there then goes on, and the
+  Quick Action, the reader bridge and the speak tool's stop_speaking stop what
+  plays there as well.
+
+### Prompt lines and Confirm, after the review of the night build
+
+The fixes of the review's area "prompt line and Confirm", and those of the skeptic who checked them. The engine is pinned at
+22065a0.
+
+- In the terminal, a question and a plan were said twice: their own line, then
+  "Approval needed: use a tool." about six seconds later, from a notification that
+  names no tool. A notification is now no second line while the session's record
+  says it waits on a line that was said, whatever its words; this replaces the
+  count of told requests in `prompt-waits.json`, which is no longer written. A wait
+  that no line announced and that names no tool is "Approval needed.", never "use
+  a tool". The question a turn ended on is no such wait: the record marks it
+  `ended`, and a dialog that opens while the session rests (a message of another
+  session that needs approval, the browser) is said, in a session without the
+  voice too, where it went unheard.
+- The sandbox's ask for the network is recognised in the terminal's words ("A
+  sandboxed command needs network access") and always said as "connect to the
+  network", also right after a permission that was answered at once, which used
+  to swallow it.
+- At the rung of updates, the agent's words before a call that waits for
+  permission (or a form) were read after the approval line, so the same thing was
+  said twice and the wait was not the last thing heard. They are passed over, as
+  before a question or a plan, and no step follows the line either.
+- Your message stops what is being read, but keeps the prompt lines of other
+  sessions while one of them still waits for you in its turn, since that agent is
+  blocked: one that waited behind the reading is said at once, and one that is
+  being said is said to its end. When the voice moves to the session you typed
+  in, the controller of the session you left hands the lines over (the engine's
+  `interrupt` with `keep` and `hand_over`), and the session you typed in says
+  them: two voices never speak at once, and the media keys stay with you. A line
+  whose wait you answered meanwhile in its own window goes with the reading, as
+  every line did before; a double press still drops everything.
+- More approval lines say what the call does: "read a file", "search the files",
+  "search the web", "start planning", "use a skill", and a tool server's tool by
+  the name Claude Code shows ("use create issue"). A notification for a wait no
+  request announced says as much: the desktop app's "Create Issue" is "use create
+  issue", the terminal's "Claude Code wants to enter plan mode" is "start
+  planning", and its "Claude Code needs your approval for the plan" is known as
+  the plan, whose line was said when it started.
+- Confirm: "yes" confirms, as "go ahead" and "y" do, and the restatement ends by
+  naming the replies. A command or a skill typed while a request waits drops the
+  request, so that its tools run (they were all refused), and the agent is told
+  so, since its last note said that every tool is refused. A call that Confirm
+  refuses says no question line and no step, keeps no wrap-up question and marks
+  nothing as waiting. Every tool is refused while a request waits, the speak tool
+  and tool search too: Brief asks for no spoken version of a restatement, and the
+  note no longer says the speak tool may run.
+- Known limits. Claude Code's request names no call, so a session's record holds
+  one wait: with two requests at once, or a helper that waits while the main
+  agent works on, the answer to one or the agent's next call ends the record's
+  wait, and the notification of the other adds a plain "Approval needed.". A call
+  that was approved and still runs keeps its wait until it ends, so a dialog it
+  opens that no hook announces is not said, as before. A line still queued when
+  its wait is answered in its own window, with no message typed, is said later
+  (the review's finding 10, left for after the merge).
+
+### Pings and the session rule after review (review of the night build)
+
+- Prompts that come back by themselves never move the voice: a `/loop`, a timer or a wake-up when it fires, a scheduled task of
+  the desktop app, and the first message of a session the desktop app starts or
+  hands a task to. Claude Code sends no `source` with them, so the hook keeps a
+  digest of the prompt (never its words, in `scheduled.json`) when the tool that
+  sets it is called (`CronCreate`, `ScheduleWakeup` and `start_session`), and from
+  the list of what will wake the session that every `Stop` carries
+  (`session_crons`). It knows the prompt where it fires, and nowhere else: a timer
+  or a wake-up in the session that set it, a timer saved with the project
+  (`durable`) in a later session of that folder, a new session's brief once,
+  wherever it opens. The same words typed in another session are the user's, and
+  never keep a digest alive. A timer counts until the end of a turn no longer
+  lists it (the loop was stopped or ran out), its session ends, or 30 days pass,
+  as Claude Code ends recurring jobs then; a wake-up only around the time it is
+  due. The desktop's own openings ("Background (from the session that started
+  this one):", "Task (...)", a hand-off's words, a scheduled run's tag and notice)
+  and a timer Claude set, in any words ("[Hourly timer set by Claude ...]"), are
+  known by their words.
+- A message that starts with a tag of its own, such as `<div> is misaligned`, is
+  the user's and moves the voice. A tag whose name has a "-" or a "_" is always a
+  program's (`<task-notification>`, `<mcp-polling-update>`, `<slack-ping>`, and a
+  tag Claude Code adds later), and so are the one-word tags Claude Code uses
+  (`<tick>`, `<event>`, `<channel>`, `<wake>`, `<relay>`); pasted text and a shell
+  command typed in the prompt hold the user's words. The cost: a message that
+  starts with a component of the user's own named with a "-" moves nothing. What
+  the desktop app puts before the user's words (a terminal's selection, the
+  element picked in a preview, an attached issue or files) is passed over, as the
+  editor's selection is. Messages that open with "A message arrived from ...:" (a
+  channel or a plugin), "Another Claude session sent a message while you were
+  working:", a peer's or the coordinator's message, activity in a bound
+  conversation, or a voice call's record are known by their words too.
+- Terminal and VS Code sessions are named by the title Claude Code made for them
+  (its `ai-title` records), where they used to be named after their folder. The
+  name somebody gave last, read from the transcript, comes first, since a rename
+  shows there at once; then the title Claude Code hands the hooks, which can be
+  the one from before a rename. The record Next reads and the ping now use the
+  same name. A session in the home folder is "home folder", not the login name,
+  which sounded like a person replying.
+- The first sentence of a ping always ends with a stop, so an item of a list no
+  longer runs into "Question:". The items of a list are said together, up to
+  three ("Fixed the stream and added a test."), and a lead-in that ends with a
+  colon takes what it leads to: the next sentence ("Here is what I found: the
+  cache is stale."), or the items of its list ("Two options: ship now and wait.").
+  A line in bold that stands as a heading ("**What changed:**") is passed over as
+  a heading is. The question the reply ends on is never taken into a lead-in, and
+  a question the first sentence says already is not said again after
+  "Question:".
+- A turn that ends on an error, such as a rate limit, fires `StopFailure` and no
+  `Stop`. It now says "Voice companion engine stopped on an error.", as a ping from
+  another session and at once in the session that has the voice, and the session's
+  record says it is done; it used to say nothing and stay "working" for a day.
+- A helper's permission request no longer keeps the session waiting until the
+  helper finishes: that helper's call ending, its next call or its stop ends the
+  wait. A question of the main agent stays while a helper works beside it. The
+  permission notification that follows the request names nobody, so it leaves the
+  wait to the helper that asked, with the voice off as well.
+- A record that says a session works is written again when a call ends or a helper
+  goes on, at most once a minute, so Next never says "No news" of a session at work.
+- A pointer to the current session that cannot be written no longer keeps the
+  session the user left from being stopped.
+- The engine is pinned at b2276cb: Next leaves out records from before the Mac
+  started, says "No news for ..." of a session that sent nothing for ten minutes
+  (Esc fires no hook), says what one other waiting session waits for, and counts
+  several of one name ("two web app sessions"); the pointer is written through a
+  temporary file of each writer's own, and a controller whose pointer cannot be
+  written still reads.
+
+### Brief and the steps, after the review of the night build
+
+From the review of the night build. The engine is
+pinned at 014e206.
+
+- The speak tool of an older setup, `mcp__voice-companion__speak`, which the
+  Claude app's own server still gives Code-tab sessions with the order to speak
+  after every reply, is refused in every mode, with a reason that says Voice
+  Companion reads replies itself and asks the agent not to call it again or
+  mention it and to go on as if it had run, which fits a call in the middle of
+  the work too. Its older engine retired this plugin's controllers. When the
+  agent writes only text after the refusal, such as a comment on it, the turn
+  ends on the reply it wrote with the call: that is read, or asked of in Brief,
+  or pinged, and the comment is not. Quitting the Claude app and opening it
+  again removes the tool.
+- One Brief turn without a speak call no longer sets Brief aside for the whole
+  session: its reply is read as written, and only two such turns in a row say
+  that Brief does not work there. `/vc brief` there counts from none again, also
+  after a single miss.
+- When the user sends a message in another session while Brief's request runs,
+  the speak call is refused instead of being read in the other session, and the
+  turn ends with a ping of its reply, not of what the agent wrote after the call.
+  A speak call that came just before the move gets the ping too, since the
+  user's message stopped that reading.
+- A Brief turn whose request ends on an error (StopFailure) reads its reply as
+  written instead of losing it.
+- A Brief reply that ends on a question leaves the session waiting on it, for
+  Next, instead of done.
+- The speak tool answers "Done: Voice Companion has the text. Nothing more is
+  needed for it." instead of how many characters were read with which voice,
+  which drew a comment on screen after every Brief call in the trial runs.
+- A turn stopped with Esc no longer hears "Still working." twenty seconds later:
+  the hooks give the engine the transcript, where Claude Code writes the stop.
+  The two lines of a stop are named whole, so the copy that Claude Code makes of
+  them in the next turn's first request, with a newline, does not silence the
+  next turn's heartbeat.
+- The short sound when your message is received, at the rung of steps: macOS's
+  Tink, quiet, for your own messages only. Tests stand in for the player.
+- `/vc more` reaching the steps in the command line or VS Code says that the
+  steps of a task list need `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` when it is not set.
+
+### Commands and docs after the review of the night build
+
+- `/vc read`, `/vc ping` and `/vc brief` turn the voice on when it is off, and
+  say so ("Voice Companion is on."): the first `/vc off` suggests Ping
+  "instead", which left the voice off and Ping silent. `/vc more` and `/vc less`
+  do not turn it on.
+- In Ping mode, `/vc more` and `/vc less` say that Ping reads one line per turn
+  and that the ladder is for Read and Brief, and move nothing. They used to move
+  the ladder silently, so a later `/vc read` brought steps nobody chose.
+- `/vc` names the other modes too ("Type /vc ping or /vc brief to listen another
+  way, ..."), as the first-run line, which sends a new user there to change what
+  is read, promises; in Ping mode it names Read and Brief instead of the ladder.
+  At the bottom of the ladder, `/vc less` suggests Ping.
+- A typed `/vc` line is matched without regard to capitals or a full stop at its
+  end, so a dictated "/vc Ping." runs, and `vc` and one command without the slash,
+  such as `vc help`, run too; Confirm leaves them alone as it does a `/vc` line,
+  and the session rule reads them as the start hook does, so none moves the
+  voice. A longer line without the slash stays a message for the agent. The text
+  of `say` and `test` is kept as typed; a voice's name and a setting keep their
+  capitals but lose the full stop, so a dictated "/vc voice Samantha." works. A
+  line that still cannot be run gets one line that points to `/vc help` and names
+  only the words the command does not take ("`confirm` does not take
+  `please`."), never argparse's usage, also for a shortened `--he`; `/vc -h` is
+  the help.
+- Inside a session the help and every message name the commands as they are
+  typed there, `/vc ...`; a terminal keeps `vc ...`. The engine is pinned where
+  the key commands say that the voice is off instead of "disabled", where the
+  help says what Next does with nothing newer, and where `vc-python` never runs
+  the stub python3 of a Mac without the Command Line Tools.
+- On a Mac without Python 3, every hook ran that stub, which asks to install the
+  tools and fails. Now nothing runs, and the session shows once that Voice
+  Companion needs Python 3 and how to get it (`xcode-select --install`): the
+  engine's launcher runs `claude_code/no_python.sh` in the hook's place, which
+  says it at a session's start or a prompt, never at a session's end, where
+  nobody would see it. `bin/vc-hook` still hands its process on, so a hook that
+  Claude Code ends on its timeout leaves nothing running.
+- When a session ends, a reply that Brief held for a spoken version that never
+  came (after an Esc) is forgotten, as the question kept for the end of its turn
+  already was. The README's privacy section names both.
+- `scripts/dev/install_local.sh` no longer says the snapshot is live when Claude
+  Code reads the plugin from another marketplace of the same name, such as the
+  GitHub one: it says so and stops, before it installs anything from there. When
+  it cannot export HEAD, as outside a git checkout, it stops too, and leaves the
+  snapshot as it was: the export used to go through a pipe that lost git's
+  failure, and an empty export emptied the snapshot.
+- The README and `claude_code/context.py` say what `VC_OFF=1` does: it keeps
+  the hooks out of a run, while the `vc` command and the speak tool still speak.
+  The Python requirement comes before the install lines.
+
+### Replay is a plain playlist
+
+The engine is pinned where replay is a plain playlist, at the owner's word.
+Previous or Next moves to a reply in the list,
+and the replies after it follow in order to the end of the list. Nothing
+remembers what was playing when the key was pressed: it ends there, and a reply
+is read from its start when the list comes to it. A replay used to set the
+reading that played aside and hand back to it when the replay ended with nothing
+new. Anything new still plays at once and ends the run. The README says so.
+
+After review, the engine is pinned at 4f1fbfb: a prompt line, a ping or an update
+that was already waiting no longer ends the run, and is said when the list has
+played to its end; a reply in the list that nobody has heard yet is read live in
+its turn instead of replayed; the reader's next batch no longer cuts the batch the
+list reads again; and a replay of a Siri voice is spoken through one stream, so
+its sentences no longer tick.
+
+### The README, rewritten around the modes
+
+The README now starts with what Voice Companion is good at (free, no time limit,
+the agent's exact words, voices that stay on the Mac, any model inside Claude
+Code, DeepSeek included), then installs, then goes by scene: Read for listening
+along, Ping for being away, Brief for listening instead of reading, with the
+ladder and its steps, what waits for you, the keys and the commands, several
+sessions, Confirm, and the settings. It is a quarter shorter than before.
+
+- It says what it costs: Read and Ping ask no model for anything, Brief costs one
+  short extra exchange per turn, and the model has to call the speak tool when
+  asked.
+- The table of steps moved to `docs/replies.md`, where steps are described, and
+  the README keeps a short account of them. A line there that still said `cues off`
+  is gone: the labels have no switch.
+- The Languages section says what is true now: the lines Voice Companion adds
+  itself (prompt lines, pings, steps, the first-run line) are English until the
+  other languages come back.
+- The demo video and its scripts are not changed. It shows Read mode, and says so.
+
+### Fewer commands, and fixed behavior instead of switches
+
+`/vc` is simpler, at the owner's word, and so is the engine's `vc` that this
+plugin pins. The commands are `read` (and the modes the plan adds), `more` and
+`less`, `on`, `off`, `play`, `pause`, `stop`, `previous`, `next`,
+`voice [name]`, `speed [number]`, `say`, `test`, `setup [kokoro | quick-action]`,
+`doctor` and `help`. `/vc` alone shows the state and says nothing aloud;
+`/vc help` lists the commands and the media keys, and the skill lists the same.
+
+- Gone: `status` (it is `/vc` alone), `history`, `replay N`, `back`, `forward`
+  (Previous and Next always work), `resume` (`play`), `interrupt` (`stop`,
+  which is what a double press of play/pause does), `voices` (`voice`),
+  `sessions` (`doctor` lists them), and `here` and `move` (the voice follows
+  the user). A word that is no command says so, and points to `/vc help`.
+- `config` stays out of the help, for the few switches that need an escape
+  hatch, such as the media keys.
+- `hush_on_prompt`, `instant_commands`, `unattended`, `cues` and `mic_pause`
+  are not settings any more. A new message always stops what is read, a typed
+  `/vc` command always runs at once, scripted runs such as `claude -p` are
+  never read, the labels are always said, and a microphone in use always stops
+  speech. A key of an earlier version in the settings file is not read.
+- The first-run line comes from the engine's word list, as every fixed line
+  does, and `/vc doctor` lists the sessions the plugin has seen, newest first,
+  with the one that has the voice marked.
+- The first `/vc off` ever suggests Ping, once: "If you only want to hear when a
+  turn ends, or when something waits for you, type /vc ping instead." The
+  mark is `~/.voice-companion/ping-suggested`. Nobody in Ping mode is told.
+
+### One line for each thing that waits for you
+
+A permission, a question, a plan and a form that a tool server asks for are one
+spoken line each, said at once and in full, in every mode, as a prompt line.
+Before, a permission gave two sentences with one meaning: an announcement ("A
+permission prompt waits for your approval.") and then Claude Code's own message.
+The words of every line are the engine's word list; the plugin only fills them.
+
+- **A permission:** "Approval needed: stop the old controller." The action is
+  what the call does, in plain words, never a path or a command: for a shell
+  command the agent's own description of it, as written, with a small first
+  letter; otherwise "run a command", "edit a file", "write a file", "open a web
+  page", or "use a tool" for any other tool (more words after review, above). It
+  comes from the new `PermissionRequest` hook, as Claude Code is about to ask.
+- **A question:** "Question: Which name should the project use?", one line for
+  each question of the dialog, in order; the options stay on the screen. **A
+  plan:** "A plan waits for approval." The update that led up to the dialog is
+  not read, since the line would cut it after one sentence, often only "Update."
+- **A form** that a tool server asks for comes from the new `Elicitation` hook:
+  "A tool asks you to fill in a form.", or "A tool asks you to open a web page."
+  for an address.
+- The `Notification` hook keeps only `permission_prompt`, for what no request
+  covers: the sandbox asking to let a command reach an address ("Approval
+  needed: connect to the network."). A permission that a request line said
+  already is never said a second time. It is still the session hook that
+  receives it, and it hands it to the prompt hook: a session that was open
+  before the update keeps the registration it started with, and so still gets
+  its permission, form and address notifications said, once, in place of the
+  hooks it does not have.
+- `vc_agents/prompts.py` has `prompt_line(tool_name, tool_input)`, the line for
+  any tool call, for a front end that tells you what waits, such as a ping.
+- The first word of a reply, and of a prompt line, comes within a second of the
+  hook that starts it, and in about a tenth of a second when the controller is
+  running already. The first reading of a controller takes close to a second,
+  because the engine asks `say` for the list of voices then (`tests/test_first_word.py`).
+- Gone: the announcements "A question waits for your answer." and "A permission
+  prompt waits for your approval.", the plan sentence in each language, and
+  `phrases.py`, which held them. Other languages return with the word list.
+
+### Ping mode, the voice follows you, and Next says where things stand
+
+Build item 4 of the plan of record (items 9, 10, 11, 13
+and 15).
+
+- The voice follows the session you last sent a message in. Your own message
+  moves it there at once and silently: the session is marked current, so the
+  media keys act on it, and what the voice was reading stops, in the session it
+  left and in the one the keys were on. Its controller and its list stay, for
+  when you come back. Task notices and other messages that start with the
+  markup of Claude Code or another agent, scripted runs, prompts that Claude
+  Code says it sent itself and a typed `/vc` line never move it; pasted text
+  and what an editor puts before your words (the open file, a selection, a
+  reminder) do not hide your message. With our media-key helper running, the
+  new session's controller starts at once, so the keys reach it before its
+  first reading. `/vc here` and `vc move` are gone, and so is the line that
+  told a session it was silent.
+- A session never takes the voice by speaking: the reply hook asks with
+  `claim=False`, and so does a prompt nobody typed. While nobody has the voice,
+  a session that starts takes it (as the window after `/clear` does), and so
+  does your next message; meanwhile pings go through the voice the media keys
+  follow, if it answers, else through the pinging session's own. A test that
+  drives the reply hook for a session makes it the owner first
+  (`tests/test_hook.py`, `own`).
+- Every other session pings through your session's voice: "Voice companion
+  engine replied: the stream bug is fixed. Question: push it now?", with the
+  question kept for the end of the turn or the one the reply ends on. A
+  question, a plan or a permission that waits there is said at once, after
+  "Voice companion engine waits for you." Its updates are never read. The name
+  is the session's last title in its transcript, else the title Claude Code
+  gave the hooks, else its folder's name read as words, else "Another
+  session".
+- Ping mode (`/vc ping`): your own session's turn ends with a ping too, and no
+  update is read. Play, with nothing playing, reads the whole reply the last
+  ping announced: the reply goes with the ping (engine protocol 4).
+- Next, with nothing playing, nothing waiting and nothing newer, says where
+  things stand. Every hook event writes the session's record in
+  `~/.voice-companion/status`: its name, working, waiting or done, since your
+  last message, its last step and what waits. No reply is kept. The record goes
+  at SessionEnd. `sessions.note_tool_done` turns a wait that was answered back
+  into work, for a hook on PostToolUse; none is registered here yet.
+- Pings past three merge into one line ("Two more sessions finished."), checked
+  end to end through the hooks and the vendored controller.
+
+### Steps: true verbose, the third rung of the ladder
+
+At the rung of steps a turn is read in full: what the agent is doing is said
+the moment it starts, as the engine's kind `step` (a little faster and quieter,
+said at once or never, the newest wins, the same words twice in a row once).
+
+- A command is said in the agent's own description, turned into the "-ing"
+  form: "Run the tests" is said "Running the tests." A description that cannot
+  be read as it stands, or none, is "Running a command."
+- A step of a task list is said when it starts, in its present form, and
+  "Finished." when it is done: Claude Code's task tools (TaskCreate gives the
+  words, TaskUpdate starts the step, TaskCompleted ends it), the older
+  TodoWrite, and the desktop app's own task list in its four shapes.
+- A helper agent: "A helper starts:" and its description, then "The helper is
+  done." when one that was seen to start stops; a page fetched by a helper is
+  "Browsing.". A web search: "Searching the web for" and its query. Files:
+  "Reading.", "Searching.", "Editing.", "Writing."; any other tool: "Using a
+  tool.". A compaction: "Making room in the conversation."
+- On trial: "Finished." after a step of more than ten seconds, "Failed." after
+  one that failed (a step the user cancels fires none), and the heartbeat,
+  "Still working." after twenty seconds with nothing said inside a turn, once,
+  never while something waits for the user or a microphone is in use. The
+  engine keeps its time; the start of a turn arms it, each tool renews it, and
+  the end of the turn ends it.
+- Only the main agent's steps are said; a helper only when it starts and when
+  it is done. What the agent wrote before a tool call is read instead of the
+  step of that call. The agent's bookkeeping (finding a tool, the task list
+  itself, the wrap-up box) and the tools that ask the user something are no
+  steps of their own.
+- The new hook `step` runs in the background (`async`), so no tool waits for
+  it, on PostToolUse, PostToolUseFailure, SubagentStart, SubagentStop,
+  TaskCompleted, PreCompact and StopFailure. The step a tool call starts is
+  said from the PreToolUse hook, after any update, and the heartbeat is armed
+  by the start hook and ended by the reply hook at Stop, so that a session open
+  before this update, which runs those hooks and not the new one, still ends
+  it with its turn.
+- The rung of steps no longer says that steps are not read yet.
+- Not built: the short sound when the user's message is received, since the
+  engine cannot play a sound yet.
+- The README says that models other than Claude, such as DeepSeek in the command
+  line and VS Code, need `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` for the steps of a
+  task list.
+- The engine is pinned at its heartbeat and its new `step.` lines.
+
+### Brief mode
+
+`/vc brief` is for listening instead of reading: you hear the agent's own
+spoken version of each final reply, and the reply on screen stays as it was
+written. Updates and steps are read as in Read mode, by the ladder.
+
+- At the final reply only, the Stop hook goes on with the turn once, with
+  `hookSpecificOutput.additionalContext`: a request that asks the agent to call
+  the speak tool once with a short, conversational spoken version of its reply
+  (plain sentences, no code, paths or lists, ending on one clear question when
+  the user must decide something) and to write nothing else. It is the plugin's
+  own text (`brief.py`), not a line of the word list: it is not said, and no
+  theme may change what the agent is asked.
+- The reply is marked as read before the request, and the Stop that ends the
+  turn reads nothing. Brief asks once per turn, keyed by `prompt_id`, and never
+  at a Stop with `stop_hook_active`. While the request runs, nothing the agent
+  does for it is read as an update.
+- The plugin declares the speak tool's server, the pinned engine's `vc mcp`,
+  under `mcpServers` in `.claude-plugin/plugin.json`. The agent sees the tool as
+  `mcp__plugin_voice-companion_voice-companion__speak`, and the request says how
+  to load it with the tool search where Claude Code holds it back. The engine's
+  server gives no instructions, so a session in Read mode is told nothing.
+- Permission: the PreToolUse hook allows the speak tool for Brief's own call
+  only, the first call in the turn Brief asked in, and refuses a second one.
+  Every other call is left to the user's permissions. No setting is written.
+- The spoken version reads as a final reply in this session's controller, which
+  the hook makes sure listens first, so Previous and Next reach it.
+- A session that was open before the install has no speak tool: a session gets
+  a plugin's tool servers when it starts. There the first reply in Brief mode
+  says "Brief mode is not working in this session, so replies are read as
+  written. Start a new session to use it.", is read as written, and so are the
+  session's later replies, until it starts again or `/vc brief` is typed there;
+  `/vc` says so. A session that starts or resumes tries Brief again.
+- A reply of a few plain sentences with nothing for the eye, an empty reply, a
+  reply in plan mode and a turn another hook went on with are read as written.
+- The engine is pinned at the commit that has the line above, no instructions
+  in the speak server, and a final reply kept in the list during a microphone
+  hold counted as taken.
+
+### The engine's priorities and word list are pinned
+
+The pinned engine (f6b3faf) names the kinds final, update, prompt, step and
+ping, and ranks them as the plan says: a final reply or an update cuts a
+playing update gently, after the sentence being said; updates play live and
+are not listed under Previous and Next; while a microphone is in use nothing
+is read. Every fixed line comes from its word list. The plugin sends the new
+kind names (kinds.py), and a line the engine does not take, as while a
+microphone is in use, no longer counts as said, so the first-run line waits
+for the next prompt.
+
+### Read mode replaces the dial, the contract and the brief
+
+Voice Companion asks the agent for nothing now: the conversation is what it
+would be without the plugin, and the agent's own text is read as it was
+written. The entries after this one describe the dial, the contract and the
+brief as they were built before, and stay as history.
+
+- `mode` and `ladder` replace `contract`, `final`, `middle`,
+  `brief-min-chars`, `brief-words`, `questions` and `alerts`. Read is the mode,
+  and the default. The ladder is `final` (the final reply), `updates` (and the
+  updates between tool calls; the default) or `steps` (and the steps; they are
+  not read yet, so it reads what `updates` reads). A key of an earlier version
+  in the settings file is not read, and nothing maps it.
+- `/vc read` chooses the mode, and `/vc more` and `/vc less` move along the
+  ladder. `/vc` alone, or `/vc status`, shows the mode, the rung, what is read,
+  and what to type to change it; it says nothing aloud, since `/vc` is for
+  settings. `/vc level` and `/vc report` are gone.
+- The final reply is read whole: no brief is looked for, and there is no length
+  cap. It is labelled "Final reply." after updates of the same turn, and when it
+  takes a minute or more to read, "Final reply, about two minutes.", with the
+  hint "Press next twice to skip." The labels "Brief." and "Answer." are gone.
+- Questions, plans and permission prompts are always announced; nothing turns
+  them off.
+- The first-run line replaces the welcome. It is said once, in the session that
+  has the voice, and shown there: "Voice Companion reads replies aloud. Press
+  play or pause twice quickly to stop a reading, and type /vc to change what is
+  read." One press pauses; two quick presses stop. Without the media keys it
+  names `/vc stop` instead. The voice says "/vc" as "slash V C", in the agent's
+  text too.
+- Gone: the format guide given to the agent (`contracts/`), its retraction and
+  its switches (`VC_FORMAT`, `format-off`); the brief split, the brief trace and
+  its report; and the reasons of verbose, a sentence taken from the agent's
+  reasoning and the bare "Still working". The words of a step that the rung of
+  steps will read (the description of a command, the started step of a task
+  list, the kind of work) stay, in `steps.py`.
+- The hook at the start of a session and of each turn is `start`; it was
+  `format`. A session that still names a hook that is gone stays silent instead
+  of failing. Such a session, open before the update, never runs the start hook,
+  so its typed `/vc` commands and new prompts do not reach the plugin until it
+  reloads: type `/reload-plugins` in it, or start a new session. `vc status`
+  says so. The speech guide an earlier version gave the agent stays in that
+  session's conversation until the session ends.
+- The corpus holds replies as an agent writes them, read whole, and the dry run
+  shows a turn at each rung.
+
+### Confirm checks what you dictated
+
+`/vc confirm` turns Confirm on and off (`/vc confirm on` and `/vc confirm off`
+set it; the setting `confirm` is off by default). It is a switch, not a mode: it
+works with any mode, and with the voice off, since it checks what was said to the
+agent and not what the agent says. While it is on:
+
+- Each message of the user is restated by the agent in its own words before the
+  agent does anything. The hook adds a plain note to the message (`additionalContext`)
+  and marks the session as waiting; the user's message is never blocked.
+- While a request waits, `PreToolUse` refuses every tool call of the main agent
+  (`permissionDecision` "deny", with a reason that says what to reply and how to
+  turn Confirm off). After review, no tool is left out (above). A helper agent's
+  calls are left alone.
+- The next message answers it. `go ahead`, `yes` (after review), or the single
+  letter `y`, confirms: the session is released and the agent is told to carry the
+  request out now. `cancel`
+  drops it. Anything else is a correction, and is restated again. The reply must be
+  exactly those words, and capitals and the marks that dictation adds (a full stop,
+  a comma, a question mark) do not count. An empty Enter cannot confirm, since an
+  empty send does not reach the hook reliably, so the letter takes its place.
+- A message that ends with `go on without confirm` skips the read-back for that
+  message: the agent is told in one line that the phrase is a Voice Companion command
+  to ignore, and nothing waits. It counts only at the very end of a message. Sent
+  alone after a read-back, it is a `go ahead`.
+- A message that is empty, automated (a task notice, "[SYSTEM NOTIFICATION",
+  a scheduled wake-up), a `/vc` command, or starts with "/" is never restated. A
+  `/vc` line leaves what waits as it was; any other command or skill drops it
+  (after review, above).
+- Turning Confirm off drops what waits in every session, and each session that was
+  told about Confirm is told once, at its next message, that it is off. A cleared
+  session is forgotten.
+- Scripted runs (`claude -p`, the SDK, `VC_OFF`) are left alone, even with the
+  `unattended` setting on: nobody could answer. It works in whichever session the user
+  types in, not only the one that has the voice.
+
+The hook is `claude_code/confirm_hook.py`, started as `vc-hook confirm` on
+`UserPromptSubmit`, `PreToolUse` and `SessionStart` (when a session is cleared);
+the rules and the state are `confirm.py`. The state is a flag, a time and whether the
+session was told, for each session, in `confirm-state.json` under a lock, since hooks
+run in parallel; what the user wrote is never kept. A state that cannot be read or
+written means no refusal: a broken file never holds a session back. The words
+are lines of the engine's word list (`confirm.go_ahead`, `confirm.yes_word`,
+`confirm.yes`, `confirm.cancel`, `confirm.skip`), and the pinned engine is the one that adds the
+last two.
+
+### Earlier unreleased changes
+
+How much is read aloud is one dial now, with five levels and a plain mode that
+adds nothing to the prompt, and the spoken summary is called the brief. The
+engine also moved to a repository of its own,
+[voice-companion-engine](https://github.com/BeardBourne/voice-companion-engine), and this
+plugin carries a pinned copy of it.
+
+### Changed
+
+- Code that the voice reads as words gets no pause before or after it; only
+  what is left out ("this", "these") brings a pause (engine pin).
+- The Chat tab's speak tool setup (`vc setup chat`) is gone, and so is the
+  speak tool's standing order to be called after every reply, which made a
+  reply heard twice where the hook reads it too. A chat is read like any other
+  app, by selecting the text. The `/vc` skill no longer offers `setup chat`.
+- A question, a permission prompt and a plan are announced before their own
+  words are read: "A question waits for your answer." comes first, in the
+  language of the question.
+- The dial has four levels now: `plain`, `brief`, `full`, `verbose`. `brief` is
+  what `quiet` was, the brief of the final reply and silent updates. The
+  first-sentence updates are gone; `middle` is `off`, `full` or `verbose`.
+- The second section of the reply is `## Original answer`, so the model writes
+  its normal reply there, nothing expanded; `## Detail` is still found. A lead
+  sentence before the first pair of `---` lines is read before the brief, and
+  the guide says nothing may come before the first pair. The spoken labels of
+  the parts (Brief, Answer, Update, Final reply) are now the plugin's own
+  words, put together with the engine's duration and hints.
+- The spoken summary is the brief, everywhere: the agent writes `## Brief`,
+  `summary-min-chars` is `brief-min-chars`, the trace is `brief-trace.jsonl`, and
+  `/vc report` says brief. A reply that says `## Summary` is found as before, and
+  so is every translated heading. A trace written under the old names still
+  counts in the report.
+- Three settings replace `summary`, `detail`, `mid-turn` and `thinking-notes`.
+  `contract` is on or off. `final` is `brief`, which reads only the brief, or
+  `full`, which reads the brief and then the detail. `middle` is `off`, `brief`,
+  `full` or `verbose`, and decides what is read of the updates the agent writes
+  between tool calls, thinking notes included. A settings file of an earlier
+  version is mapped once, and its old keys are taken out: `detail` off is `final
+  brief`, `mid-turn` off is `middle off`, `summary` off is `contract off`.
+- The contract is rewritten short and concrete, for a model that may not be a
+  strong one: one example for each rule, a part for the updates between tool
+  calls that depends on the level, and one sentence before any block that is for
+  the eye (a table, code of any length, program output, a diagram, a formula),
+  or nothing when a listener needs to know nothing, so the block is skipped in
+  silence. It replaces the rule about fences longer than ten lines, and asks that
+  strike-through carry no meaning.
+- A contract that changed says that it replaces the one the agent already holds.
+  `/vc level` and `/vc config` say when a change reaches the agent: with the next
+  prompt.
+- The settings are registered with the engine, which reads, checks and saves them,
+  and `vc config` lists the plugin's settings among the engine's. The plugin keeps
+  the dial, the mapping of an older file and the refusal of a brief in plain mode.
+- The labels are this plugin's words, said as cues. They are said quieter and
+  faster than the text and are not sentences of the reading, so a key never
+  stops on one. The plugin hands the engine each label and the text as separate
+  segments, and the
+  engine says the hint, "Press next twice to skip.", when it is due and counts
+  it.
+- A note of `verbose` is offered to the engine to be added only when nothing is
+  playing, paused, held or waiting, in one step. The plugin no longer asks the
+  state of the voice first, and a note that is declined uses up nothing of the 25
+  seconds.
+- A brief is two to six sentences, where it was two to four, and at most
+  `brief-words` words.
+- The pinned engine reads a literal in code marks only when it is plain words or a
+  number (`make test`, `2.1.330`); anything else, and any bare address or path, is
+  "this". The contract says so and asks the writer to name a path in words with the
+  literal in brackets right after, and a literal in brackets is not read.
+- The pinned engine also reads a semicolon between clauses, a colon before more
+  words and a dash between two words as a comma: "Cause: the session check ignored
+  the expiry." is heard as "Cause, the session check ignored the expiry."
+
+### Added
+
+- `/vc level` shows the level and the three settings beneath it. `/vc level
+  plain`, `quiet`, `brief`, `full` or `verbose` sets all three. A combination of
+  your own shows as `custom`. The dial stores nothing of its own.
+- Plain mode (`contract off`). The hook that gives the contract writes nothing at
+  all, not even the first-run line. The final reply is read whole, never split,
+  and `final brief` and `middle brief` are refused there, because nothing asked
+  the agent to write a brief.
+- `middle brief` reads the first sentence of each update, at most about forty
+  words.
+- `middle verbose` reads every update and, for a step where the agent wrote
+  nothing, the reason behind it: a sentence of its long reasoning that states
+  what it is about to do, the step of its task list that just started, or the
+  description of a shell command. A bare "Still working: reading files." comes
+  only after three minutes without any speech. At most one such note comes for a
+  group of tool calls and one in 25 seconds, and none while something is being
+  read.
+- Labels before each part: "Brief.", "Answer." (with how long it takes when that
+  is a minute or more, and, the first three times, "Press next twice to skip."),
+  "Update." once at the start of a run of updates, and "Final reply." before a
+  reply read whole in plain mode when updates came before it. After a sentence
+  that introduced a table or a block of code, "Table on screen." or "Code on
+  screen." is said, and the block is skipped. English, Japanese and Simplified
+  Chinese only. `cues off` turns them all off.
+- `brief-words`, the most words a brief may have: 100 by default, from 30 to 300.
+  The agent is told the number, and what it comes to in Chinese and Japanese
+  characters. The reading does not count words and never cuts a brief short.
+- A reply opens with two lines of `---` above the brief, so that its start is easy
+  to find in a dark theme. The reading drops them and never speaks them.
+- Speech pauses while a program records from the microphone, the engine's
+  `mic-pause`, and goes on about a second after it ends. It sees the default
+  microphone and the macOS dictation, not another microphone, rests on two
+  measured dictations, and holds for ten minutes at most.
+- `vc doctor` says the level.
+- `scripts/dev/dry_run.py` shows what the hooks read for one turn at each level,
+  with a stand-in voice and no sound.
+- `vendor/` holds the pinned copy of the engine, and `vendor/ENGINE.json` says
+  which engine commit it is and holds a SHA-256 over its files.
+  `scripts/release_engine.py` copies an engine checkout in and writes the
+  record. `scripts/release_engine.py --check` fails when the copy was edited,
+  and a test runs it.
+- `docs/replies.md` describes the dial, the contract, the brief and the detail,
+  the reasons of verbose, the labels, and what is read when.
+- `vc bridge`, the engine's command for a Mac app that hands over sentences and is
+  told which one is being spoken, runs through this plugin's `vc` as it is, and a
+  test starts it as an app would.
+
+### Fixed
+
+- A reading said through one process is said once. The controller judged
+  the process before it took its reports of what it had said, so a reading
+  that had been said through looked cut short and its later sentences were
+  said again, the last one most often. The engine's fix is pinned
+  (`6542d6c`); its changelog has the details.
+- In an English reply a run of text in a script the voice cannot read is said as
+  "this", and a list of them as "these", and no script is named. This is the
+  engine's rule; its changelog has the details.
+- `scripts/dev/demo_video.swift` ended only when killed: after it wrote its file
+  it waited on the main thread for an answer that can come on the main thread. It
+  now ends in the answer, or fails with a message after a minute.
+
+### Moved
+
+- The rules, voices, languages, playback, `vc say`, the Quick Action, the chat
+  tool, the media keys and Kokoro are the engine's now. Their code, tests,
+  sample texts and documents (`docs/rulebook.md`, `docs/engines.md`) went with
+  it.
+- The plugin's own Python code is in `vc_agents/` instead of
+  `voice_companion/claude_code/`, so nothing of the plugin is called
+  `voice_companion` and shadows the engine's package. The brief split, the
+  settings that only an agent's replies need, the sentence for a plan and the
+  brief report were taken out of the engine's files into it.
+- The plugin reaches the rules only through the engine's `prepare` function.
+
+### Next to the standalone reader
+
+- `~/.voice-companion/bin/vc` runs the reader when it is installed and this
+  plugin otherwise. It carries a number, and no copy writes over a higher one.
+  Inside Claude Code, `/vc` is always the plugin's own.
+- A hook sends commands only to a playback controller that speaks its own
+  protocol number. One of another number is asked to finish its reading and
+  leave, and the hook starts its own controller. `/vc interrupt` always works.
+- After an update, only the helpers of the old plugin folder are asked to leave.
+- A setting this plugin does not know is kept when it saves another, so the
+  reader and the plugin never reset each other's.
+- `/vc doctor` says which copy of the engine answers `vc`.
+
+## 0.1.0
+
+The first release as a Claude Code plugin. Earlier, the project was a set of
+install scripts called Agent Radio.
+
+### Listening
+
+- Reads the final reply, updates written during a turn, questions the agent
+  asks in a dialog, plans waiting for approval and permission prompts.
+- A short thinking note is read when the agent wrote nothing else before a
+  tool, because some apps show it as a progress line.
+- Summary mode: the agent leads with a short spoken summary; the detail can be
+  switched off.
+- One session is read aloud at a time. `/vc here`, `/vc sessions` and
+  `/vc move` say which. A session that stays silent because another has the
+  voice says so once. After `/clear` the voice follows the session that
+  continues, and a restart of the Mac frees it.
+- A new prompt stops what is still being read. A final reply replaces updates
+  still waiting; an alert goes to the front of the line.
+
+### Voices and languages
+
+- Each reply is read by a voice of its own language, detected on the machine.
+- Per language the best installed voice is chosen: Siri, then Premium,
+  Enhanced and basic. `/vc voices` shows the result; `/vc config voice.ja NAME`
+  overrides it.
+- Phrase packs for Japanese, Chinese (Simplified and Traditional), Korean,
+  Spanish, French, German, Portuguese and Italian.
+- In those languages too, an aside in brackets is left out unless it warns.
+  In Japanese and Chinese a sentence ends at `。` and never at `.`, and a
+  space, which the voices run straight over, is spoken as a short break.
+- Japanese has more rules of its own, each measured on the Siri voice and on
+  Kyoko. A date and the weekday in brackets after it are said: 2026/11/19(木)
+  is 2026年11月19日木曜日. A range says から. A minus sign, and the triangle
+  that stands for it in accounts, say マイナス. Money and unit signs are said
+  in words, a decimal keeps its point, and marks that only decorate are left
+  out.
+- An English voice cannot read other scripts: one engine said "Chinese
+  letter" for every character, another skipped them. In an English reply
+  full-width forms are read as their plain twins, and key signs such as ⌘ say
+  their names.
+- `/vc setup` adds Siri voices and the media keys in a private Python
+  environment.
+- `/vc setup kokoro` installs Kokoro, an open neural voice, as an optional
+  engine with 41 voices in six languages. Engine voices are chosen like any
+  other voice, for example `kokoro:bf_emma`. Every file it downloads is
+  checked against a SHA-256 kept in this repository.
+- A voice is used only for a language it can read; setting one for the wrong
+  language is refused with the reason.
+
+### Speech rules
+
+- Paths, commands, flags, settings, versions, addresses, links, requests,
+  comparisons, units and counts are spoken as words.
+- Code blocks and tables are replaced by the sentence that introduces them.
+- Expressions that cannot be read are called "this" instead of being
+  mislabelled.
+- Text is read, never obeyed: speech commands written in a reply are opened
+  up, no pause is longer than two seconds, control characters are dropped.
+- A dash between two parts of a sentence is a break for every voice.
+
+### Control
+
+- `/vc` commands run at once, without a model turn.
+- Media keys: pause, resume and interrupt on play/pause. Previous and next
+  move by a sentence when pressed once and by a reply when pressed twice
+  quickly. `vc previous` and `vc next` do the same from a key of your own.
+- `~/.voice-companion/bin/vc` works from any terminal and survives updates.
+- `vc say` reads any text aloud, from its arguments, the clipboard or a pipe.
+- `vc setup quick-action` adds "Read with Voice Companion" to the Services
+  menu of every app, for selected text.
+- `vc mcp` is a tool server with a `speak` tool for chat apps, which run no
+  hooks; `vc setup chat` registers it with the Claude app.
+- Readings form a list: after going back, the later ones follow by
+  themselves, and the next key works after a reading has ended.
+- `/vc doctor` checks the installation, including whether hooks are running
+  in the current session.
+
+### Care
+
+- Scripted runs such as `claude -p` are neither spoken nor given the format
+  guide, unless `unattended` is on.
+- Text reaches the speech process on standard input, never on a command line.
+- A failed voice is retried once with a plain voice of the same language, and
+  the reason is shown by `/vc status`.
+- A hook never fails the session: a broken setting or a state folder that
+  cannot be written means silence, not an error.
+- An update lets the current reading finish before the new code takes over.

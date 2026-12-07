@@ -1,0 +1,1271 @@
+#!/usr/bin/env python3
+"""Command-line control for Voice Companion."""
+import argparse
+import ast
+import contextlib
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+STARTED = time.time()  # as close as this program gets to the moment a key was pressed
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from voice_companion import __version__  # noqa: E402
+from voice_companion import client  # noqa: E402
+from voice_companion import ownership  # noqa: E402
+from voice_companion import prepare  # noqa: E402
+from voice_companion import protocol  # noqa: E402
+from voice_companion import state as vc_state  # noqa: E402
+from voice_companion import voices  # noqa: E402
+from voice_companion import words  # noqa: E402
+
+ON_WORDS = {"on", "1", "true", "yes"}
+OFF_WORDS = {"off", "0", "false", "no"}
+BOOL_SETTINGS = {
+    "languages": "each text is read by a voice of its own language",
+    "media_keys": "the media keys control playback",
+    "now_playing_title": "macOS Now Playing shows the first sentence being read",
+}
+VOICE_LANGUAGES = ("en", "ja", "zh", "zh-Hant", "ko", "es", "fr", "de", "pt", "it")
+# How a command is written where its words are read: `vc` in a terminal. A front end that runs a command inside
+# an agent's session, where the user types `/vc`, sets this first, so that the help and every line that names a
+# command say what to type there.
+TYPED = "vc"
+# Commands that work but are not in `vc help`: the settings file for the few switches that need an
+# escape hatch, and what programs and installers start.
+HIDDEN = ("config", "mcp", "bridge", "helpers")
+KEYS_HELP = """\
+The play/pause media key. Pause or play.
+Double-press that key. Stop: end what plays, and drop what waits.
+The previous media key. Say the sentence again, or the one before it.
+Double-press that key. This reading from its start, or the reading before it.
+The next media key. Skip to the next sentence; with nothing newer, say where things stand.
+Double-press that key. Skip to the next reading."""
+# The commands, as (what to type, what it does). `vc help` prints them in this order, and a
+# front-end's own lines (Profile.help_lines) come after the first two.
+STATE_HELP = (
+    ("", "the state: what is read, and what to type to change it"),
+    ("help", "this list"),
+)
+COMMAND_HELP = (
+    ("on | off", "the voice on or off"),
+    ("play | pause | stop", "pause and play what is read; stop ends it and drops what waits"),
+    ("previous | next", "what the keys do: once a sentence, twice quickly a reading"),
+    ("voice [NAME]", "the voice: with a name, use it; without one, the voice each language gets"),
+    ("speed [NUMBER]", "how fast it speaks, in words a minute"),
+    ("say [TEXT]", "read any text aloud; --clipboard, --selection, --now, or pipe it in"),
+    ("test", "speak one test sentence"),
+    ("setup", "one-time: add Siri voices and the media keys"),
+    ("setup kokoro", "optional: install Kokoro, an open neural voice"),
+    ("setup piper", "optional: install Piper, an open neural voice"),
+    ("setup espeak", "optional: install eSpeak NG, a robotic voice"),
+    ("setup quick-action", "optional: read selected text in any app from the Services menu"),
+    ("doctor", "check the installation, and what is running"),
+)
+
+
+def command_line(typed, what):
+    """One line of `vc help`: what to type, then what it does, in two columns."""
+    return "%s %-26s%s" % (TYPED, typed, what)
+
+
+def as_typed(words):
+    """A command as the user types it where this runs: `vc help` in a terminal, `/vc help` in a session (TYPED)."""
+    return "%s %s" % (TYPED, words)
+
+
+def _spelled(line):
+    """A line from another part of the engine, with the commands it names written as they are typed here."""
+    return line.replace("`vc ", "`%s " % TYPED)
+
+
+def _switched_off():
+    return "Voice Companion is off. Type `%s` to turn it on." % as_typed("on")
+
+
+class Profile:
+    """What a front-end adds to the `vc` command. The reader on its own adds nothing.
+
+    A front-end passes one of these to `main`. Its settings are written to the
+    same file as the engine's own, and its commands, notes and checks appear
+    beside the engine's.
+    """
+
+    # Settings: name with underscores -> (default, kind, what it does). The kind
+    # is "switch", "phrases" (a list, typed with commas between its phrases), or the
+    # smallest whole number the setting may have, or a tuple of words: the setting is
+    # one of them (`vc config` refuses any other word). See state.add_settings.
+    settings = {}
+    # Commands: name -> function(args) that returns an exit code. The front-end
+    # adds the parser of each in add_parsers.
+    commands = {}
+    # Lines for `vc help`, each made with command_line, after the lines for the state and for help.
+    help_lines = ()
+
+    def add_parsers(self, sub):
+        """Add the parsers of `commands` to the sub-parsers of the command."""
+
+    def status(self, args):
+        """(text for the end of the first line of the state that `vc` shows, more lines)."""
+        return "", []
+
+    def checks(self, args):
+        """Lines for `vc doctor`: (ok, text, how to fix it); ok None is a note."""
+        return []
+
+    def changed(self, name, value):
+        """`vc config` saved one of `settings`: `value` is what it reads as now. What else follows is the front-end's."""
+
+
+def help_text(profile=None):
+    """The keys, then the commands: the state and help first, a front-end's own, then the rest."""
+    profile = profile or Profile()
+    lines = [command_line(*row) for row in STATE_HELP]
+    lines += list(profile.help_lines)
+    lines += [command_line(*row) for row in COMMAND_HELP]
+    return KEYS_HELP + "\n\n" + "\n".join(lines)
+
+
+def _session(args):
+    """The session whose playback a command acts on: the one with the voice."""
+    return ownership.owner() or getattr(args, "session", None) or vc_state.current_session()
+
+
+def _start_for_next(args):
+    """Next with nothing newer says where things stand, so it gets a controller when none runs yet."""
+    session = _session(args)
+    if session and not vc_state.is_disabled() and not client.is_available(session):
+        config = vc_state.load_config()
+        client.ensure_controller(session, config.get("voice"), config.get("rate"))
+
+
+def _need_session(args):
+    session = _session(args)
+    if not session:
+        print("No session is active.")
+        return None
+    if not client.is_available(session):
+        print("The playback controller is not running.")
+        return None
+    return session
+
+
+# --- playback ----------------------------------------------------------------
+
+def _other_version(result):
+    """A line about a controller of another version, from a refusal by client.command."""
+    theirs = result.get("theirs") or {}
+    return (
+        "Another version of Voice Companion is reading (version %s, protocol %s, in %s). "
+        "Its controls are not used from here. `%s` ends it, and the next reading "
+        "from this copy replaces it." % (
+            theirs.get("version") or "unknown", theirs.get("protocol", "none"), theirs.get("root") or "an unknown folder",
+            as_typed("stop"))
+    )
+
+
+def _failed(result, default):
+    """The line to print when a command to a controller did not work."""
+    if result.get("error") == "version":
+        return _other_version(result)
+    if result.get("error") == "disabled":
+        return _switched_off()  # the voice went off between the check and the command
+    return result.get("error", default)
+
+
+def _describe_error(error):
+    if not isinstance(error, dict):
+        return None
+    when = time.strftime("%H:%M:%S", time.localtime(error.get("at", 0)))
+    detail = error.get("message") or "no message"
+    return f"last speech error at {when}: voice {error.get('voice')}, exit {error.get('code')}: {detail}"
+
+
+def show_state(args, profile):
+    """What `vc` shows when it is typed alone: the state, and what to type to change it. It says nothing aloud."""
+    head, notes = profile.status(args)
+    print(f"enabled={not vc_state.is_disabled()}{head}")
+    for note in notes:
+        print(note)
+    session = _session(args)
+    if session and client.is_available(session):
+        result = client.command(session, "status")
+        if result.get("ok"):
+            print(
+                f"playing={result.get('playing')} paused={result.get('paused')} "
+                f"queue={result.get('queue')} history={result.get('history')} "
+                f"cursor={result.get('cursor')} replaying={result.get('replaying')}"
+            )
+            current = result.get("current")
+            if current:
+                print(f"current: {current.get('title')}")
+            if result.get("held"):
+                print("speech is held: the microphone is in use by %s, and nothing that comes meanwhile is read. "
+                      "Play or Previous lets it speak anyway."
+                      % (", ".join(result.get("held_by") or []) or "a program"))
+            problem = _describe_error(result.get("error"))
+            if problem:
+                print(problem)
+            return 0
+        if result.get("error") == "version":
+            print(_other_version(result))
+            return 0
+    print("No playback controller is running.")
+    return 0
+
+
+def _language_tag(word):
+    """A language code in its usual spelling ("JA" -> "ja", "zh-hant" -> "zh-Hant"), or None."""
+    match = re.match(r"^([A-Za-z]{2,3})(?:[-_]([A-Za-z]{2,4}))?$", (word or "").strip())
+    if not match:
+        return None
+    tag = match.group(1).lower()
+    if match.group(2):
+        part = match.group(2)
+        tag += "-" + (part.upper() if len(part) == 2 else part.capitalize())
+    return tag
+
+
+def print_voice_ladder():
+    """The voice each language gets, and how to do better."""
+    from voice_companion import engines
+    config = vc_state.load_config()
+    overrides = config.get("voices") or {}
+    for language in VOICE_LANGUAGES:
+        described, hint = voices.describe(language)
+        used = voices.resolve_voice(config.get("voice"), language, overrides)
+        own = overrides.get(language) or overrides.get(language.split("-")[0])
+        named = (config.get("voice") or voices.AUTO) != voices.AUTO and used == config.get("voice")
+        if used in (own, config.get("voice")) and (own or named):
+            print(f"{language:<8} {voices.label(used, language)}  (your choice)")
+        elif described:
+            print(f"{language:<8} {described}" + (f"  - {hint}" if hint else ""))
+        else:
+            print(f"{language:<8} none installed")
+    if sys.platform == "darwin":
+        print("Each language gets a Siri voice if one is installed, then Premium, Enhanced, basic.")
+        print("Download voices in System Settings, Accessibility, Spoken Content, System Voice, Manage Voices.")
+    else:
+        print("Each language gets the voice of the first installed engine: Piper, then Kokoro, then eSpeak.")
+    print("Choose one with `%s`. `%s` lists the voices of a language, and `%s` goes back to the best one. "
+          "For one language alone: `%s`." % (as_typed("voice NAME"), as_typed("voice en"), as_typed("voice auto"),
+                                              as_typed("config voice.ja NAME")))
+    for name, engine in sorted(engines.ENGINES.items()):
+        if name == "fake":
+            continue
+        if engines.installed(name):
+            print(f"{engine['title']} is installed: `{as_typed('voice ' + name)}` lists its voices.")
+        else:
+            print(f"{engine['title']}, {engine['about']}, is optional: `{as_typed('setup ' + name)}`.")
+    return 0
+
+
+def _voice_filter(needle, tags):
+    """What `vc voice FILTER` keeps, as a test of a voice's language tag and the words of its name.
+
+    A filter that names a language some voice speaks ("en", "ja", "zh-Hant") keeps the voices of that
+    language and no others. "en" is also inside "Enhanced" and "eloquence", so as a part of a name it
+    would bring the German voices that have those. Any other filter is a part of a name.
+    """
+    wanted = _language_tag(needle)
+    if wanted and any(voices.speaks(tag, wanted) for tag in tags):
+        return lambda language, words: voices.speaks(language, wanted)
+    return lambda language, words: needle in f"{words} {language}".lower()
+
+
+def _voice_lines(needle):
+    """(the lines that list the installed voices a filter keeps, whether any voice matched)."""
+    from voice_companion import engines
+    engine_voices = [(name, voice) for name in sorted(engines.ENGINES) for voice in engines.voices(name)]
+    try:
+        import AVFoundation
+        listed = AVFoundation.AVSpeechSynthesisVoice.speechVoices()
+    except ImportError:
+        listed = None
+    say = voices.say_voices() if listed is None else {}
+    tags = [str(voice.language() or "") for voice in listed or ()] + [tag for _name, tag in say.values()]
+    keeps = _voice_filter(needle, tags + [voice["language"] for _engine, voice in engine_voices])
+    # An engine's name as the filter lists all its voices.
+    engine_rows = [(voice["language"], voice["name"], voice["id"], engine) for engine, voice in engine_voices
+                   if needle == engine or keeps(voice["language"], f"{engine} {voice['id']} {voice['name']}")]
+    lines, rows, names = [], [], []
+    if listed is None:
+        names = sorted(key for key, (_name, tag) in say.items() if keeps(tag, key))
+        lines += [say[name][0] for name in names]
+        if names:
+            lines.append("Run `%s` to list voice identifiers and use Siri voices." % as_typed("setup"))
+    else:
+        for voice in listed:
+            name = voice.name() or ""
+            language = voice.language() or ""
+            identifier = voice.identifier() or ""
+            if keeps(language, f"{name} {identifier}"):
+                rows.append((language, name, identifier))
+        lines += [f"{name:<22} {language:<6} {identifier}" for language, name, identifier in sorted(rows)]
+    lines += [f"{name:<22} {language:<6} {identifier}" for language, name, identifier, _engine in sorted(engine_rows)]
+    missing = sorted({engine for _l, _n, _i, engine in engine_rows if not engines.installed(engine)})
+    lines += [f"The {engines.ENGINES[engine]['title']} voices need `{as_typed('setup ' + engine)}` first."
+              for engine in missing]
+    return lines, bool(rows or engine_rows or names)
+
+
+def print_voices(pattern=None):
+    """The voice each language gets; with a filter, the installed voices it keeps."""
+    needle = (pattern or "").strip().lower()
+    if not needle:
+        return print_voice_ladder()
+    lines, found = _voice_lines(needle)
+    for line in lines:
+        print(line)
+    if not found:
+        print("No matching voices.")
+    return 0
+
+
+def _voice_problem(problem):
+    """The line that says why a voice cannot be used, with how to find one that can."""
+    if "`vc " in problem:
+        return _spelled(problem)
+    return problem + " Run `%s` to list them, or use `auto`." % as_typed("voice")
+
+
+def _parse_speed(text):
+    """The speed written in `text`, in words a minute, or None when it is not a number in range."""
+    try:
+        value = int(text)
+    except (TypeError, ValueError):
+        return None
+    return value if vc_state.MIN_RATE <= value <= vc_state.MAX_RATE else None
+
+
+def _speed_range():
+    return "a number of words a minute from %d to %d. The default is %d." % (
+        vc_state.MIN_RATE, vc_state.MAX_RATE, vc_state.DEFAULT_CONFIG["rate"])
+
+
+def voice_command(args):
+    """`vc voice` lists the voices. `vc voice NAME` uses that voice.
+
+    A name that is no voice is taken as a filter: a language, a part of a name or an engine's name
+    lists the voices it matches, so that the list is one command away from the choice.
+    """
+    name = " ".join(args.name).strip()
+    if not name:
+        return print_voices()
+    ok, problem = voices.check_voice(name)
+    if ok:
+        vc_state.save_config({"voice": name})
+        print("The voice is now %s." % voices.label(name))
+        return 0
+    lines, found = _voice_lines(name.lower())
+    if found:
+        print("No voice is named %s. These voices match it:" % name)
+        for line in lines:
+            print(line)
+        print("Use one of these names with `%s`." % as_typed("voice NAME"))
+        return 0
+    print(_voice_problem(problem))
+    return 1
+
+
+def speed_command(args):
+    """`vc speed` says how fast the voice speaks. `vc speed NUMBER` sets it, in words a minute."""
+    config = vc_state.load_config()
+    if args.number is None:
+        print("The voice speaks %d words a minute. Set it from %d to %d with `%s`; the default is %d."
+              % (config["rate"], vc_state.MIN_RATE, vc_state.MAX_RATE, as_typed("speed NUMBER"),
+                 vc_state.DEFAULT_CONFIG["rate"]))
+        return 0
+    value = _parse_speed(args.number)
+    if value is None:
+        print("Speed is " + _speed_range())
+        return 1
+    vc_state.save_config({"rate": value})
+    print("The voice now speaks %d words a minute." % value)
+    return 0
+
+
+# --- settings --------------------------------------------------------------------
+
+def print_config(profile):
+    config = vc_state.load_config()
+    print(f"voice={voices.label(config.get('voice'))}")
+    print(f"rate={config.get('rate')}")
+    for language, chosen in sorted((config.get("voices") or {}).items()):
+        print(f"voice.{language}={chosen}")
+    for key in BOOL_SETTINGS:
+        print(f"{key}={'on' if config.get(key) else 'off'}")
+    for key, (_default, kind, _what) in profile.settings.items():
+        print(f"{key}={_shown(config.get(key), kind)}")
+    return 0
+
+
+def _shown(value, kind):
+    """A front-end's setting as `vc config` prints it: on or off, the phrases with commas between them, or itself."""
+    if kind == "switch":
+        return "on" if value else "off"
+    if kind == vc_state.PHRASES:
+        return ", ".join(value or ())
+    return value
+
+
+def _stop_media_helper():
+    vc_state.stop_media_helper()
+
+
+def _either(words):
+    """The words as "A", "A or B" or "A, B or C"."""
+    return " or ".join(filter(None, [", ".join(words[:-1]), words[-1]]))
+
+
+def _takes_phrases(key, profile):
+    """True when `key`, as typed after `vc config`, names a front-end's setting of phrases."""
+    found = profile.settings.get(key.replace("-", "_")) if isinstance(key, str) else None
+    return bool(found) and found[1] == vc_state.PHRASES
+
+
+def set_config(args, profile):
+    config = vc_state.load_config()
+    if not args.key:
+        return print_config(profile)
+    key = args.key.replace("-", "_")
+    extra = profile.settings.get(key)
+    if extra and vc_state.is_choice(extra[1]):
+        if args.value is None:
+            print(f"{key}={config[key]}")
+            return 0
+        value = vc_state.as_choice(args.value, extra[1])
+        if value is None:
+            print(f"{args.key} takes {_either(extra[1])}, not {args.value!r}.")
+            return 1
+    elif extra and extra[1] == vc_state.PHRASES:
+        if args.value is None:
+            print(f"{key}={_shown(config[key], extra[1])}")
+            return 0
+        value = list(vc_state.as_phrases(args.value))  # none at all: the setting reads as its default again
+    elif extra and extra[1] != "switch":
+        if args.value is None:
+            print(f"{key}={config[key]}")
+            return 0
+        try:
+            value = max(int(extra[1]), int(args.value))
+        except ValueError:
+            print(f"{args.key} must be a number.")
+            return 1
+    elif key == "rate":
+        if args.value is None:
+            print(f"rate={config[key]}")
+            return 0
+        value = _parse_speed(args.value)
+        if value is None:
+            print("rate must be " + _speed_range())
+            return 1
+    elif key.startswith("voice."):
+        # A voice for one language: `vc config voice.ja Kyoko`.
+        language = _language_tag(args.key.split(".", 1)[1])
+        if not language:
+            print("Name a language by its code, for example voice.ja, voice.es or voice.zh-Hant.")
+            return 1
+        chosen = dict(config.get("voices") or {})
+        if args.value is None:
+            print(f"voice.{language}={chosen.get(language, voices.AUTO)}")
+            return 0
+        value = args.value.strip()
+        if value and value != voices.AUTO:
+            ok, problem = voices.check_voice(value, language)
+            if not ok:
+                print(_spelled(problem) if "`vc " in problem
+                      else problem + " Run `%s` to list them." % as_typed("voice " + language))
+                return 1
+            chosen[language] = value
+        else:
+            chosen.pop(language, None)
+        vc_state.save_config({"voices": chosen})
+        print(f"voice.{language}={value or voices.AUTO}")
+        return 0
+    elif key == "voice":
+        if args.value is None:
+            print(f"voice={config[key]}")
+            return 0
+        value = args.value.strip()
+        if not value:
+            print("voice cannot be empty.")
+            return 1
+        ok, problem = voices.check_voice(value)
+        if not ok:
+            print(_voice_problem(problem))
+            return 1
+    elif key in BOOL_SETTINGS or (extra and extra[1] == "switch"):
+        if args.value is None:
+            print(f"{key}={'on' if config[key] else 'off'}")
+            return 0
+        word = args.value.strip().lower()
+        if word not in ON_WORDS | OFF_WORDS:
+            print(f"{args.key} takes on or off, not {args.value!r}.")
+            return 1
+        value = word in ON_WORDS
+    else:
+        names = ", ".join(sorted(k.replace("_", "-") for k in list(BOOL_SETTINGS) + list(profile.settings) + ["voice", "rate"]))
+        print(f"Unknown setting {args.key!r}. Settings: {names}.")
+        return 1
+    saved = vc_state.save_config({key: value})
+    if key == "media_keys" and value is False:
+        _stop_media_helper()
+    if extra:
+        profile.changed(key, saved[key])
+    if extra and extra[1] == vc_state.PHRASES:
+        print(f"{key}={_shown(saved[key], extra[1])}")  # what counts now: the default, when none was given
+        return 0
+    print(f"{key}={'on' if value is True else 'off' if value is False else value}")
+    return 0
+
+
+# --- say ---------------------------------------------------------------------------
+MAX_SAY_CHARS = 200000
+SAY_PATIENCE = 20.0
+
+
+def _read_command(*commands):
+    """The output of the first of `commands` whose program is here, or ""."""
+    for command in commands:
+        if not shutil.which(command[0]):
+            continue
+        try:
+            done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if done.returncode != 0:
+            continue  # the tool is here but cannot reach its display: try the next
+        return done.stdout.decode("utf-8", "replace")
+    return ""
+
+
+def _clipboard():
+    if sys.platform == "darwin":
+        return _read_command(["/usr/bin/pbpaste"])
+    return _read_command(["wl-paste", "--no-newline"], ["xclip", "-o", "-selection", "clipboard"])
+
+
+def _selection():
+    """The text selected in another app: the primary selection on X11 or Wayland."""
+    if sys.platform != "linux":
+        return ""  # on macOS the Quick Action passes the selection instead
+    return _read_command(["wl-paste", "--primary", "--no-newline"],
+                         ["xclip", "-o", "-selection", "primary"])
+
+
+def say_text(args):
+    """Read text aloud: the arguments, the clipboard, or standard input."""
+    from voice_companion import say
+    if args.text:
+        source = " ".join(args.text)
+    elif args.clipboard:
+        source = _clipboard()
+    elif args.selection:
+        source = _selection()
+        if not source.strip():
+            print("Nothing is selected, or no selection tool is installed "
+                  "(wl-clipboard for Wayland, xclip for X11).")
+            return 1
+    elif not sys.stdin.isatty():
+        source = sys.stdin.read(MAX_SAY_CHARS + 1)
+    else:
+        print("Give the text to read: `%s`, `%s`, or pipe it in." % (as_typed('say "some text"'),
+                                                                    as_typed("say --clipboard")))
+        return 1
+    # A reading of another version of Voice Companion may still be going. Wait
+    # a little for it to finish, not for as long as it takes.
+    client.PATIENCE = min(client.PATIENCE or SAY_PATIENCE, SAY_PATIENCE)
+    ok, message = say.read_aloud(source[:MAX_SAY_CHARS], now=args.now)
+    print(_spelled(message))
+    return 0 if ok else 1
+
+
+# --- checks ------------------------------------------------------------------------
+
+def test_voice(args):
+    """Speak one sentence through the whole pipeline and report what happened."""
+    if vc_state.is_disabled():
+        print("Voice Companion is off. Run `%s` first." % as_typed("on"))
+        return 1
+    config = vc_state.load_config()
+    session = "vc-test"
+    source = " ".join(args.text) if args.text else words.say("test.sound")
+    language, voice_language = prepare.languages_of(source, config)
+    text = prepare.prepare(source, language, voice_language, config)
+    result = client.enqueue(session, text, "test-%d" % int(time.time()), config.get("voice"),
+                            config.get("rate"), language=voice_language)
+    if not result.get("ok"):
+        print("Could not start playback: %s" % result.get("error", "unknown error"))
+        return 1
+    outcome, problem = "unknown", None
+    # A front-end that someone waits for sets client.PATIENCE: it cannot wait a minute.
+    quick = client.PATIENCE is not None
+    deadline = time.time() + (3.0 if quick else 60)
+    while time.time() < deadline:
+        time.sleep(0.2)
+        try:
+            history = client.command(session, "history").get("history", [])
+            status = client.command(session, "status")
+        except (OSError, ValueError):
+            break
+        problem = _describe_error(status.get("error"))
+        if history and history[-1].get("status") not in ("queued", "playing"):
+            outcome = history[-1].get("status")
+            break
+    try:
+        # Not finished yet: let it finish, then go.
+        client.command(session, "retire" if outcome == "unknown" else "shutdown")
+    except (OSError, ValueError):
+        pass
+    print("voice: %s" % voices.label(voices.resolve_voice(config.get("voice"), voice_language, config.get("voices")), voice_language))
+    if problem:
+        print(problem)
+    if outcome == "unknown" and quick and not problem:
+        print("The test sentence is playing.")
+        return 0
+    if outcome == "played":
+        print("Test sentence %s." % ("played with the fallback voice" if problem else "played"))
+        return 0
+    print("Test sentence was not played (status: %s)." % outcome)
+    return 1
+
+
+def _microphone_notes():
+    """Lines for `vc doctor` about the microphone: the rule, whether it can be read, who has it now."""
+    from voice_companion import microphone
+    print("info     speech stops while a microphone is in use")
+    watching = microphone.Microphone()
+    if watching.reader.snapshot() is None:
+        print("info     the microphone cannot be read on this machine, so speech is never held")
+        return
+    users = frozenset()
+    for attempt in range(microphone.DICTATION_POLLS + 2):
+        users = watching.look()
+        if users or not watching.details.get("dictation_flag"):
+            break
+        time.sleep(microphone.POLL_SECONDS)  # the built-in dictation needs a few looks to be told from our own voice
+    if users:
+        print("info     a microphone is in use now: %s" % ", ".join(watching.names(users)))
+    else:
+        print("info     no microphone is in use")
+    for session in client.live_sessions():
+        try:
+            answer = client.command(session, "status")
+        except (OSError, ValueError):
+            continue
+        if answer.get("held"):
+            print("info     speech is held in session %s: %s" % (session, ", ".join(answer.get("held_by") or [])))
+
+
+def doctor(args, profile):
+    """Check the pieces Voice Companion needs and say how to fix what is missing."""
+    problems = 0
+
+    def line(ok, text, fix=None):
+        nonlocal problems
+        print(("ok       " if ok else "PROBLEM  ") + text)
+        if not ok:
+            problems += 1
+            if fix:
+                print("         " + fix)
+
+    line(sys.version_info >= (3, 8), "Python %d.%d at %s" % (sys.version_info[0], sys.version_info[1], sys.executable),
+         "Python 3.8 or newer is needed.")
+    pyobjc = False
+    if sys.platform == "darwin":
+        line(os.access("/usr/bin/say", os.X_OK), "macOS `say` command", "Voice Companion needs macOS.")
+        try:
+            import AVFoundation  # noqa: F401
+            import MediaPlayer  # noqa: F401
+            pyobjc = True
+        except Exception:
+            pyobjc = False
+        line(pyobjc, "PyObjC (Siri voices and the media keys)",
+             "Optional. Without it, system voices still work. Add it with: " + as_typed("setup"))
+    else:
+        from voice_companion import engines as _engines
+        have = [name for name in _engines.AUTO_ENGINES if _engines.installed(name)]
+        line(bool(have), "a speech engine is installed",
+             "Install one with `%s`, `%s` or `%s`." % (
+                 as_typed("setup piper"), as_typed("setup kokoro"), as_typed("setup espeak")))
+    config = vc_state.load_config()
+    ok, problem = voices.check_voice(config.get("voice"))
+    line(ok, "voice: %s" % voices.label(config.get("voice")),
+         _spelled(problem) + " Set another with `%s`." % as_typed("voice"))
+    try:
+        vc_state.ensure_dirs()
+        writable = os.access(vc_state.VC_HOME, os.W_OK)
+    except OSError:
+        writable = False
+    line(writable, "state folder %s" % vc_state.VC_HOME, "The folder must be writable.")
+    disabled = vc_state.is_disabled()
+    line(not disabled, "the voice is switched off" if disabled else "the voice is switched on",
+         "Run `%s`." % as_typed("on"))
+    _microphone_notes()
+    for ok, text, fix in profile.checks(args):
+        if ok is None:
+            print("info     " + text)
+        else:
+            line(ok, text, fix)
+    from voice_companion import engines
+    for name, engine in sorted(engines.ENGINES.items()):
+        if name == "fake":
+            continue
+        wanted = [value for value in [config.get("voice")] + list((config.get("voices") or {}).values())
+                  if engines.split(value)[0] == name]
+        if engines.installed(name):
+            state_word = "running" if engines.running(name) else "starts with the next reading"
+            print("info     %s engine: installed, %s" % (engine["title"], state_word))
+        elif wanted:
+            line(False, "%s engine for the voice %s" % (engine["title"], wanted[0]),
+                 "It is not installed, so another voice is used. Run `%s`." % as_typed("setup " + name))
+        else:
+            print("info     %s engine: not installed (optional: %s)" % (engine["title"], as_typed("setup " + name)))
+    if sys.platform == "darwin":
+        from voice_companion import quick_action
+        print("info     Quick Action for selected text: %s" % (
+            "installed" if quick_action.installed() else "not installed (optional: %s)" % as_typed("setup quick-action")))
+    print("info     this copy: version %s, protocol %d, in %s" % (__version__, protocol.CONTROL, vc_state.ENGINE_ROOT))
+    print("info     the shared `vc` command runs: %s" % (vc_state.answering_root() or "nothing; no copy is recorded"))
+    live = client.live_sessions()
+    print("info     playback controllers running: %d" % len(live))
+    if config.get("media_keys", True) and pyobjc:
+        helper = vc_state.media_helper_pid() is not None
+        print("info     media-key helper: %s" % ("running" if helper else "starts with the next reading"))
+    elif sys.platform != "darwin" and config.get("media_keys", True):
+        helper = vc_state.media_helper_pid() is not None
+        print("info     media-key helper (MPRIS): %s" % (
+            "running" if helper else "starts with the next reading"))
+    try:
+        with open(vc_state.LOG, "r", encoding="utf-8", errors="replace") as handle:
+            failures = [row.rstrip() for row in handle if " SPEECH failed " in row]
+        if failures:
+            print("info     last speech failure: %s" % failures[-1][:200])
+    except OSError:
+        pass
+    print("No problems found." if not problems else "%d problem(s) found." % problems)
+    return 0 if not problems else 1
+
+
+# --- setup ---------------------------------------------------------------------------
+# Siri voices and the media keys need PyObjC, which macOS does not ship. Setup
+# puts it in an environment of our own, so nothing else on the Mac changes.
+PYOBJC_PACKAGES = ("pyobjc-framework-AVFoundation", "pyobjc-framework-MediaPlayer")
+PYOBJC_CHECK = "import AVFoundation, MediaPlayer, AppKit"
+
+
+def _has_pyobjc(python):
+    try:
+        return subprocess.run([python, "-c", PYOBJC_CHECK], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _base_python():
+    """The interpreter to build the environment from: never the environment's own."""
+    if sys.platform != "darwin":
+        if os.access("/usr/bin/python3", os.X_OK):
+            return "/usr/bin/python3"
+    elif os.access("/usr/bin/python3", os.X_OK):
+        try:
+            tools = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, timeout=10)
+            if tools.returncode == 0:
+                return "/usr/bin/python3"
+        except (OSError, subprocess.SubprocessError):
+            pass
+    inside = os.path.realpath(vc_state.VENV) + os.sep
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = os.path.join(folder, "python3")
+        if os.access(candidate, os.X_OK) and not os.path.realpath(candidate).startswith(inside):
+            return candidate
+    return None
+
+
+def _restart_helpers():
+    """Helpers keep the interpreter they started with; let them start again."""
+    client.retire_all()
+    _stop_media_helper()
+
+
+def setup_engine(args):
+    """Install or remove an optional speech engine."""
+    from voice_companion import engines
+    from voice_companion.engines import install
+    name = args.target
+    if name not in engines.ENGINES or name == "fake":
+        print(_spelled("`vc setup %s` is not known. Use `vc setup`, `vc setup quick-action` or `vc setup %s`." % (
+            name, " or `vc setup ".join(sorted(n for n in engines.ENGINES if n != "fake")))))
+        return 1
+    if args.remove:
+        if args.dry_run:
+            print("Would remove %s." % engines.home(name))
+            return 0
+        return install.remove(name)
+    if engines.installed(name) and not args.force and not args.dry_run:
+        print("%s is already installed. `%s` installs it again." % (
+            engines.ENGINES[name]["title"], as_typed("setup %s --force" % name)))
+        return 0
+    recipes = {"kokoro": install.install_kokoro, "piper": install.install_piper,
+               "espeak": install.install_espeak}
+    recipe = recipes.get(name)
+    if recipe is None:
+        print("%s cannot be installed on this machine." % engines.ENGINES[name]["title"])
+        return 1
+    try:
+        recipe(dry_run=args.dry_run)
+    except install.SetupError as error:
+        print(str(error))
+        print("Nothing was installed. Voice Companion keeps using the voices it had.")
+        return 1
+    if args.dry_run:
+        return 0
+    chosen = engines.default_voice(name, "en")
+    if (vc_state.load_config().get("voice") or voices.AUTO) == voices.AUTO and chosen:
+        vc_state.save_config({"voice": chosen})
+        print("English text is now read by %s." % voices.label(chosen))
+    print("Choose another voice with `%s`; `%s` lists them." % (as_typed("voice %s:NAME" % name),
+                                                                as_typed("voice " + name)))
+    if sys.platform == "darwin":
+        print("`%s` goes back to your Mac's own voices." % as_typed("voice auto"))
+    else:
+        print("`%s` picks the best installed engine again." % as_typed("voice auto"))
+    return 0
+
+
+QUICK_ACTION_TARGETS = ("quick-action", "service")
+
+
+def setup_quick_action(args):
+    """Install or remove the Quick Action that reads selected text in any app."""
+    if sys.platform != "darwin":
+        print("The Quick Action uses the macOS Services menu, so it is macOS-only.")
+        print("On Linux, bind a key to a command that pipes the selection to `vc say --now`, "
+              "for example: wl-paste --primary | vc say --now")
+        return 1
+    from voice_companion import quick_action
+    if args.remove:
+        if args.dry_run:
+            print("Would remove %s." % quick_action.path())
+            return 0
+        print("Removed the Quick Action." if quick_action.remove() else "The Quick Action is not installed.")
+        return 0
+    if args.dry_run:
+        print("Would write %s" % quick_action.path())
+        print("It runs: %s" % quick_action.command())
+        return 0
+    try:
+        bundle = quick_action.install()
+    except OSError as error:
+        print("Could not install the Quick Action: %s" % error)
+        return 1
+    print("Installed %s" % bundle)
+    print("Select text in any app, then choose Services, %s." % quick_action.NAME)
+    print("Give it a key in System Settings, Keyboard, Keyboard Shortcuts, Services, Text.")
+    print("A new Quick Action can take a minute, or a restart of the app, to show up.")
+    return 0
+
+
+def setup(args):
+    target = getattr(args, "target", None)
+    if target in QUICK_ACTION_TARGETS:
+        return setup_quick_action(args)
+    if target:
+        return setup_engine(args)
+    if sys.platform != "darwin":
+        print("Siri voices and the media keys are macOS-only; here a speech engine reads the text.")
+        print("Install one with `%s`, `%s` or `%s`." % (
+            as_typed("setup piper"), as_typed("setup kokoro"), as_typed("setup espeak")))
+        return 0
+    venv = vc_state.VENV
+    venv_python = os.path.join(venv, "bin", "python3")
+    if args.remove:
+        if not os.path.isdir(venv):
+            print("There is no private environment to remove.")
+            return 0
+        if args.dry_run:
+            print(f"Would remove {venv}.")
+            return 0
+        shutil.rmtree(venv, ignore_errors=True)
+        _restart_helpers()
+        print(f"Removed {venv}. Voice Companion uses the system Python again.")
+        return 0
+    base = _base_python()
+    if not base:
+        print("No Python 3 was found. Install the Command Line Tools with: xcode-select --install")
+        return 1
+    if not args.force:
+        current = venv_python if os.access(venv_python, os.X_OK) else base
+        if _has_pyobjc(current):
+            print("Siri voices and the media keys are already available; nothing to set up.")
+            return 0
+    steps = (
+        [base, "-m", "venv", "--clear", venv],
+        # Prebuilt packages only: without this, pip may pick a newer release
+        # that has no build for this Python and try to compile it.
+        [venv_python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+         "--only-binary", ":all:", *PYOBJC_PACKAGES],
+    )
+    print(f"Making a private Python environment in {venv}")
+    print("and downloading PyObjC from PyPI into it. Nothing outside that folder changes.")
+    if args.dry_run:
+        for step in steps:
+            print("would run: " + " ".join(step))
+        return 0
+    vc_state.ensure_dirs()
+    # An environment that works is set aside, not thrown away: if the new one
+    # cannot be made (no network, say), the old one comes back.
+    kept = venv + ".before"
+    had = os.path.isdir(venv)
+    if had:
+        shutil.rmtree(kept, ignore_errors=True)
+        os.rename(venv, kept)
+
+    def undo():
+        # A half-made environment would be picked up and fail on every reading.
+        shutil.rmtree(venv, ignore_errors=True)
+        if had:
+            os.rename(kept, venv)
+
+    for step in steps:
+        try:
+            done = subprocess.run(step, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900)
+        except (OSError, subprocess.SubprocessError) as error:
+            done = None
+            problem = str(error)
+        else:
+            problem = (done.stderr or done.stdout or "").strip()
+        if done is None or done.returncode != 0:
+            undo()
+            print("Setup failed while running: " + " ".join(step[:4]) + " ...")
+            for row in problem.splitlines()[-6:]:
+                print("  " + row)
+            print("Nothing was changed. Voice Companion keeps using %s." % (
+                "the environment it had" if had else "the system voices"))
+            return 1
+    if not _has_pyobjc(venv_python):
+        undo()
+        print("Setup finished but PyObjC does not load. Nothing was changed.")
+        return 1
+    shutil.rmtree(kept, ignore_errors=True)
+    _restart_helpers()
+    print("Done. Siri voices and the media keys are available from the next reading.")
+    print("Run `%s` to see the voice each language gets." % as_typed("voice"))
+    return 0
+
+
+# --- entry ---------------------------------------------------------------------------
+
+HELPERS_PATIENCE = 5.0
+
+
+def helpers_command(args):
+    """Ask the helpers of one copy, or of every copy, to finish and leave, or to stop at once.
+
+    Installers use this before they replace or remove a copy of the engine:
+    controllers, engine servers and the media-key helper keep running the code
+    they started with. With --root, helpers that run another copy are left alone.
+    """
+    root = os.path.abspath(args.root) if args.root else None
+    if args.action == "stop":
+        # Stopped, and gone before this returns: a controller that is still
+        # shutting down would write into a folder that is about to be removed.
+        client.shutdown_all(only_root=root, wait=HELPERS_PATIENCE)
+    else:
+        client.retire_all(only_root=root)
+    vc_state.stop_media_helper(only_root=root, wait=HELPERS_PATIENCE if args.action == "stop" else 0.0)
+    return 0
+
+
+def turn_off():
+    """The master switch, off: nothing is read from now on, and every controller is told. A front end may add to this."""
+    vc_state.set_disabled(True)
+    for session in client.live_sessions():
+        try:
+            client.command(session, "off")
+        except (OSError, ValueError):
+            pass
+    print("Voice Companion is off.")
+    return 0
+
+
+def turn_on(args):
+    """The master switch, on: what comes is read again, and the controller of the session with the voice is told."""
+    vc_state.set_disabled(False)
+    session = _session(args)
+    if session and client.is_available(session):
+        client.command(session, "on")
+    print("Voice Companion is on.")
+    return 0
+
+
+# What a typed key command says to the controller. The words on the right are the protocol's, which
+# the media-key helper and every other version of the controller share.
+CONTROLS = {"play": "resume", "pause": "pause", "stop": "interrupt", "previous": "previous", "next": "next"}
+
+
+class _Refused(Exception):
+    """A command line the parser cannot take, as argparse words it."""
+
+
+class _Parser(argparse.ArgumentParser):
+    """A parser that never prints its usage: a line it cannot take is answered in one line (see _refusal).
+
+    Its sub-commands have no -h of their own either. `-h` and `--help` are `vc help` wherever they are (main), and
+    argparse would take a shortened form, such as `--he`, for its own help and print the usage.
+    """
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("add_help", False)
+        super().__init__(*args, **kwargs)
+
+    def error(self, message):
+        raise _Refused(message)
+
+
+def build_parser(profile=None):
+    """The parser of the `vc` command and its table of sub-commands, with a front-end's own added."""
+    profile = profile or Profile()
+    parser = _Parser(prog="vc", description=__doc__)  # `vc help` is the help
+    parser.add_argument("--session", default=None, help="act on this session instead of the one that has the voice")
+    sub = parser.add_subparsers(dest="command")  # no command at all is the state
+
+    for name in ("on", "off", "help", "doctor", "mcp", "bridge") + tuple(CONTROLS):
+        sub.add_parser(name)
+
+    config = sub.add_parser("config")
+    config.add_argument("key", nargs="?")
+    config.add_argument("value", nargs="?")
+
+    voice_parser = sub.add_parser("voice")
+    voice_parser.add_argument("name", nargs="*", help="the voice to use; the voices are listed when left out")
+
+    speed_parser = sub.add_parser("speed")
+    speed_parser.add_argument("number", nargs="?", help="words a minute")
+
+    test_parser = sub.add_parser("test")
+    test_parser.add_argument("text", nargs="*")
+
+    say_parser = sub.add_parser("say")
+    say_parser.add_argument("text", nargs="*", help="the text to read; standard input when left out")
+    say_parser.add_argument("--clipboard", action="store_true", help="read what is on the clipboard")
+    say_parser.add_argument("--selection", action="store_true",
+                            help="read the text selected in another app (Linux)")
+    say_parser.add_argument("--now", action="store_true", help="stop what is being read and read this at once")
+
+    setup_parser = sub.add_parser("setup")
+    setup_parser.add_argument("target", nargs="?", help="an optional engine to install, for example kokoro")
+    setup_parser.add_argument("--remove", action="store_true", help="delete the private environment")
+    setup_parser.add_argument("--force", action="store_true", help="rebuild it even if PyObjC already loads")
+    setup_parser.add_argument("--dry-run", action="store_true", help="show what would run")
+
+    helpers_parser = sub.add_parser("helpers")
+    helpers_parser.add_argument("action", choices=("retire", "stop"))
+    helpers_parser.add_argument("--root", default=None, help="only helpers that run the copy of the engine in this folder")
+
+    profile.add_parsers(sub)
+    return parser, sub
+
+
+def command_names(profile=None, hidden=False):
+    """The commands there are, in the order they were added; with `hidden`, the ones `vc help` leaves out."""
+    _parser, sub = build_parser(profile)
+    return [name for name in sub.choices if (name in HIDDEN) == hidden]
+
+
+def _command_word(argv):
+    """The command typed in `argv`: the first word that is no option and no option's value."""
+    skip = False
+    for word in argv:
+        if skip:
+            skip = False
+        elif word == "--session":
+            skip = True
+        elif not word.startswith("-"):
+            return word
+    return None
+
+
+def _typed_words(argv):
+    """The words of `argv` as the user typed them: without `--session` and its value, which a front end adds."""
+    typed, skip = [], False
+    for word in argv:
+        if skip:
+            skip = False
+        elif word == "--session":
+            skip = True
+        else:
+            typed.append(word)
+    return typed
+
+
+# The word argparse names when a word is not one a command takes: "argument state: invalid choice: 'maybe' ...".
+_CHOICE = re.compile(r"invalid choice: ('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
+
+
+def _not_taken(message, rest):
+    """The words a command does not take, from argparse's message: the choice it refused; for a word that is
+    missing, none; else all the words after the command."""
+    found = _CHOICE.search(message)
+    if found:
+        try:
+            return [str(ast.literal_eval(found.group(1)))]
+        except (ValueError, SyntaxError):
+            pass
+    if "required" in message or "expected" in message:
+        return []
+    return rest
+
+
+def _refusal(argv, sub, message="", extra=()):
+    """One short line for a command line that cannot be run as typed, in place of argparse's usage and error.
+
+    `extra` holds the words left over once the command took what it takes, which are the ones named: "`speed` does
+    not take `now`." Otherwise argparse's `message` says what is wrong.
+    """
+    typed = _typed_words(argv)
+    word = _command_word(argv)
+    where = "Type `%s` for the commands." % as_typed("help")
+    if word not in sub.choices:
+        return "`%s` is not a command. %s" % (" ".join(typed), where) if typed else "That is not a command. " + where
+    rest = typed[typed.index(word) + 1:] if word in typed else []
+    takes = [action for action in sub.choices[word]._actions if not isinstance(action, argparse._HelpAction)]
+    if not takes:
+        return "`%s` takes nothing after it. %s" % (word, where)
+    wrong = list(extra) or _not_taken(message, rest)
+    if wrong:
+        return "`%s` does not take `%s`. %s" % (word, " ".join(wrong), where)
+    return "`%s` needs more after it. %s" % (word, where)
+
+
+def _control(args, cmd):
+    """A key typed as a command: send it to the controller of the session and say what came of it."""
+    if vc_state.is_disabled():
+        print(_switched_off())  # nothing plays while the voice is off, and a key would only say "disabled"
+        return 1
+    if cmd == "next":
+        _start_for_next(args)  # Next with nothing newer says where things stand, so it needs a controller
+    session = _need_session(args)
+    if not session:
+        return 1
+    if cmd in ("previous", "next"):
+        # Bound to a key, this runs once per press; the controller makes a
+        # reading step of two quick presses, so it needs the moment of each.
+        result = client.command(session, CONTROLS[cmd], at=STARTED)
+    else:
+        result = client.command(session, CONTROLS[cmd])
+    if not result.get("ok"):
+        print(_failed(result, "command failed"))
+        return 1
+    if cmd == "play":
+        print("Playing." if result.get("playing") else "Nothing to play.")
+    elif cmd == "pause":
+        print("Paused." if result.get("paused") else "Nothing is playing.")
+    elif cmd == "stop":
+        print("Stopped. What comes next will play.")
+    else:
+        current = result.get("current")
+        if result.get("standing"):
+            print(result["standing"])  # nothing was newer: where things stand, as the voice says it
+        elif current and result.get("sentences"):
+            print(f"Sentence {result.get('sentence', 0) + 1} of {result.get('sentences')}: {current.get('title')}")
+        else:
+            print("Nothing is playing.")
+    return 0
+
+
+def main(argv=None, profile=None):
+    profile = profile or Profile()
+    vc_state.add_settings({key: (default, kind) for key, (default, kind, _what) in profile.settings.items()})
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["media"]:
+        # Not for people: the Now Playing app starts its helper this way.
+        if sys.platform == "darwin":
+            from voice_companion import media
+            return media.main(argv[1:])
+        from voice_companion import media_linux
+        return media_linux.main(argv[1:])
+    if "-h" in argv or "--help" in argv:
+        # Anywhere, as after the `--session` a front end puts first: the help is `vc help`, never argparse's usage.
+        print(help_text(profile))
+        return 0
+    parser, sub = build_parser(profile)
+    word = _command_word(argv)
+    if word is not None and word not in sub.choices:
+        print("`%s` is not a command. Type `%s` for the commands." % (word, as_typed("help")))
+        return 1
+    try:
+        args, extra = parser.parse_known_args(argv)
+    except _Refused as refused:
+        print(_refusal(argv, sub, message=str(refused)))
+        return 1
+    if extra and args.command == "config" and _takes_phrases(args.key, profile):
+        # A list typed without quotes, `vc config confirm-words yes, sure`, comes as several words: they are its value.
+        args.value, extra = " ".join(word for word in [args.value] + extra if word), []
+    if extra:
+        print(_refusal(argv, sub, extra=extra))  # words after a command that it does not take
+        return 1
+    cmd = args.command
+
+    if cmd is None:
+        return show_state(args, profile)
+    if cmd in profile.commands:
+        return profile.commands[cmd](args)
+    if cmd == "help":
+        print(help_text(profile))
+        return 0
+    if cmd == "voice":
+        return voice_command(args)
+    if cmd == "speed":
+        return speed_command(args)
+    if cmd == "config":
+        return set_config(args, profile)
+    if cmd == "helpers":
+        return helpers_command(args)
+    if cmd == "test":
+        return test_voice(args)
+    if cmd == "say":
+        return say_text(args)
+    if cmd == "mcp":
+        from voice_companion import mcp_server
+        return mcp_server.serve()
+    if cmd == "bridge":
+        # Not for people: a program that reads on its own talks JSON lines to it. See bridge.py.
+        from voice_companion import bridge
+        return bridge.serve()
+    if cmd == "doctor":
+        return doctor(args, profile)
+    if cmd == "setup":
+        return setup(args)
+
+    if cmd == "on":
+        return turn_on(args)
+
+    if cmd == "off":
+        return turn_off()
+
+    return _control(args, cmd)
+
+
+def run(argv, profile=None):
+    """Run a command in-process and return (exit code, printed text)."""
+    buffer = io.StringIO()
+    code = 0
+    with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
+        try:
+            code = main(argv, profile)
+        except SystemExit as stop:  # argparse reports usage errors this way
+            code = stop.code if isinstance(stop.code, int) else 1
+        except Exception as error:
+            print("vc failed: %s" % error)
+            code = 1
+    return code, buffer.getvalue()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

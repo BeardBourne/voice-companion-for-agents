@@ -1,0 +1,2837 @@
+#!/usr/bin/env python3
+"""Per-session playback controller for the voice companion.
+
+Owns the queue, the audible speech process and an in-memory reading history.
+A reading is spoken sentence by sentence, one process per sentence, so pause,
+resume and the previous and next keys can work at the level of a sentence.
+Interrupt stops the process and clears the queue. The readings kept are a plain
+playlist: a key that moves to one of them plays it, and the ones after it follow
+in order to the end of the list. What played before the key ends and is not
+taken up again, and a replay gives way to anything new.
+
+The previous and next keys move by a sentence when pressed once and by a reply
+when pressed twice quickly. The first press acts at once; a second one within
+DOUBLE_PRESS seconds turns the step into a reply step, counted from where the
+listener was before the first. A cue (see cues.py) is played like a sentence but
+is not one: the keys step over it.
+
+Every reading has a kind, and the kind decides where it goes and what it cuts
+(see KINDS below and docs/architecture.md, "Kinds and priorities"). A cut is
+gentle: the sentence being said finishes, a short pause follows, then the
+reading that cut it.
+
+A front end can arm the heartbeat of a turn: "Still working." after a silence,
+from this controller's own timer, since no hook fires while an agent thinks
+(see Controller.heartbeat).
+"""
+import argparse
+import collections
+import fcntl
+import json
+import os
+import plistlib
+import re
+import select
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from voice_companion import __version__  # noqa: E402
+from voice_companion import cues as vc_cues  # noqa: E402
+from voice_companion import languages  # noqa: E402
+from voice_companion import microphone  # noqa: E402
+from voice_companion import ownership  # noqa: E402
+from voice_companion import protocol  # noqa: E402
+from voice_companion import standing  # noqa: E402
+from voice_companion import state  # noqa: E402
+from voice_companion import voices  # noqa: E402
+from voice_companion import words as vc_words  # noqa: E402
+
+MEDIA_HELPER = os.environ.get("VC_MEDIA_HELPER") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "media.py"
+)
+MEDIA_LINUX_HELPER = os.environ.get("VC_MEDIA_LINUX_HELPER") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "media_linux.py"
+)
+MEDIA_APP_NAME = "VoiceCompanionMedia.app"
+MEDIA_APP = os.environ.get("VC_MEDIA_APP") or os.path.join(state.VC_HOME, MEDIA_APP_NAME)
+MEDIA_APP_SOURCE = os.path.join(state.ENGINE_ROOT, "native", MEDIA_APP_NAME)
+MEDIA_APP_PLIST = os.path.join("Contents", "Info.plist")
+MEDIA_RETRY_SECONDS = 60.0
+MEDIA_CHECK_SECONDS = 15.0  # how long an answer to "is the helper alive" is kept
+LSREGISTER = (
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+    "LaunchServices.framework/Support/lsregister"
+)
+MAX_HISTORY = 50
+DEFAULT_VOICE = os.environ.get("VC_VOICE") or "Samantha (English (US))"
+DEFAULT_RATE = int(os.environ.get("VC_RATE") or "204")
+# "Previous" pressed this long into a sentence says it again; pressed sooner,
+# it goes to the one before. The same holds for a reply and its first sentence.
+RESTART_THRESHOLD = float(os.environ.get("VC_RESTART_THRESHOLD") or "2.0")
+DOUBLE_PRESS = float(os.environ.get("VC_DOUBLE_PRESS") or "0.45")
+PAUSE_SETTLE = float(os.environ.get("VC_PAUSE_SETTLE") or "0.2")
+RESUME_MODE = os.environ.get("VC_RESUME_MODE") or "restart"
+# A controller with nothing to play for this long exits; the next reading
+# starts a fresh one. Zero keeps it forever.
+IDLE_EXIT = float(os.environ.get("VC_IDLE_EXIT") or "3600")
+# A controller that leaves takes its socket away a moment before it lets go of its lock, and a
+# copy that waited for it to leave starts one of its own as soon as the socket is gone. So the
+# lock is asked for again for this long before a new controller gives up.
+LOCK_PATIENCE = 1.0
+STALE_FILE_SECONDS = 3600.0
+# How many of the latest chunk starts the controller remembers for a front end that follows the voice
+# (see `status`). One that looks a few times a second never misses any, however fast the voice is.
+TRAIL = 64
+
+
+LOOKAHEAD = "\x1e"  # separates the text to speak from the text that comes next
+
+# A cue is a label Voice Companion says itself (see cues.py): "Table on screen."
+# It is said a little quieter than the text, at the same speed (the owner, 2026-11-29:
+# labels and steps as fast as everything else), so that a listener can tell it from
+# what is being read. `say` cannot be made quieter, so a `say` voice says a cue just
+# like the text. The silence after a label arrives with the label ("after");
+# before one there is a short beat of our own. A cue is played like a sentence but
+# it is not one: the previous and next keys, the count of sentences, the history
+# and the Now Playing title leave it out.
+CUE_VOLUME = 0.6  # of the usual level, about 4 dB down
+CUE_LEAD_MS = 300
+# The silence between a reading that was cut and the reading that cut it.
+CUT_PAUSE_MS = 300
+# A stream is asked to stop after the sentence it is saying with SIGINFO, a signal
+# macOS ignores unless a program listens for it (speak.py does): a stream that has
+# not started listening yet goes on unharmed, where SIGUSR1 would end it. The ask
+# is made again after every sentence for as long as the cut stands.
+# SIGINFO is macOS's; Linux has no such signal. SIGWINCH is the portable
+# stand-in: its default action is to be ignored, so an ask that arrives before
+# the stream listens is lost and never fatal, as with SIGINFO.
+CUT_SIGNAL = getattr(signal, "SIGINFO", signal.SIGWINCH)
+# A Siri voice is spoken by one process for a whole run of chunks, fed as JSON
+# lines: one audio device for the reading, because a device opened for every
+# sentence ticks at every sentence end. VC_SPEECH_STREAM=0 brings back the
+# one-process-per-sentence way.
+STREAM_ENABLED = os.environ.get("VC_SPEECH_STREAM", "1") != "0"
+MAX_AFTER_MS = 2000  # as long as the longest pause the renderer lets through
+# Commands that a listener uses to steer playback: the media keys and what the
+# `vc` command does in their place. The hints that explain the keys stay away
+# for a while after any of them (cues.hint_due).
+USER_KEYS = ("pause", "resume", "toggle", "previous", "next", "sentence_back", "sentence_forward",
+             "reply_back", "reply_forward", "back", "forward", "replay")
+# Of those, the ones that start speech: pressed while a microphone holds speech back, they win.
+PLAYS = tuple(name for name in USER_KEYS if name != "pause")
+# The heartbeat (see Controller.heartbeat): "Still working." after this many seconds in which
+# nothing was said inside a turn (the plan: twenty), unless the front end asks for another number.
+HEARTBEAT_AFTER = 20.0
+# An armed heartbeat that its front end has not renewed for this long ends by itself: a turn that
+# ended without a word, as one stopped with Esc does, does not keep it going.
+HEARTBEAT_LASTS = 600.0
+# How much of a watched file is read at a time when the heartbeat looks for the end of its turn there.
+WATCH_CHUNK = 256 * 1024
+# The short sound that says the user's message arrived (the plan's "Your message received"): a quiet system
+# sound, played by SOUND_PLAYER. A test that stands in for `say` (VC_SAY, see voices.STUBBED) hears no sound
+# either, unless it names a stand-in for the player in VC_SOUND.
+if sys.platform == "darwin":
+    CHIME = "/System/Library/Sounds/Tink.aiff"
+    CHIME_VOLUME = "0.3"
+    SOUND_PLAYER = os.environ.get("VC_SOUND") or ("" if voices.STUBBED else "/usr/bin/afplay")
+else:
+    # Linux desktops that follow freedesktop keep their sounds here. The
+    # PipeWire or PulseAudio player takes no level: the file is already quiet.
+    CHIME = "/usr/share/sounds/freedesktop/stereo/complete.oga"
+    CHIME_VOLUME = ""
+    SOUND_PLAYER = os.environ.get("VC_SOUND") or (
+        "" if voices.STUBBED else (shutil.which("paplay") or shutil.which("pw-play") or ""))
+
+
+def _spawn_speech(voice, rate, text, error_path=None, language="en", overrides=None, upcoming=None, volume=None):
+    """Start one speech process and hand it the text on its standard input.
+
+    `upcoming` is the sentence after this one. An engine voice prepares it
+    while this one plays; a system voice has no use for it and never sees it.
+    `volume` is below 1 for a cue or a step. `say` cannot take one, so the volume also rides
+    along in the environment as VC_VOLUME, which `say` ignores: a stand-in voice reads it there
+    to tell a quieter label or step from the text, now that both are said at one speed.
+    """
+    errors = subprocess.DEVNULL
+    handle = None
+    if error_path:
+        try:
+            handle = open(error_path, "wb")
+            errors = handle
+        except OSError:
+            handle = None
+    command = voices.speech_command(voice, rate, language, overrides, volume)
+    if upcoming and voices.takes_lookahead(command):
+        text = text + LOOKAHEAD + upcoming
+    try:
+        proc = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=errors,
+            start_new_session=True,
+            env=None if volume is None else dict(os.environ, VC_VOLUME="%.2f" % volume),
+        )
+    finally:
+        if handle is not None:
+            handle.close()
+    try:
+        proc.stdin.write(text.encode("utf-8"))
+        proc.stdin.close()
+    except OSError:
+        pass
+    return proc
+
+
+def _streamable(voice, language="en", overrides=None):
+    """True when this voice's speech helper can speak a whole run in one process."""
+    if not STREAM_ENABLED:
+        return False
+    try:
+        command = voices.speech_command(voice, 204, language, overrides)
+    except Exception:
+        return False
+    return len(command) >= 2 and command[1].endswith("speak.py")
+
+
+def _ends(language):
+    """(marks that end a sentence before a space, marks that end one anywhere).
+
+    Which marks those are depends on the language: in Japanese and Chinese a
+    "." is a decimal point or a list number, and "。" ends the sentence.
+    """
+    narrow = languages.narrow_ends(language) or "!?"
+    return "[%s]" % re.escape(narrow), "[%s]" % languages.WIDE_ENDS
+
+
+def _title(text, language="en"):
+    plain = re.sub(r"\[\[slnc \d+\]\]", " ", text or "")
+    plain = re.sub(r"\s+", " ", plain).strip()
+    if not plain:
+        return "Reading"
+    narrow, wide = _ends(language)
+    match = re.match(r"(.{1,80}?(?:%s(?=\s|$)|%s))" % (narrow, wide), plain)
+    return (match.group(1) if match else plain[:80]).strip()
+
+
+def _chunks(text, language="en"):
+    """Split rendered text at sentence boundaries for restartable pause."""
+    plain = (text or "").strip()
+    if not plain:
+        return [""]
+    narrow, wide = _ends(language)
+    # Chinese and Japanese sentences end without a following space.
+    parts = re.split(r"(?<=%s)\s+|(?<=%s)\s*" % (narrow, wide), plain)
+    chunks = [part.strip() for part in parts if part.strip()]
+    return chunks or [plain]
+
+
+def _plain_cue(text):
+    """The words of a cue with nothing in them that a voice could obey or misread.
+
+    The cue words are ours and carry none; a front end could still pass any
+    string, so the same two things the renderer does are done here: control
+    characters go, and a pair of square brackets is opened up.
+    """
+    text = re.sub("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]", " ", str(text or ""))
+    return " ".join(re.sub(r"\[(?=\[)", "[ ", text).split())
+
+
+def _milliseconds(value):
+    try:
+        return max(0, min(MAX_AFTER_MS, int(value)))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _pause(milliseconds):
+    return "[[slnc %d]] " % milliseconds if milliseconds > 0 else ""
+
+
+# What a reading given as segments is made of: its chunks, which of them are cues, the hints
+# the cues offer, the silence before some chunks, the first words of the text, and the source of
+# each chunk (a list as long as the chunks).
+Pieces = collections.namedtuple("Pieces", "chunks cues hints leads first sources")
+
+
+def _source(value):
+    """A source as a front end gave it: a number or a string, kept as it came. Anything else is none.
+
+    A source is the front end's own name for the segment a chunk came from (the number of a
+    sentence in its document, say). The controller never reads it: it hands it back in `status`.
+    A truth value is not a number here, and a number that JSON cannot write is no source.
+    """
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value if value == value and abs(value) != float("inf") else None
+    return None
+
+
+def _segment_chunks(segments, language):
+    """The `Pieces` of a reading given as segments.
+
+    A text segment is cut into sentences as any text is. A cue is a chunk of its
+    own, played like a sentence but not one of them: it is in `cues`. A cue that
+    offers a hint has {chunk: (name of the hint, the longer words with it)} in
+    `hints`. A silence is not part of the words: it is in `leads`, {chunk: ms}, said
+    when the chunk follows the one before it and left out when a key jumps to it.
+    The silence after a cue leads the sentence after it, where every voice honours a
+    pause; a short beat of our own leads a cue, or the cue's `before` when it asks for more. A label with no words is left out and
+    its silence stays. `first` is the first text of the reading, which gives its
+    title: a cue never does. A text segment may carry a `source`; every chunk that
+    comes from it has that source, and a cue has none.
+    """
+    chunks, cues, hints, leads, silence, first, sources = [], set(), {}, {}, 0, None, []
+    for segment in segments if isinstance(segments, list) else []:
+        if not isinstance(segment, dict) or not isinstance(segment.get("text"), str):
+            continue
+        after = _milliseconds(segment.get("after"))
+        if segment.get("cue"):
+            words = _plain_cue(segment["text"])
+            if not words:
+                silence = max(silence, after)
+                continue
+            lead = max(silence, _milliseconds(segment.get("before")) if chunks else 0) or (
+                CUE_LEAD_MS if chunks else 0)
+            if lead:
+                leads[len(chunks)] = lead
+            name, longer = segment.get("hint"), _plain_cue(segment.get("with_hint"))
+            if name in vc_cues.HINTS and longer:
+                hints[len(chunks)] = (name, longer)
+            cues.add(len(chunks))
+            chunks.append(words)
+            sources.append(None)
+            silence = after
+        elif segment["text"].strip():
+            if first is None:
+                first = segment["text"]
+            source = _source(segment.get("source"))
+            for number, chunk in enumerate(_chunks(segment["text"], language)):
+                if number == 0 and silence:
+                    leads[len(chunks)] = silence
+                chunks.append(chunk)
+                sources.append(source)
+            silence = 0
+    return Pieces(chunks, cues, hints, leads, first, sources)
+
+
+def _ahead(reading, index):
+    """Chunk `index` as it is said when it follows the chunk before it: its silence, then its words."""
+    return _pause(reading.leads.get(index, 0)) + reading.chunks[index]
+
+
+def _delivery(reading, index):
+    """(rate, volume) of sentence `index`: a cue and a step are a little quieter, any other as asked."""
+    if index in reading.cues or reading.kind == "step":
+        return reading.rate, CUE_VOLUME
+    return reading.rate, None
+
+
+def _same(text):
+    """The words of a reading, to tell whether two steps say the same: no pauses, no case, single spaces."""
+    return " ".join(re.sub(r"\[\[slnc \d+\]\]", " ", text or "").split()).casefold()
+
+
+def _rate(value, default):
+    """A rate in words a minute as a front end gave it, or `default` when it gave none that is a number."""
+    try:
+        return int(value or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def _reply(value):
+    """The reply a ping announces, as a front end gave it with the ping, or None when it gave none.
+
+    It is what Play reads after the ping (see Controller._play_pinged), the way a final reply is
+    read: {"reading_id": its id, "text": what a voice says, "segments": the same in pieces, with
+    cues (optional), "language": the language of the voice that reads it (optional)}.
+    """
+    if not isinstance(value, dict) or not isinstance(value.get("text"), str) or not value["text"].strip():
+        return None
+    reading_id = value.get("reading_id")
+    reply = {"text": value["text"],
+             "reading_id": reading_id if isinstance(reading_id, str) and reading_id else
+             "reply-%d" % int(time.time() * 1000)}
+    if isinstance(value.get("segments"), list):
+        reply["segments"] = value["segments"]
+    if isinstance(value.get("language"), str):
+        reply["language"] = value["language"]
+    return reply
+
+def _seconds(value, default):
+    """A number of seconds a front end gave, or `default` when it gave none that makes sense."""
+    try:
+        found = float(value)
+    except (TypeError, ValueError):
+        return default
+    return found if 0.1 <= found <= 86400 else default
+
+
+def _watch(payload, same):
+    """The fields that let a heartbeat see the end of a turn that no event says (see Controller.heartbeat).
+
+    `watch` is a file the agent writes to, `ends_on` the texts that say the turn is over once they
+    arrive there. Only what the file gains after the turn's first arming counts, so a renewal of the
+    same turn (`same`, its beat) keeps what that arming found. Empty when the front end gave none.
+    """
+    if same is not None and same.get("watch"):
+        return {key: same[key] for key in ("watch", "ends_on", "offset")}
+    path, marks = payload.get("watch"), payload.get("ends_on")
+    marks = [marks] if isinstance(marks, str) else marks
+    marks = [mark.encode("utf-8") for mark in marks if isinstance(mark, str) and mark] if isinstance(marks, list) else []
+    if not (isinstance(path, str) and path and marks):
+        return {}
+    try:
+        offset = os.path.getsize(path)
+    except OSError:
+        offset = 0  # not there yet: all it gets is new
+    return {"watch": path, "ends_on": marks[:8], "offset": offset}
+
+
+def _turn_over(beat):
+    """True when the file a beat watches has gained one of its ending texts since the turn was armed.
+
+    The next look starts where this one ended, less the length of the longest text, so a text that was
+    half written then is still found. A file that cannot be read ends nothing.
+    """
+    path, marks = beat.get("watch"), beat.get("ends_on")
+    if not (path and marks):
+        return False
+    keep = max(len(mark) for mark in marks) - 1
+    try:
+        with open(path, "rb") as handle:
+            end = handle.seek(0, os.SEEK_END)
+            start = beat.get("offset") or 0
+            if end < start:
+                start = 0  # the file was written anew: all it holds is new
+            handle.seek(start)
+            tail = b""
+            while True:
+                chunk = handle.read(WATCH_CHUNK)
+                if not chunk:
+                    break
+                seen = tail + chunk
+                if any(mark in seen for mark in marks):
+                    return True
+                tail = seen[-keep:] if keep else b""
+    except OSError:
+        return False
+    beat["offset"] = max(start, end - keep)
+    return False
+
+
+# What a reading is (the plan of record):
+#   final   a final reply. A reading the user asked for (vc say, the Quick Action, the reader
+#           bridge) is read as one: it is in the list, and it cuts and drops what a reply does.
+#   update  what the agent writes between its tool calls
+#   prompt  the prompt line: something waits for the user, said at once and in full
+#   step    what the agent is doing now ("Reading.", "Running the tests"): said the moment
+#           it starts, or not at all
+#   ping    a line from a session that is not the current one ("Voice companion engine
+#           replied: the stream bug is fixed."). Not the `ping` command of the protocol.
+KINDS = protocol.KINDS
+# What waits is said in this order: prompt lines, then final replies, then pings, then
+# updates; within a kind, in the order they came. The current session's reply goes before
+# another session's ping, and a ping before an update, which a long turn would otherwise
+# keep sending ahead of it. A step never waits behind anything. A final reply that follows
+# another is said right after that one, and nothing comes between them (see Controller._place).
+RANK = {"prompt": 0, "final": 1, "ping": 2, "update": 3, "step": 4}
+# What a new reading cuts while it plays, gently. A prompt line never cuts a final reply:
+# it follows it. A ping cuts nothing: it waits for the pause between two readings. A final
+# reply cuts a ping, whose reply Play still reads, since it was announced when the ping began.
+# An update never cuts an update: the one that plays is said to its end, and only the newest waits.
+CUTS = {"final": ("update", "step", "ping"), "update": ("step",), "prompt": ("update", "step"),
+        "step": ("step",), "ping": ()}
+# What a new reading drops from those that wait. The newest step wins, and a step never
+# waits behind another reading, so every reading drops a step that waits.
+DROPS = {"final": ("update", "step"), "update": ("update", "step"), "prompt": ("step",),
+         "ping": ("step",), "step": ("step",)}
+# Kinds that play live only: they are not kept in the history, and the keys never come back to them.
+# The list holds final replies, and with them what the user asked for (vc say, the Quick Action, the
+# reader bridge), which is read as one. Updates, prompt lines and steps play live (the plan, "Keys"),
+# and so does a ping.
+LIVE_ONLY = ("update", "prompt", "step", "ping")
+# Pings that wait are said one by one up to this many; the rest merge into one line of the word list.
+MAX_PINGS = 3
+PASSIVE_COMMANDS = ("ping", "status", "history")
+KEYS = ("previous", "next")
+_CONTROL_SUFFIXES = (".sock.lock", ".media.json", ".live.err", ".replay.err", ".pid", ".sock")
+
+
+def _socket_alive(path):
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    probe.settimeout(0.2)
+    try:
+        probe.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+def prune_control_dir(keep_key):
+    """Remove what controllers of ended sessions left behind."""
+    try:
+        names = os.listdir(state.CONTROL_DIR)
+    except OSError:
+        return
+    live = {keep_key}
+    for name in names:
+        if name.endswith(".pid") and _socket_alive(state.socket_path(name[:-4])):
+            live.add(name[:-4])
+    now = time.time()
+    for name in names:
+        suffix = next((s for s in _CONTROL_SUFFIXES if name.endswith(s)), None)
+        if suffix is None or name[: -len(suffix)] in live:
+            continue
+        path = os.path.join(state.CONTROL_DIR, name)
+        try:
+            if now - os.path.getmtime(path) > STALE_FILE_SECONDS:
+                os.unlink(path)
+        except OSError:
+            pass
+
+
+class Reading:
+    def __init__(self, reading_id, text, voice, rate, kind="final", language="en", overrides=None,
+                 segments=None):
+        self.id = reading_id
+        self.text = text
+        self.voice = voice
+        self.rate = rate
+        self.kind = kind if kind in KINDS else "final"  # see KINDS
+        self.merged = 0  # for the one line that stands for pings past MAX_PINGS: how many it stands for
+        self.senders = set()  # for that line: the sessions whose pings it stands for, when they gave one
+        self.reply = None  # for a ping: the reply it announces, which Play reads after it (see _reply)
+        self.sender = None  # for a ping: the session it speaks for, when the front end gave one
+        # For a final reply: the id of the reading whose text it goes on with (the reader bridge's next
+        # batch), or None. A replay of that reading does not give way to it (see _new_to).
+        self.continues = None
+        # For a final reply: the id of the reading it is said right after, such as a line said after a
+        # reply (see Controller._place), or None.
+        self.follows = None
+        self.retried = False
+        # The language the text is written in decides which voice can read it.
+        self.language = language or "en"
+        self.overrides = overrides or None
+        self.chunks = _chunks(text, self.language)
+        # Which chunks are cues, and which of those offer a hint. `text` stays the
+        # reading without cues, what a controller that does not know them says.
+        self.cues = set()
+        self.hints = {}
+        self.leads = {}  # chunk -> the silence, in ms, that comes before it when it follows another
+        self.hinted = {}  # chunk -> whether its hint was said, decided when it was first heard
+        self.sources = [None] * len(self.chunks)  # chunk -> the source its segment carried, if it had one
+        title = text
+        if segments:
+            found = _segment_chunks(segments, self.language)
+            if any(index not in found.cues for index in range(len(found.chunks))):  # cues alone are no reading
+                self.chunks, self.cues, self.hints, self.leads = found.chunks, found.cues, found.hints, found.leads
+                self.sources = found.sources
+                title = found.first or text
+        # The sentences are the chunks that are not cues. `numbers` says which sentence each
+        # chunk belongs to: a cue belongs to the one before it, or to none (-1) at the start.
+        self.stops = [index for index in range(len(self.chunks)) if index not in self.cues]
+        self.numbers, number = [], -1
+        for index in range(len(self.chunks)):
+            if index not in self.cues:
+                number += 1
+            self.numbers.append(number)
+        self.title = _title(title, self.language)
+        self.created = time.time()
+        self.status = "queued"
+
+    def sentence_of(self, chunk):
+        """The number of the sentence a chunk belongs to; -1 for a cue before the first."""
+        return self.numbers[max(0, min(len(self.numbers) - 1, chunk))]
+
+    def start_of(self, number):
+        """The chunk where sentence `number` begins, without any cue before it."""
+        return self.stops[max(0, min(len(self.stops) - 1, number))]
+
+    def brief(self, index):
+        return {
+            "index": index,
+            "id": self.id,
+            "kind": self.kind,
+            "title": self.title,
+            "status": self.status,
+            "created": self.created,
+        }
+
+
+class Controller:
+    def __init__(self, session, voice=DEFAULT_VOICE, rate=DEFAULT_RATE):
+        self.session = session
+        self.voice = voice
+        self.rate = rate
+        self.sock_path = state.socket_path(session)
+        self.pid_path = state.pid_path(session)
+        self.media_path = state.media_path(session)
+        self.history = []
+        self.queue = []
+        self.cursor = -1
+        self.current = None
+        self.proc = None
+        # One speech process for a run of chunks (a Siri voice): see _streamable.
+        self.stream_proc = None
+        self.stream_buffer = b""
+        self.stream_first = 0  # the chunk the open stream started with
+        self.stream_fed = 0    # the last chunk index fed into the stream
+        self.stream_done = -1  # the last chunk the stream has reported spoken
+        self.dying = []        # speech processes that are closing and still to be reaped
+        self.live_paused = False
+        self.live_chunk = 0
+        self.replay_proc = None
+        self.replay_reading = None
+        self.replay_paused = False
+        self.replay_chunk = 0
+        self.replay_began = 0.0  # when the replay that plays began: what comes after it is new to it
+        self.active_since = None
+        self.chunk_since = None  # when the sentence that is playing started
+        self.moves = 0  # how many chunks the voice has started since this controller began
+        self.trail = collections.deque(maxlen=TRAIL)  # (number, reading id, source) of the latest starts that had a source
+        self.last_position = None  # (reading, sentence) spoken last
+        self.passed = collections.deque(maxlen=MAX_HISTORY)  # the ids of the latest readings kept out of the history
+        self.last_step = None  # the words of the step said last, until something else is said
+        self.last_said = None  # the id of the reading whose words began last: what a reading that follows it needs
+        self.pinged = None  # the reply the last ping said announced: Play, with nothing playing, reads it
+        self.cut_pause = False  # the reading that starts next follows a cut: a short pause comes first
+        self.gesture = None  # the last press of a key, while a second may follow
+        self.media_proc = None
+        self.media_app = False
+        self.media_tried = 0.0
+        self.media_checked = 0.0
+        self.media_alive = False
+        self.last_error = None
+        self.last_active = time.time()
+        self.lock_handle = None
+        self.server = None
+        self.running = True
+        self.cleaned = False
+        # Set after a plugin update: finish what is queued, then exit so the
+        # next reading starts a controller from the new code.
+        self.retiring = False
+        # A microphone in use stops speech (see microphone.py and _mic_hold). `held` is that state:
+        # while it lasts, nothing new is said and nothing waits for it to end.
+        self.mic = microphone.Microphone()
+        self.watch = microphone.Watch()
+        self.held = False
+        self.held_by = []
+        self.mic_next = 0.0
+        self.mic_looking = False
+        self.own_known = (0.0, frozenset())
+        # The heartbeat, "Still working." after a silence inside a turn (see heartbeat). `beat` is
+        # what the front end armed, None when it is off. `quiet_since` is when the voice last went
+        # quiet, or the heartbeat was armed. `user_waits` is set by a prompt line: something waits
+        # for the user, and the heartbeat says nothing until the front end renews it.
+        self.beat = None
+        self.quiet_since = time.time()
+        self.user_waits = False
+        self.ended_turns = collections.deque(maxlen=MAX_HISTORY)  # turns a front end said have ended
+        self.chime_proc = None  # the short sound that says a message arrived, while it plays
+
+    # --- setup ---------------------------------------------------------
+    def start(self):
+        state.ensure_dirs()
+        # One controller per session. The lock closes the check/unlink/bind race
+        # that could otherwise leave two controllers owning one socket.
+        try:
+            self.lock_handle = open(self.sock_path + ".lock", "a+", encoding="utf-8")
+        except OSError:
+            return 1
+        deadline = time.time() + LOCK_PATIENCE
+        while True:
+            try:
+                fcntl.flock(self.lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:  # BlockingIOError: another controller has it
+                if time.time() >= deadline:
+                    self.lock_handle.close()
+                    self.lock_handle = None
+                    return 1
+                time.sleep(0.05)
+        try:
+            os.chmod(self.sock_path + ".lock", 0o600)
+        except OSError:
+            pass
+        if os.path.exists(self.sock_path):
+            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            probe.settimeout(0.3)
+            try:
+                probe.connect(self.sock_path)
+                probe.close()
+                try:
+                    fcntl.flock(self.lock_handle, fcntl.LOCK_UN)
+                    self.lock_handle.close()
+                except OSError:
+                    pass
+                self.lock_handle = None
+                return 1
+            except OSError:
+                probe.close()
+                try:
+                    os.unlink(self.sock_path)
+                except OSError:
+                    pass
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.bind(self.sock_path)
+        try:
+            os.chmod(self.sock_path, 0o600)
+        except OSError:
+            pass
+        self.server.listen(64)
+        self.server.setblocking(False)
+        with open(self.pid_path, "w", encoding="utf-8") as handle:
+            handle.write(str(os.getpid()))
+        try:
+            os.chmod(self.pid_path, 0o600)
+        except OSError:
+            pass
+        self._media("stopped", None)
+        prune_control_dir(state.session_key(self.session))
+        return 0
+
+    def _media(self, status, reading):
+        # The title is the reading's first sentence, shown by macOS as a song
+        # title would be. It can be turned off; the helper then shows our name.
+        title = None
+        if reading is not None and state.load_config().get("now_playing_title", True):
+            title = reading.title
+        try:
+            state.write_json(
+                self.media_path,
+                {
+                    "state": status,
+                    "title": title,
+                    "session": self.session,
+                    "updated": time.time(),
+                },
+            )
+        except OSError:
+            pass  # a full disk must not stop the reading
+
+    # --- active stream -------------------------------------------------
+    # A replay and a live reading never sound together: a replay ends the live
+    # reading it finds (see _start_replay). Pause, resume, toggle, status and Now
+    # Playing use whichever of the two there is, the active stream.
+    def _active_proc(self):
+        if self.replay_reading is not None:
+            return self.replay_proc
+        return self.proc
+
+    def _active_reading(self):
+        return self.replay_reading if self.replay_reading is not None else self.current
+
+    def _active_paused(self):
+        if self.replay_reading is not None:
+            return self.replay_paused
+        return self.live_paused
+
+    def _sync_media(self):
+        reading = self._active_reading()
+        proc = self._active_proc()
+        if reading is None:
+            self._media("stopped", None)
+            return
+        paused = self._active_paused()
+        if paused:
+            self._media("paused", reading)
+        elif proc is None:
+            self._media("stopped", None)
+        else:
+            self._media("playing", reading)
+
+    def _mark_active(self):
+        self.active_since = time.time()
+
+    def _history_index(self, reading):
+        try:
+            return self.history.index(reading)
+        except ValueError:
+            return self.cursor
+
+    def _media_ready(self):
+        # Asked before every sentence, answered from memory most of the time.
+        now = time.time()
+        if now - self.media_checked < MEDIA_CHECK_SECONDS:
+            return self.media_alive
+        self.media_checked = now
+        self.media_alive = False
+        pid = state.media_helper_pid()
+        if pid is None:
+            return False
+        root = state.read_json(state.MEDIA_READY).get("root")
+        if root and not state.same_folder(root, state.answering_root()):
+            # The helper runs a copy that no longer answers: it was updated, or
+            # the standalone reader came or went. Stop it so the next launch
+            # starts the copy that answers now.
+            state.terminate(pid)
+            return False
+        self.media_alive = True
+        return True
+
+    @staticmethod
+    def _bundle_version(app):
+        """The CFBundleVersion of the Now Playing app at `app`, or 0 when it has none."""
+        try:
+            with open(os.path.join(app, MEDIA_APP_PLIST), "rb") as handle:
+                return int(plistlib.load(handle).get("CFBundleVersion"))
+        except Exception:
+            return 0
+
+    def _install_media_app(self):
+        """Keep a copy of the Now Playing app next to our state.
+
+        LaunchServices needs a stable path, and a copy of the engine can move,
+        so the bundle is copied out. The copy is shared by every copy of the
+        engine and only ever replaced by a newer bundle (CFBundleVersion): an
+        older copy must not undo what a newer one put there. Raise the number
+        when the bundle changes.
+        """
+        if os.environ.get("VC_MEDIA_APP") or not os.path.isdir(MEDIA_APP_SOURCE):
+            return
+        parts = (MEDIA_APP_PLIST, os.path.join("Contents", "MacOS", "VoiceCompanionMedia"))
+        whole = all(os.path.isfile(os.path.join(MEDIA_APP, part)) for part in parts)
+        if whole and self._bundle_version(MEDIA_APP) >= self._bundle_version(MEDIA_APP_SOURCE):
+            return
+        try:
+            shutil.rmtree(MEDIA_APP, ignore_errors=True)
+            shutil.copytree(MEDIA_APP_SOURCE, MEDIA_APP)
+            os.chmod(os.path.join(MEDIA_APP, parts[1]), 0o755)
+            if os.access(LSREGISTER, os.X_OK):
+                subprocess.run(
+                    [LSREGISTER, "-f", MEDIA_APP],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                )
+        except (OSError, subprocess.SubprocessError, shutil.Error):
+            pass
+
+    def _spawn_media(self):
+        if os.environ.get("VC_MEDIA", "1") == "0":
+            return
+        if self._media_ready():
+            return
+        # The helper needs PyObjC (macOS) or dbus and GLib (Linux). Without
+        # them the launch fails at once, so do not relaunch on every sentence.
+        now = time.time()
+        if now - self.media_tried < MEDIA_RETRY_SECONDS:
+            return
+        self.media_tried = now
+        if not state.load_config().get("media_keys", True):
+            return
+        if sys.platform != "darwin":
+            # One MPRIS player follows the session with the voice; the media
+            # keys and the desktop's Now Playing menu talk to it.
+            try:
+                self.media_proc = subprocess.Popen(
+                    [sys.executable, MEDIA_LINUX_HELPER],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            except OSError:
+                self.media_proc = None
+            return
+        self._install_media_app()
+        if os.path.isdir(MEDIA_APP):
+            # One Now Playing owner follows the active session. A bare Python
+            # process is not supported, but the app bundle is. The app starts
+            # the helper through the shared `vc` command, so that is kept there.
+            try:
+                state.ensure_cli_shim()
+            except OSError:
+                pass
+            try:
+                self.media_proc = subprocess.Popen(
+                    ["/usr/bin/open", "-g", "-a", MEDIA_APP],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                self.media_app = True
+            except OSError:
+                self.media_proc = None
+            return
+        if self.media_proc or not os.path.exists(MEDIA_HELPER):
+            return
+        try:
+            self.media_proc = subprocess.Popen(
+                [sys.executable, MEDIA_HELPER, "--session", self.session],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError:
+            self.media_proc = None
+
+    # --- playback ------------------------------------------------------
+    def _error_path(self, stream):
+        return os.path.join(state.CONTROL_DIR, "%s.%s.err" % (state.session_key(self.session), stream))
+
+    def _speech_failed(self, reading, code, stream):
+        """Record a failed speech process. Return True when a retry is running."""
+        message = ""
+        try:
+            with open(self._error_path(stream), "r", encoding="utf-8", errors="replace") as handle:
+                message = " ".join(handle.read(400).split())
+        except OSError:
+            pass
+        voice = voices.resolve_voice(reading.voice, reading.language, reading.overrides)
+        fallback = voices.fallback_voice(reading.language)
+        self.last_error = {
+            "at": time.time(),
+            "voice": voice,
+            "code": code,
+            "message": message[:200],
+        }
+        state.log("SPEECH failed voice=%s code=%s %s" % (voice, code, message[:200]))
+        if reading.retried or voice == fallback:
+            return False
+        # Most failures are about the voice: a missing asset or missing PyObjC.
+        # Try the plainest voice for this language once before giving up.
+        self._note_fallback(self.last_error, fallback)
+        reading.retried = True
+        reading.voice = fallback
+        reading.overrides = None
+        if stream == "live":
+            return self._spawn_live_chunk(reading, self.live_chunk)
+        return self._spawn_replay_chunk(reading, self.replay_chunk)
+
+    def _note_fallback(self, error, fallback):
+        """Leave a note where the agent's hooks and `vc test` read it: a reading fell back to the system voice.
+
+        The plainest voice is heard, not the chosen one; without the note the degradation
+        is silent. It names what failed and why, and the plugin tells the user.
+        """
+        record = dict(error, fallback=fallback)
+        path = os.path.join(state.VC_HOME, "last-fallback.json")
+        try:
+            part = path + ".part"
+            with open(part, "w", encoding="utf-8") as handle:
+                json.dump(record, handle)
+            os.replace(part, path)
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def _upcoming(self, reading, index):
+        """The sentence that follows chunk `index`, when the same voice reads it.
+
+        A cue and a step are said at another speed, and an engine prepares the next
+        sentence at the speed of this one, so nothing is prepared across the edge of a
+        cue, or between a step and a reading that is not one.
+        """
+        if index in reading.cues:
+            return None
+        if index + 1 < len(reading.chunks):
+            return None if index + 1 in reading.cues else _ahead(reading, index + 1)
+        for waiting in self.queue:
+            if waiting is reading:
+                continue
+            same = (waiting.voice, waiting.language, waiting.rate, waiting.kind == "step") == (
+                reading.voice, reading.language, reading.rate, reading.kind == "step")
+            return _ahead(waiting, 0) if same and 0 not in waiting.cues else None
+        return None
+
+    def _words(self, reading, index):
+        """What to say for chunk `index`. A cue that offers a hint says it while it is due.
+
+        That is decided when the cue is first heard and kept for a replay or a
+        resume, and a hint that is said is counted then, so a reading that never
+        plays uses up nothing.
+        """
+        text = reading.chunks[index]
+        offered = reading.hints.get(index)
+        if not offered:
+            return text
+        name, longer = offered
+        if index not in reading.hinted:
+            reading.hinted[index] = vc_cues.hint_due(name)
+            if reading.hinted[index]:
+                vc_cues.hint_given(name)
+        return longer if reading.hinted[index] else text
+
+    def _spoken(self, reading, index, follows, lead=0):
+        """What to say for chunk `index`: with its silence before it when it `follows` the one before.
+
+        A key that jumps to a sentence gets no silence first: the press would seem to do nothing.
+        `lead` is a silence of at least that many ms first all the same: the pause after a cut.
+        """
+        silence = max(reading.leads.get(index, 0) if follows else 0, lead)
+        return _pause(silence) + self._words(reading, index)
+
+    def _started(self, reading, index):
+        """Note that the voice started chunk `index` of a reading, for a front end that follows it."""
+        self.moves += 1
+        if reading.sources[index] is not None:
+            self.trail.append((self.moves, reading.id, reading.sources[index]))
+        # The same step twice in a row is said once, until something else is said.
+        self.last_step = _same(reading.text) if reading.kind == "step" else None
+        self.last_said = reading.id
+
+    def _at(self, reading, index):
+        """Remember chunk `index` as the place the voice is in, for the keys. A reading that plays live only is no place."""
+        if reading.kind not in LIVE_ONLY:
+            self.last_position = (reading, index)
+
+    def _spawn_live_chunk(self, reading, index, follows=False, lead=0):
+        if _streamable(reading.voice, reading.language, reading.overrides):
+            return self._spawn_stream(reading, index, follows, lead)
+        text = self._spoken(reading, index, follows, lead)
+        self._spawn_media()
+        rate, volume = _delivery(reading, index)
+        try:
+            proc = _spawn_speech(reading.voice, rate, text, self._error_path("live"),
+                                 reading.language, reading.overrides, self._upcoming(reading, index), volume)
+        except OSError:
+            return False
+        self.current = reading
+        self.proc = proc
+        self.live_paused = False
+        self.live_chunk = index
+        if index == 0 or index not in reading.cues:
+            self.chunk_since = time.time()  # a cue goes on with the sentence it follows
+        self._at(reading, index)
+        reading.status = "playing"
+        self._started(reading, index)
+        return True
+
+    def _spawn_stream(self, reading, index, follows=False, lead=0, replay=False):
+        """Speak the rest of a reading through one process: every chunk fed at once, each reported.
+
+        The reading is the live one, or with `replay` the one a key moved to. The two never sound
+        together (see _start_replay), so one stream at most is open, and a replay is spoken this
+        way too: one audio device for the reading, so that its sentences do not tick (see
+        STREAM_ENABLED). When what waits cuts this reading (for a replay: something new it gives
+        way to, see _new_to), only the chunk at `index` is fed: the stream ends after it by
+        itself, and the cut follows (see _finish_live and _finish_replay). A chunk's start is
+        noted when the stream says its words began (see _stream_began): a stream asked to stop
+        may never begin the chunk it was given.
+        """
+        self._spawn_media()
+        command = voices.speech_command(reading.voice, reading.rate, reading.language, reading.overrides)
+        command = list(command) + ["--stream"]
+        errors = subprocess.DEVNULL
+        handle = None
+        error_path = self._error_path("replay" if replay else "live")
+        if error_path:
+            try:
+                handle = open(error_path, "wb")
+                errors = handle
+            except OSError:
+                handle = None
+        try:
+            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=errors, start_new_session=True)
+        except OSError:
+            return False
+        finally:
+            if handle is not None:
+                handle.close()
+        cut = self._new_to(reading) if replay else self._cut_due(reading)
+        last = index if cut else len(reading.chunks) - 1
+        try:
+            for k in range(index, last + 1):
+                chunk_rate, chunk_volume = _delivery(reading, k)
+                line = json.dumps({"text": self._spoken(reading, k, follows=(follows or k > index),
+                                                        lead=lead if k == index else 0),
+                                   "rate": chunk_rate, "volume": 1.0 if chunk_volume is None else chunk_volume})
+                proc.stdin.write((line + "\n").encode("utf-8"))
+            proc.stdin.close()
+        except OSError:
+            pass
+        if replay:
+            self.replay_reading = reading
+            self.replay_proc = proc
+            self.replay_paused = False
+            self.replay_chunk = index
+            reading.status = "replaying"
+        else:
+            self.current = reading
+            self.proc = proc
+            self.live_paused = False
+            self.live_chunk = index
+            reading.status = "playing"
+        self.stream_proc = proc
+        self.stream_buffer = b""
+        self.stream_first = index
+        self.stream_fed = last
+        self.stream_done = index - 1
+        if index == 0 or index not in reading.cues:
+            self.chunk_since = time.time()
+        self._at(reading, index)
+        # The same step twice in a row is said once (see _started): known at once, not when its words begin.
+        self.last_step = _same(reading.text) if reading.kind == "step" else None
+        return True
+
+    def _stream_replays(self):
+        """True when the open stream speaks the replay, not the live reading."""
+        return self.stream_proc is not None and self.stream_proc is self.replay_proc
+
+    def _stream_advanced(self):
+        """The stream has said chunk `stream_done`: the voice goes on with the chunk after it, if it was fed one.
+
+        The stream reports a chunk when it has said it, so the chunk being said is the one after
+        the last report: the keys and `where` go there at once. Its start is noted when its
+        words begin (_stream_began).
+        """
+        replay = self._stream_replays()
+        reading = self.replay_reading if replay else self.current
+        if reading is None or self.stream_done >= self.stream_fed:
+            return
+        following = self.stream_done + 1
+        if replay:
+            self.replay_chunk = following
+        else:
+            self.live_chunk = following
+        if following not in reading.cues:
+            self.chunk_since = time.time()
+        self._at(reading, following)
+        if self._replay_yields() if replay else self._cut_due():
+            self._stop_after_sentence()  # asked again: an ask that came before the stream listened is lost
+
+    def _stream_began(self):
+        """The words of the chunk after the last one reported have begun: note its start (see _started).
+
+        Noted only now, never when the chunk is fed or the one before it ends: a stream asked to
+        stop after its sentence leaves the next chunk unsaid, and a front end that follows the
+        voice (`moves`, `trail`) must not be told of a sentence nobody heard.
+        """
+        reading = self.replay_reading if self._stream_replays() else self.current
+        began = self.stream_done + 1
+        if reading is not None and began <= self.stream_fed:
+            self._started(reading, began)
+
+    def _drain_stream(self):
+        """Take what the open stream reports. True when it has finished the reading."""
+        if self.stream_proc is None:
+            return False
+        stream = self.stream_proc.stdout
+        while True:
+            ready, _, _ = select.select([stream], [], [], 0)
+            if not ready:
+                break
+            piece = stream.read1(4096) if hasattr(stream, "read1") else stream.read(4096)
+            if not piece:
+                break
+            self.stream_buffer += piece
+        finished = False
+        while b"\n" in self.stream_buffer:
+            line, self.stream_buffer = self.stream_buffer.split(b"\n", 1)
+            word = line.strip()
+            if word == b"began":
+                self._stream_began()
+            elif word == b"spoke":
+                self.stream_done += 1
+                self._stream_advanced()
+                if self.stream_done >= self.stream_fed:
+                    finished = True
+        if finished:
+            # The reading has been spoken through: let the process close on its
+            # own (its tail flushes as it goes), and go on with the finish path.
+            replay = self._stream_replays()
+            self.stream_proc = None
+            self.stream_buffer = b""
+            if replay:
+                self.dying.append(self.replay_proc)
+                self.replay_proc = None
+                self._finish_replay()
+            else:
+                self.dying.append(self.proc)
+                self.proc = None
+                self._finish_live()
+        return finished
+
+    def _spawn_replay_chunk(self, reading, index, follows=False):
+        if _streamable(reading.voice, reading.language, reading.overrides):
+            return self._spawn_stream(reading, index, follows, replay=True)
+        text = self._spoken(reading, index, follows)
+        self._spawn_media()
+        upcoming = None
+        if index not in reading.cues and index + 1 < len(reading.chunks) and index + 1 not in reading.cues:
+            upcoming = _ahead(reading, index + 1)
+        rate, volume = _delivery(reading, index)
+        try:
+            proc = _spawn_speech(reading.voice, rate, text, self._error_path("replay"),
+                                 reading.language, reading.overrides, upcoming, volume)
+        except OSError:
+            return False
+        self.replay_reading = reading
+        self.replay_proc = proc
+        self.replay_paused = False
+        self.replay_chunk = index
+        if index == 0 or index not in reading.cues:
+            self.chunk_since = time.time()  # a cue goes on with the sentence it follows
+        self._at(reading, index)
+        reading.status = "replaying"
+        self._started(reading, index)
+        return True
+
+    def _mark_current(self):
+        """This session reads now, so the media keys act on it. A pointer that cannot be written
+        leaves the keys where they were: the reading goes on all the same, and is never lost."""
+        try:
+            state.set_current(self.session)
+        except OSError:
+            pass
+
+    def _start_next(self):
+        if self.proc is not None or self.replay_reading is not None:
+            return
+        if self.live_paused or state.is_disabled():
+            return
+        if self.queue:
+            self._mic_tick(force=True)  # a look before a reading starts: a microphone may have come into use
+        if self.held:
+            self._sync_media()
+            return
+        while self.queue:
+            reading = self.queue.pop(0)
+            self.live_chunk = 0
+            self._mark_current()
+            lead, self.cut_pause = (CUT_PAUSE_MS if self.cut_pause else 0), False
+            if not self._spawn_live_chunk(reading, 0, follows=True, lead=lead):
+                reading.status = "failed"
+                self.current = None
+                continue
+            self.cursor = self._history_index(reading)
+            if reading.kind == "ping" and reading.reply is not None:
+                self.pinged = reading.reply  # announced now: Play reads it from here on (see _play_pinged)
+            self._mark_active()
+            self._sync_media()
+            return
+        self.cut_pause = False
+        self._sync_media()
+
+    # --- kinds, priorities and cuts --------------------------------------
+    def _cut_due(self, reading=None):
+        """True when a reading that waits cuts `reading`, or the live one: see CUTS."""
+        reading = reading or self.current
+        return reading is not None and any(reading.kind in CUTS[waiting.kind] for waiting in self.queue)
+
+    def _stop_after_sentence(self):
+        """Ask the open stream to stop after the sentence it is saying (CUT_SIGNAL, see speak.py).
+
+        A voice spoken one process a sentence needs no ask: the cut is made between two of its
+        processes (see _finish_live and _finish_replay). The stream asked is the one the listener
+        hears, the live reading's or a replay's.
+        """
+        proc = self.stream_proc
+        if proc is None or proc is not self._active_proc() or self._active_paused() or proc.poll() is not None:
+            return
+        try:
+            os.kill(proc.pid, CUT_SIGNAL)
+        except OSError:
+            pass
+
+    def _cut_live(self, reading):
+        """End the live reading after the sentence it has said, and start what cut it after a short pause."""
+        reading.status = "cut"
+        self.current = None
+        self.proc = None
+        self.live_paused = False
+        self.active_since = None
+        self.cut_pause = True
+        self._sync_media()
+        self._start_next()
+
+    def _finish_live(self, going_on=None):
+        """The live speech process has ended: go on with the reading, cut it, or start what is next.
+
+        `going_on` is the chunk to go on with when it is not the one after `live_chunk`: a stream
+        that stopped early has said the chunks before it and no more.
+        """
+        reading = self.current
+        code = self.proc.returncode if self.proc is not None else 0
+        if reading is not None and code:
+            # A positive code is a failed speech command; a negative one means
+            # something outside killed it. Neither counts as played.
+            self.proc = None
+            if code > 0 and self._speech_failed(reading, code, "live"):
+                self._sync_media()
+                return
+            reading.status = "failed" if code > 0 else "interrupted"
+            self.current = None
+            self.live_paused = False
+            self.active_since = None
+            self._sync_media()
+            self._start_next()
+            return
+        next_index = self.live_chunk + 1 if going_on is None else going_on
+        if reading is not None and next_index < len(reading.chunks):
+            self.proc = None
+            if self._cut_due():
+                self._cut_live(reading)
+                return
+            if self._spawn_live_chunk(reading, next_index, follows=True):
+                self._sync_media()
+                return
+            reading.status = "failed"
+            self.current = None
+            self.proc = None
+            self.live_paused = False
+            self.active_since = None
+            self._sync_media()
+            self._start_next()
+            return
+        if reading is not None:
+            reading.status = "played"
+        self.current = None
+        self.proc = None
+        self.live_paused = False
+        self.active_since = None
+        self._sync_media()
+        self._start_next()
+
+    def _signal(self, proc, sig):
+        if not proc:
+            return
+        try:
+            os.killpg(proc.pid, sig)
+        except OSError:
+            try:
+                os.kill(proc.pid, sig)
+            except OSError:
+                pass
+
+    def _reap_active(self):
+        if self._reap_replay():
+            return True
+        if self.dying:
+            self.dying = [proc for proc in self.dying if proc.poll() is None]
+        return self._reap_live()
+
+    def _reap_replay(self):
+        """Follow the replay's speech process. True when it has ended.
+
+        A replay spoken through a stream is judged as the live reading is (see _reap_live): its
+        reports first. One that ended before its last report was asked to stop after a sentence:
+        the replay goes on, or gives way, after the last chunk it said.
+        """
+        proc = self.replay_proc
+        if proc is None or proc.poll() is None:
+            return False
+        if self.stream_proc is not None and self.stream_proc is proc:
+            if self._drain_stream():  # it has exited: everything it printed is in the pipe now
+                return True
+            said, first = self.stream_done, self.stream_first
+            self._stop_stream()
+            if proc.returncode == 0:
+                if said >= first and self.replay_reading is not None:
+                    self._at(self.replay_reading, said)  # a stream that said nothing leaves the place where it began
+                self._finish_replay(going_on=said + 1)
+                return True
+        self._finish_replay()
+        return True
+
+    def _reap_live(self):
+        """Follow the live speech process. True when its reading has finished or it has ended.
+
+        A stream reports each chunk it has said, so its reports are taken before
+        the process is judged. A stream that has exited has left all it printed
+        in the pipe; only one that exits before its last report cut the reading
+        short. Judged the other way round, a reading said through to its end
+        looked cut short, and its later sentences were said again. The reports
+        are taken first whichever reading the stream speaks: a replay's too.
+        """
+        if self._drain_stream():
+            return True
+        if self.proc is None or self.proc.poll() is None:
+            return False
+        if self.stream_proc is not None and self.stream_proc is self.proc:
+            if self._drain_stream():  # it has exited: everything it printed is in the pipe now
+                return True
+            # The stream ended before it had said all it was fed. Asked to stop after a sentence
+            # (a cut), it has said the chunks it reported and no more: the reading goes on, or is
+            # cut, after the last of them. A stream that failed is judged as a failure.
+            said = self.stream_done
+            self._stop_stream()
+            if self.proc.returncode == 0:
+                if said >= self.stream_first and self.current is not None:
+                    self._at(self.current, said)  # a stream that said nothing leaves the place where it began
+                self._finish_live(going_on=said + 1)
+                return True
+        self._finish_live()
+        return True
+
+    def _move_on(self):
+        """One look of the serving loop at the speech processes: what the stream said, and what has ended."""
+        if self.dying:
+            self.dying = [proc for proc in self.dying if proc.poll() is None]
+        self._reap_live()  # it takes the reports of the open stream first, a replay's too
+        self._reap_replay()
+
+    def _stop_stream(self):
+        """Forget the open stream, which has ended by itself."""
+        self.stream_proc = None
+        self.stream_buffer = b""
+
+    def _stop_proc(self, proc):
+        if proc is not None and proc is self.stream_proc:
+            self._stop_stream()
+        if not proc:
+            return
+        self._signal(proc, signal.SIGCONT)
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except OSError:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            self._signal(proc, signal.SIGKILL)
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+
+    def pause(self):
+        # If the reading just ended, pause the next one that auto-started
+        # rather than acknowledging a pause while audio keeps going.
+        self._reap_active()
+        reading = self._active_reading()
+        if reading is None or self._active_paused():
+            return self.status()
+        proc = self._active_proc()
+        if proc is None:
+            return self.status()
+        self._drop(("step",))  # a step that waits can no longer be said at once (see _take_step)
+        if RESUME_MODE == "restart":
+            # Stop generating; the already-buffered tail drains to silence.
+            # Resume starts this sentence again, so no queue is resumed.
+            self._stop_proc(proc)
+            if self.replay_reading is not None:
+                self.replay_proc = None
+                self.replay_paused = True
+            else:
+                self.proc = None
+                self.live_paused = True
+            self._sync_media()
+            return self.status()
+        if PAUSE_SETTLE > 0:
+            time.sleep(PAUSE_SETTLE)
+            self._reap_active()
+            proc = self._active_proc()
+            if proc is None or self._active_paused():
+                return self.status()
+        self._signal(proc, signal.SIGSTOP)
+        if self.replay_reading is not None:
+            self.replay_paused = True
+        else:
+            self.live_paused = True
+        self._sync_media()
+        return self.status()
+
+    def resume(self):
+        if self._reap_active():
+            return self.status()
+        reading = self._active_reading()
+        if reading is None:
+            if not self.queue:
+                self._play_pinged()
+            return self.status()
+        if not self._active_paused():
+            return self.status()
+        if RESUME_MODE == "restart":
+            if self.replay_reading is not None:
+                index = self.replay_chunk
+                if self._spawn_replay_chunk(reading, index):
+                    self._sync_media()
+                else:
+                    self.replay_paused = False
+                    self._finish_replay(failed=True)  # goes on with what is next
+            else:
+                index = self.live_chunk
+                if self._spawn_live_chunk(reading, index):
+                    self._sync_media()
+                else:
+                    reading.status = "failed"
+                    self.current = None
+                    self.live_paused = False
+                    self.active_since = None
+                    self._sync_media()
+                    self._start_next()
+            return self.status()
+        proc = self._active_proc()
+        if proc is None:
+            return self.status()
+        self._signal(proc, signal.SIGCONT)
+        if self.replay_reading is not None:
+            self.replay_paused = False
+            if self._replay_yields():
+                self._stop_after_sentence()  # what came while it was paused is new to it: it gives way
+        else:
+            self.live_paused = False
+            if self._cut_due():
+                self._stop_after_sentence()  # what came while it was paused cuts it after this sentence
+        self._sync_media()
+        return self.status()
+
+    def toggle(self):
+        reading = self._active_reading()
+        if reading is None:
+            if not self.queue:
+                self._play_pinged()
+            return self.status()
+        if self._active_paused():
+            return self.resume()
+        if self._active_proc() is None:
+            return self.status()
+        return self.pause()
+
+    def interrupt(self, keep=None, hand_over=False):
+        """End what plays and drop what waits. Return the status.
+
+        `keep` names kinds of reading that are kept: the hush of a new message keeps the prompt
+        lines of other sessions (["prompt"]), whose agents are still blocked. A kept reading that
+        waits is said at once, and one that is being said goes on to its end, since a prompt line
+        is said in full. One the listener paused ends, as everything else does: kept paused, it
+        would hold back every reading after it. A double press, `vc stop`, `off` and anything else
+        keep nothing.
+
+        With `hand_over`, the kept readings leave this controller instead, and nothing more is said
+        here: the answer lists them in `handed`, the one that was being said first, whole, then
+        those that waited, in their order (see _handed). The voice moved to another session, whose
+        controller the front end gives them to, so that one voice speaks and the media keys stay
+        with that session.
+        """
+        kept = {kind for kind in keep if kind in KINDS} if isinstance(keep, list) else set()
+        handed = []
+        # The heartbeat ends with everything else: the listener asked for quiet, or a new prompt
+        # starts a turn of its own. The front end arms it again as its turn goes on.
+        self.beat = None
+        if self.replay_proc:
+            self._stop_proc(self.replay_proc)
+            self.replay_proc = None
+        if self.replay_reading:
+            self.replay_reading.status = "interrupted"
+            self.replay_reading = None
+        self.replay_paused = False
+        live = self.current
+        said = live is not None and live.kind in kept and self.proc is not None and not self.live_paused
+        if not said or hand_over:
+            if self.proc:
+                self._stop_proc(self.proc)
+            if live is not None:
+                live.status = "handed" if said else "interrupted"
+                if said:
+                    handed.append(live)
+            self.proc = None
+            self.current = None
+            self.live_paused = False
+            self.active_since = None
+            self.cut_pause = False
+        for reading in self.queue:
+            if reading.kind not in kept:
+                reading.status = "dropped"
+            elif hand_over:
+                reading.status = "handed"
+                handed.append(reading)
+        self.queue[:] = [reading for reading in self.queue if reading.kind in kept and not hand_over]
+        self._sync_media()
+        if self.queue:
+            self._start_next()  # what was kept is said now, after the line that is being said if there is one
+        answer = self.status()
+        if hand_over:
+            answer["handed"] = [self._handed(reading) for reading in handed]
+        return answer
+
+    @staticmethod
+    def _handed(reading):
+        """A reading that leaves this controller, as the fields of an `enqueue` that adds it to another.
+
+        Its text is the whole reading without its cues, as a controller that does not know cues
+        says it; a ping keeps the reply it announces.
+        """
+        found = {"reading_id": reading.id, "text": reading.text, "kind": reading.kind,
+                 "language": reading.language, "voice": reading.voice, "rate": reading.rate}
+        if reading.reply is not None:
+            found["reply"] = dict(reading.reply)
+        return found
+
+    def end(self, ids):
+        """End the readings with these ids and leave every other reading alone. Return the status.
+
+        `interrupt` ends everything that plays or waits here, the readings of other front ends
+        included. A front end that leaves, or that replaces its own reading, ends only what it
+        added. A reading that waits is dropped. The one that plays, is paused or is being replayed
+        is left as a skip leaves it, and what waits goes on. A replay that ends this way ends its
+        run: the list does not go on after it. An id that names nothing, or a reading that has
+        been read, is no matter.
+        """
+        wanted = {value for value in ids if isinstance(value, str)} if isinstance(ids, list) else set()
+        for waiting in list(self.queue):
+            if waiting.id in wanted:
+                waiting.status = "dropped"
+                self.queue.remove(waiting)
+        ended = False
+        live = self.current
+        if live is not None and live.id in wanted:
+            ended = True
+            self._stop_proc(self.proc)
+            self.proc = None
+            self.current = None
+            self.live_paused = False
+            self.active_since = None
+            live.status = "skipped"
+        replay = self.replay_reading
+        if replay is not None and replay.id in wanted:
+            ended = True
+            self._stop_proc(self.replay_proc)
+            self._finish_replay(skipped=True)  # the run ends here: what waits goes on
+        if ended:
+            self._sync_media()
+            self._start_next()  # the voice is free: what waits goes on
+        return self.status()
+
+    def enqueue(self, payload, live=False):
+        """Take a reading and put it where its kind says (see KINDS). Return the answer.
+
+        The answer says `added`: True when the reading was taken, to play now or to wait its
+        turn. A step can be turned away, with `why` (see _take_step), and so can any reading
+        while a microphone is in use (`why` "held", see _refuse_held). A ping that came when
+        MAX_PINGS were waiting was `merged` into one line. A ping may carry the reply it announces,
+        `reply` (see _reply): once the ping has been said, Play reads that reply when nothing plays
+        (see _play_pinged). A final reply may name the reading it `follows` (see _place): when that
+        one no longer plays or waits, and something else was said after it, the reply is `late`,
+        not said and kept in the list (`listed`).
+        """
+        if state.is_disabled():
+            return {"ok": False, "error": "disabled", "added": False}
+        kind = payload.get("kind") or "final"
+        if kind not in KINDS:
+            return {"ok": False, "error": "unknown kind: %s" % str(kind)[:20], "added": False}
+        text = payload.get("text") or ""
+        if not text.strip():
+            return {"ok": False, "error": "empty reading", "added": False}
+        if kind == "prompt":
+            # Something waits for the user, whether or not the line can be said now: the heartbeat
+            # keeps quiet until its front end renews it, once the user has answered.
+            self.user_waits = True
+        reading_id = payload.get("reading_id") or "reading-%d" % int(time.time() * 1000)
+        if reading_id in self.passed or any(reading.id == reading_id for reading in self.history):
+            return {"ok": True, "duplicate": True, "added": False}
+        voice = payload.get("voice") or self.voice
+        try:
+            rate = int(payload.get("rate") or self.rate)
+        except (TypeError, ValueError):
+            rate = self.rate
+        config = state.load_config()
+        reading = Reading(
+            reading_id, text, voice, rate, kind,
+            payload.get("language"), config.get("voices"),
+            segments=payload.get("segments"),
+        )
+        continues = payload.get("continues")
+        if kind == "final" and isinstance(continues, str) and continues:
+            reading.continues = continues  # the rest of that reading's text (see _new_to)
+        follows = payload.get("follows")
+        if kind == "final" and isinstance(follows, str) and follows:
+            reading.follows = follows  # said right after that reading, or not at all (see _place)
+        if kind == "ping":
+            reading.reply = _reply(payload.get("reply"))
+            if reading.reply is not None:
+                reading.reply.update(voice=voice, rate=rate)  # read in the voice that said the ping
+            sender = payload.get("sender")
+            if isinstance(sender, str) and sender:
+                reading.sender = sender  # one ping of a session waits at a time (see _replace_ping)
+        self._mic_tick(force=True, anyway=True)  # a microphone that came into use refuses what comes now
+        if self.held:
+            return self._refuse_held(reading)
+        if kind in LIVE_ONLY or live:
+            self.passed.append(reading_id)
+        else:
+            self._keep(reading)
+        answer = {"ok": True, "added": True}
+        if kind == "step":
+            why = self._take_step(reading)
+            if why:
+                answer.update(added=False, why=why)
+        elif reading.follows is not None and self._after(reading.follows) is None:
+            # It belongs right after a reading that something else was said after, or that is gone: said
+            # now it would seem to belong to what was heard last. It stays in the list, after that reading.
+            reading.status = "dropped"
+            answer.update(added=False, why="late", listed=True)
+        else:
+            self._drop(DROPS[kind])
+            if kind == "ping" and self._replace_ping(reading):
+                answer["replaced"] = True
+            elif kind == "ping" and self._merge_ping(reading):
+                answer["merged"] = True
+            else:
+                self._place(reading)
+            if self._cut_due() or self._replay_yields():
+                self._stop_after_sentence()
+            self._start_next()
+        answer.update(queued=len(self.queue), history=len(self.history))
+        return answer
+
+    def _refuse_held(self, reading):
+        """Take nothing new while a microphone is in use, and keep nothing for later (see _mic_hold).
+
+        A final reply still goes into the list, unheard, and the keys start from it: Previous or
+        Next reads it from its start once the user has spoken. Any other kind is dropped, as if it
+        had never come; its id is remembered, so that one sent again is still a duplicate.
+        """
+        reading.status = "dropped"
+        answer = {"ok": True, "added": False, "why": "held"}
+        if reading.kind == "final":
+            self._keep(reading)
+            self.cursor = len(self.history) - 1
+            self.last_position = (reading, 0)
+            answer["listed"] = True
+        else:
+            self.passed.append(reading.id)
+        answer.update(queued=len(self.queue), history=len(self.history))
+        return answer
+
+    def _keep(self, reading):
+        """Add a reading to the history, which keeps the latest MAX_HISTORY."""
+        self.history.append(reading)
+        if len(self.history) > MAX_HISTORY:
+            dropped = len(self.history) - MAX_HISTORY
+            self.history = self.history[-MAX_HISTORY:]
+            if self.cursor >= 0:
+                # Keep the cursor on the same reading, not the same position.
+                self.cursor = max(-1, self.cursor - dropped)
+
+    def _drop(self, kinds):
+        """Drop the readings of these kinds that wait."""
+        for waiting in [waiting for waiting in self.queue if waiting.kind in kinds]:
+            waiting.status = "dropped"
+            self.queue.remove(waiting)
+
+    def _place(self, reading):
+        """Put a reading in line by its RANK: after those that rank as high or higher, before the rest.
+
+        A reading that `follows` another goes right after that one: first in line when that one
+        plays, or was said last and nothing plays now. Nothing that comes later goes between
+        them, so a prompt line or a ping that ranks higher waits for both: what follows a reply,
+        such as a line of the answers its question offers, is heard with it.
+        """
+        index = None if reading.follows is None else self._after(reading.follows)
+        if index is None:
+            rank = RANK[reading.kind]
+            index = next((number for number, waiting in enumerate(self.queue)
+                          if RANK[waiting.kind] > rank and not self._follows_on(number)), len(self.queue))
+        else:
+            while index < len(self.queue) and self._follows_on(index):
+                index += 1  # after what follows that reading already
+        self.queue.insert(index, reading)
+
+    def _after(self, reading_id):
+        """Where a reading that follows `reading_id` goes: right after it when it waits, first in line when it plays
+        or is paused, or when nothing plays and its words were the last that began; None when it is none of those."""
+        for number, waiting in enumerate(self.queue):
+            if waiting.id == reading_id:
+                return number + 1
+        live = self.current
+        if (live.id if live is not None else self.last_said) == reading_id:
+            return 0
+        return None
+
+    def _follows_on(self, index):
+        """True when the reading that waits at `index` follows the one before it: the one that waits there, or for the
+        first in line, the one that plays, or that was said last when nothing plays."""
+        follows = self.queue[index].follows
+        if follows is None:
+            return False
+        if index:
+            return follows == self.queue[index - 1].id
+        live = self.current
+        return follows == (live.id if live is not None else self.last_said)
+
+    def _merge_ping(self, reading):
+        """Fold a ping into one line when MAX_PINGS pings wait already. Return True when it was folded.
+
+        The line says how many it stands for, from the word list ("Two more sessions finished.")
+        and waits where the first ping it took in would have waited. It carries the reply of the
+        newest ping it took in, which Play reads after it.
+        """
+        pings = [waiting for waiting in self.queue if waiting.kind == "ping"]
+        if sum(1 for waiting in pings if not waiting.merged) < MAX_PINGS:
+            return False
+        line = next((waiting for waiting in pings if waiting.merged), None)
+        count = (line.merged if line is not None else 0) + 1
+        if count == 1:
+            words = vc_words.say("ping.one_more")
+        else:
+            words = vc_words.say("ping.more", count=vc_words.number(count))
+        merged = Reading("pings-" + reading.id, words, reading.voice, reading.rate, "ping", vc_words.LANGUAGE,
+                         reading.overrides)
+        merged.merged = count
+        merged.senders = (line.senders if line is not None else set()) | ({reading.sender} - {None})
+        merged.reply = reading.reply or (line.reply if line is not None else None)
+        if line is None:
+            self._place(merged)
+        else:
+            line.status = "merged"
+            self.queue[self.queue.index(line)] = merged
+        reading.status = "merged"
+        return True
+
+    def _replace_ping(self, reading):
+        """Let a newer ping of a session stand for the one of that session that waits. Return True when it did.
+
+        A session that finishes twice before its first ping is said is announced once, with its
+        newest reply: the newer ping takes the older one's place in line. When the older one was
+        folded into the line of pings past MAX_PINGS, that line takes the newer reply and counts
+        the session once. A ping that names no `sender` stands for nothing but itself.
+        """
+        if reading.sender is None:
+            return False
+        for number, waiting in enumerate(self.queue):
+            if waiting.kind != "ping":
+                continue
+            if waiting.merged and reading.sender in waiting.senders:
+                waiting.reply = reading.reply or waiting.reply
+                reading.status = "merged"
+                return True
+            if not waiting.merged and waiting.sender == reading.sender:
+                waiting.status = "dropped"
+                self.queue[number] = reading
+                return True
+        return False
+
+    def _why_no_step(self):
+        """Why a step cannot be said at once: held, paused, playing or waiting. None when it can.
+
+        A replay that plays gives way to it after its sentence, as a step that plays does (see
+        _replay_yields), and the list it would have gone on with is not taken up again.
+        """
+        if self.held:
+            return "held"
+        if self.live_paused or self.replay_paused:
+            return "paused"
+        if self.current is not None and self.current.kind != "step":
+            return "playing"
+        if any(waiting.kind != "step" for waiting in self.queue):
+            return "waiting"
+        return None
+
+    def _take_step(self, reading):
+        """Say a step the moment it comes, or never. Return None when it was taken, else why not.
+
+        Something more important that plays, is paused or waits turns it away (a microphone in use
+        did already, see enqueue): a step is about this moment, and the voice never falls behind
+        the agent. A step that plays is cut by the newer one, gently: the newest wins.
+        A replay that plays gives way to it the same way.
+        The same words as the step said last, with nothing else said since, are a `repeat`.
+        The look and the taking are one step of this controller, so no other reading can come
+        between them.
+        """
+        self._reap_active()  # a speech process that has just ended is not playing
+        if _same(reading.text) == self.last_step:
+            why = "repeat"
+        else:
+            why = self._why_no_step()
+        if why is None:
+            self._drop(DROPS["step"])
+            self.queue.append(reading)
+            if self._cut_due() or self._replay_yields():
+                self._stop_after_sentence()
+            self._start_next()
+            if reading in self.queue and self.proc is None and self.replay_proc is None:
+                self.queue.remove(reading)  # it could not start after all
+                why = self._why_no_step() or "held"
+        if why:
+            reading.status = "dropped"
+        return why
+
+    # --- replay and history -------------------------------------------
+    def _start_replay(self, index=None, chunk=0):
+        """Play reading `index` of the list from chunk `chunk`; the readings after it follow.
+
+        The list is a plain playlist (the owner): from the reading a
+        key moves to, playback goes on through the list in order to its end (see _continue_after),
+        and nothing remembers where the voice was before. A live reading that plays or is paused
+        ends here, whatever its kind, and is not taken up again: a final reply is in the list, so
+        the list reads it from its start when it comes to it, and any other kind is gone.
+        """
+        if state.is_disabled():
+            return {"ok": False, "error": "disabled"}
+        if not self.history:
+            return {"ok": False, "error": "no history"}
+        if index is None:
+            index = self.cursor if 0 <= self.cursor < len(self.history) else len(self.history) - 1
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            index = len(self.history) - 1
+        index = max(0, min(len(self.history) - 1, index))
+        reading = self.history[index]
+        if reading is self.current:
+            # This is the live reading. Replaying it beside itself would read it twice: start it again.
+            return self._restart_live(chunk)
+        self.cursor = index
+        fresh = self.replay_reading is None  # a key pressed during a replay goes on with the same one
+        if self.replay_proc:
+            self._stop_proc(self.replay_proc)
+        if self.replay_reading is not None:
+            self.replay_reading.status = "interrupted"
+        self.replay_proc = None
+        self.replay_reading = None
+        self.replay_paused = False
+        self._drop(("step",))  # a step that waits can no longer be said at once
+        if self.current is not None:
+            self._stop_proc(self.proc)  # a paused reading has none, or one held with a signal
+            self.current.status = "interrupted"
+            self.current = None
+            self.proc = None
+            self.live_paused = False
+        was_queued = reading in self.queue
+        self._mark_current()
+        chunk = max(0, min(len(reading.chunks) - 1, int(chunk or 0)))
+        if fresh:
+            self.replay_began = time.time()  # before the voice starts: a stream is fed by what is new to it
+        if not self._spawn_replay_chunk(reading, chunk):
+            self.active_since = None
+            self._sync_media()
+            self._start_next()  # the voice is free: what waits goes on
+            return {"ok": False, "error": "say failed"}
+        if was_queued:
+            # Replaying a queued reading consumes it; otherwise it would play
+            # again from the live queue after the replay ends.
+            try:
+                self.queue.remove(reading)
+            except ValueError:
+                pass
+        self._mark_active()
+        self._sync_media()
+        return {"ok": True, "index": index, "total": len(self.history), "title": reading.title}
+
+    def _restart_live(self, chunk=0):
+        """Read the live reading again from a sentence. There is no replay beside it (see _start_replay)."""
+        reading = self.current
+        if self.proc:
+            self._stop_proc(self.proc)
+        self.proc = None
+        self.live_paused = False
+        chunk = max(0, min(len(reading.chunks) - 1, chunk))
+        if not self._spawn_live_chunk(reading, chunk):
+            reading.status = "failed"
+            self.current = None
+            self.active_since = None
+            self._sync_media()
+            self._start_next()  # the voice is free: what waits goes on
+            return {"ok": False, "error": "say failed"}
+        self.cursor = self._history_index(reading)
+        self._mark_active()
+        self._sync_media()
+        return {"ok": True, "index": self.cursor, "total": len(self.history), "title": reading.title}
+
+    def _finish_replay(self, skipped=False, failed=False, going_on=None):
+        """The replay's speech process has ended: its next sentence, the next reading of the list, or what waits.
+
+        With nothing new, the reading is read to its end and the list goes on after it (see
+        _continue_after). Something new that came meanwhile ends the run after this sentence (see
+        _replay_yields). A replay that was skipped or failed ends the run too. When the run ends,
+        what waits goes on. `going_on` is the chunk to go on with when it is not the one after
+        `replay_chunk`: a stream that stopped early has said the chunks before it and no more.
+        """
+        reading = self.replay_reading
+        code = self.replay_proc.returncode if self.replay_proc is not None else 0
+        if reading is not None and code and not skipped and not failed:
+            self.replay_proc = None
+            if code > 0 and self._speech_failed(reading, code, "replay"):
+                self._sync_media()
+                return
+            failed = True
+        next_index = self.replay_chunk + 1 if going_on is None else going_on
+        more = reading is not None and next_index < len(reading.chunks)
+        # Something new came while the replay played: the replay gives way after this sentence.
+        yields = not failed and not skipped and self._replay_yields()
+        if more and not failed and not skipped and not yields:
+            self.replay_proc = None
+            if self._spawn_replay_chunk(reading, next_index, follows=True):
+                self._sync_media()
+                return
+        if reading is not None:
+            reading.status = ("failed" if failed else "skipped" if skipped else "cut" if yields and more
+                              else "played")
+        self.replay_proc = None
+        self.replay_reading = None
+        self.replay_paused = False
+        self.active_since = None
+        if yields and more:
+            self.cut_pause = True
+        self._sync_media()
+        if not failed and not skipped and not yields and self._continue_after(reading):
+            return
+        self._start_next()
+
+    def _replay_yields(self):
+        """True when a reading that came after the replay began waits: the replay gives way to it.
+
+        The owner's rule: a replay is the listener's look back, and anything new comes first. A
+        reading of any kind that comes while a replay plays cuts it gently, after the sentence it
+        is saying, and neither the replay nor the list it would go on with is taken up again; the
+        keys bring them back.
+        """
+        return self.replay_reading is not None and self._new_to(self.replay_reading)
+
+    def _new_to(self, reading):
+        """True when a reading waits that came after the replay of `reading` began, and is not its own rest.
+
+        A final reply that `continues` the replayed reading is the rest of the same text: the
+        reader bridge hands a long text over in batches and adds the next one as the voice nears
+        the end of the last. It is not new to the replay, so the replay does not give way to it:
+        it waits for the end of the reading, as it does behind a live one, and is read in its
+        turn. So does one that `follows` it, which belongs right after it. Anything else that
+        came is new.
+        """
+        return any(waiting.created >= self.replay_began and reading.id not in (waiting.continues, waiting.follows)
+                   for waiting in self.queue)
+
+    def _continue_after(self, reading):
+        """Go on with the reading after a replayed one. Return True if it started.
+
+        The list is a plain playlist. When a reading the keys moved to ends, the ones after it
+        follow in order up to the newest, the way the next track follows on a player, and then
+        the voice stops. Nothing that played before the keys is taken up again. What already
+        waited when the run began is not new: it does not end the run (the owner), and it is said in
+        its turn when the list has played to its end.
+        A reading of the list that still waits to be read has never been heard, so the list
+        does not replay it: the run ends there, and the queue reads it as it would have anyway,
+        after a prompt line or a ping that waits (see RANK). From there on, what comes waits
+        or cuts by the usual rules.
+        """
+        if reading is None or reading not in self.history:
+            return False
+        index = self.history.index(reading) + 1
+        if index >= len(self.history):
+            return False
+        if self.history[index] in self.queue:
+            return False  # never heard: it is read in its turn (see _start_next)
+        return bool(self._start_replay(index).get("ok"))
+
+    def back(self):
+        if not self.history:
+            return {"ok": False, "error": "no history"}
+        return self._start_replay(max(0, self.cursor - 1))
+
+    def forward(self):
+        if not self.history:
+            return {"ok": False, "error": "no history"}
+        return self._start_replay(min(len(self.history) - 1, self.cursor + 1))
+
+    def replay(self, index=None):
+        return self._start_replay(index)
+
+    # --- pings and where things stand ------------------------------------
+    def _play_pinged(self):
+        """Read the reply the last ping announced, whichever session it came from. True when it starts.
+
+        Play does this when nothing plays, nothing is paused and nothing waits (the plan, "Ping").
+        The reply is read as a final reply is, but live: it belongs to the list of its own session
+        (see _relist), not to this one. Play again reads it again.
+        """
+        reply = self.pinged
+        if reply is None or state.is_disabled():
+            return False
+        again = dict(reply, kind="final", reading_id="%s-%d" % (reply["reading_id"], int(time.time() * 1000)))
+        return bool(self.enqueue(again, live=True).get("added"))
+
+    def _say_standing(self):
+        """Say where things stand: Next, pressed with nothing playing, nothing waiting and nothing newer.
+
+        One line made by rules from the records of the sessions (see standing.py): the session the
+        user last sent a message in, then the others. It is said at once, as a prompt line is, and
+        never put in the list. Return the status, with the line as `standing`.
+        """
+        if self.queue or self._active_reading() is not None or state.is_disabled():
+            return self.status()
+        try:
+            from voice_companion import prepare
+            line = standing.line(ownership.owner() or self.session)
+            config = state.load_config()
+            language, voice_language = prepare.languages_of(line, config)
+            text = prepare.prepare(line, language, voice_language, config)
+        except Exception as error:  # a line that cannot be made is silence, never a key that fails
+            state.log("STANDING failed: %s: %s" % (type(error).__name__, str(error)[:160]))
+            return self.status()
+        if not text.strip():
+            return self.status()
+        try:
+            rate = int(config.get("rate") or self.rate)
+        except (TypeError, ValueError):
+            rate = self.rate
+        reading = Reading("standing-%d" % int(time.time() * 1000), text, config.get("voice") or self.voice,
+                          rate, "prompt", voice_language, config.get("voices"))
+        self.passed.append(reading.id)  # kept out of the list: the keys never come back to it
+        self._drop(DROPS["prompt"])
+        self._place(reading)
+        self._start_next()
+        answer = self.status()
+        answer["standing"] = line
+        return answer
+
+    # --- the previous and next keys -------------------------------------
+    def _position(self):
+        """Where the listener is: (reading, sentence, seconds into it, playing or paused).
+
+        With nothing playing it is where the voice stopped last. A reading that plays live only (an
+        update, a step, a ping) is not a place in the list: while one plays, the listener is where the
+        voice stopped last.
+        """
+        reading = self._active_reading()
+        if reading is not None and reading.kind not in LIVE_ONLY:
+            chunk = self.replay_chunk if self.replay_reading is not None else self.live_chunk
+            heard = 0.0
+            if not self._active_paused() and self.chunk_since:
+                heard = max(0.0, time.time() - self.chunk_since)
+            return reading, chunk, heard, True
+        if self.last_position is not None and self.last_position[0] in self.history:
+            return self.last_position[0], self.last_position[1], 0.0, False
+        if 0 <= self.cursor < len(self.history):
+            reading = self.history[self.cursor]
+            return reading, len(reading.chunks) - 1, 0.0, False
+        return None, 0, 0.0, False
+
+    def _goto(self, reading, chunk):
+        """Read a reading from one of its sentences, on whichever stream it is."""
+        chunk = max(0, min(len(reading.chunks) - 1, chunk))
+        if reading is self.current:
+            return self._restart_live(chunk)
+        return self._start_replay(self._history_index(reading), chunk)
+
+    def sentence_back(self, origin=None):
+        """Say this sentence again; just after its start, the one before it."""
+        reading, chunk, heard, active = origin or self._position()
+        if reading is None:
+            return {"ok": False, "error": "no history"}
+        # A cue is not a sentence: heard in one, the sentence it follows is the one to say again.
+        number = reading.sentence_of(chunk)
+        if not active or heard >= RESTART_THRESHOLD:
+            # Nothing is playing: the last sentence again. Or well into a
+            # sentence: that sentence from its start.
+            return self._goto(reading, reading.start_of(number))
+        if number > 0:
+            return self._goto(reading, reading.start_of(number - 1))
+        index = self._history_index(reading)
+        if index > 0:
+            # The first sentence of a reply: back into the end of the one before.
+            before = self.history[index - 1]
+            return self._goto(before, before.start_of(len(before.stops) - 1))
+        return self._goto(reading, 0)
+
+    def sentence_forward(self, origin=None):
+        """Go on to the next sentence. Return (result, True if it moved by a reply).
+
+        A move by a reply is all that a second quick press would do (see press), so that press
+        does nothing more. With no place in the list, what plays live is skipped, or with nothing
+        playing Next says where things stand (see reply_forward). A reading that plays live only
+        (an update, a step, a ping, a prompt line) is skipped too, and what waits plays: Next never
+        goes back into the list from one, not even into a reply that was cut off before it (the owner:
+        play what comes, by priority). A reply kept unheard
+        while a microphone was in use (see _refuse_held) is read from its start: nobody has heard
+        any of it, so it is the next reply as well as the next sentence.
+        """
+        if self.current is not None and self.current.kind in LIVE_ONLY:
+            return self.reply_forward(), True
+        reading, chunk, _heard, active = origin or self._position()
+        if reading is None:
+            return self.reply_forward(), True
+        if not active and reading.status == "dropped":
+            return self._goto(reading, 0), True
+        number = reading.sentence_of(chunk)
+        if number + 1 < len(reading.stops):
+            return self._goto(reading, reading.start_of(number + 1)), False  # a cue is stepped over
+        return self.reply_forward(), True
+
+    def reply_back(self, origin=None):
+        """Read this reply from its start; at its start, the reply before it."""
+        reading, chunk, heard, active = origin or self._position()
+        if reading is None:
+            return {"ok": False, "error": "no history"}
+        index = self._history_index(reading)
+        if active and reading.sentence_of(chunk) <= 0 and heard < RESTART_THRESHOLD and index > 0:
+            return self._goto(self.history[index - 1], 0)
+        return self._goto(reading, 0)
+
+    def reply_forward(self):
+        """Leave this reply for the next one; after the newest, the list stops and what waits plays.
+
+        With nothing playing and nothing newer in the list, say where things stand (_say_standing).
+        """
+        if self.replay_reading is not None:
+            index = self._history_index(self.replay_reading)
+            if index < len(self.history) - 1:
+                return self._start_replay(index + 1)
+            # At the newest reading the run ends, as it does when the list has played to its end,
+            # rather than replaying the same reading from the top: what waited plays (decision 19).
+            self._stop_proc(self.replay_proc)
+            self._finish_replay(skipped=True)
+            return self.status()
+        reading = self.current
+        if reading is None:
+            # Nothing is playing. After going back, or after an interrupt, the
+            # readings past the last one heard are still there to be heard.
+            where = self._position()[0]
+            index = self._history_index(where) if where is not None else self.cursor
+            if 0 <= index < len(self.history) - 1:
+                return self._start_replay(index + 1)
+            return self._say_standing()
+        self._stop_proc(self.proc)
+        self.proc = None
+        self.current = None
+        self.live_paused = False
+        self.active_since = None
+        reading.status = "skipped"
+        if self.queue:
+            self._start_next()
+        else:
+            self._sync_media()
+        return self.status()
+
+    def _moved(self, result):
+        """What a key press answers: the status, and where it went."""
+        if not result.get("ok"):
+            return result
+        status = self.status()
+        if "index" in result:
+            status["index"], status["title"] = result.get("index"), result.get("title")
+        if "standing" in result:
+            status["standing"] = result["standing"]
+        return status
+
+    def press(self, key, at=None):
+        """A press of the previous or the next key.
+
+        Once: a sentence. Twice quickly: a reply. The first press acts at
+        once, so a single press never waits to find out whether a second one
+        follows; the second one then moves by a reply from where the listener
+        was before the first. `at` is when the key was pressed, if the sender
+        knows better than the moment its message arrived here.
+        """
+        if state.is_disabled():
+            return {"ok": False, "error": "disabled"}
+        self._reap_active()
+        now = time.time()
+        try:
+            at = float(at)
+        except (TypeError, ValueError):
+            at = now
+        if abs(now - at) > 5.0:
+            at = now
+        first, self.gesture = self.gesture, None
+        if first and first["key"] == key and 0 <= at - first["at"] <= DOUBLE_PRESS:
+            if key == "previous":
+                return self._moved(self.reply_back(first["origin"]))
+            if first["reply"]:
+                return self.status()  # the first press already moved by a reply
+            return self._moved(self.reply_forward())
+        origin = self._position()
+        if key == "previous":
+            result, reply = self.sentence_back(origin), False
+        else:
+            result, reply = self.sentence_forward(origin)
+        self.gesture = {"key": key, "at": at, "origin": origin, "reply": reply}
+        return self._moved(result)
+
+    def history_list(self):
+        return {
+            "ok": True,
+            "history": [reading.brief(i) for i, reading in enumerate(self.history)],
+            "cursor": self.cursor,
+        }
+
+    # --- master and status --------------------------------------------
+    def off(self):
+        state.set_disabled(True)
+        return self.interrupt()
+
+    def on(self):
+        state.set_disabled(False)
+        self._start_next()
+        return self.status()
+
+    def where(self):
+        """Where the voice is, for a front end that follows it: the reading in play and the chunk it says.
+
+        None when nothing is playing or paused. `reading` is the id the front end gave the reading
+        when it added it, so that it can tell its own readings from others. `chunk` counts from 0
+        and `chunks` counts every chunk, cues included; `source` is what the segment that chunk
+        came from carried, or None (a cue, or a segment that had none). While a replay is audible
+        it is the replay that is meant, as for pause and resume.
+        """
+        reading = self._active_reading()
+        if reading is None:
+            return None
+        chunk = self.replay_chunk if self.replay_reading is not None else self.live_chunk
+        chunk = max(0, min(len(reading.chunks) - 1, chunk))
+        return {
+            "reading": reading.id,
+            "chunk": chunk,
+            "chunks": len(reading.chunks),
+            "source": reading.sources[chunk],
+            "paused": bool(self._active_paused()),
+        }
+
+    def status(self, since=None):
+        """What is playing and what is waiting.
+
+        `since`, a number of `moves` that the asker has seen, adds `trail`: the chunk starts after it,
+        as [number, reading id, source], oldest first. A look at `where` shows only the chunk being
+        said, and a voice can say several between two looks.
+        """
+        proc = self._active_proc()
+        reading = self._active_reading()
+        paused = self._active_paused()
+        where, chunk = self._position()[:2]
+        answer = {
+            "ok": True,
+            "enabled": not state.is_disabled(),
+            "playing": bool(proc is not None and not paused),
+            "paused": bool(reading is not None and paused),
+            "current": reading.brief(-1) if reading else None,
+            "queue": len(self.queue),
+            "history": len(self.history),
+            "cursor": self.cursor,
+            "sentence": max(0, where.sentence_of(chunk)) if where is not None else None,
+            "sentences": len(where.stops) if where is not None else None,
+            "where": self.where(),
+            "moves": self.moves,
+            "pid": proc.pid if proc else None,
+            "replaying": bool(self.replay_reading is not None),
+            "session": self.session,
+            "error": self.last_error,
+            "held": self.held,
+            "held_by": list(self.held_by),
+            "heartbeat": self.beat is not None,
+            "protocol": protocol.CONTROL,
+            "version": __version__,
+            "root": state.ENGINE_ROOT,
+        }
+        if isinstance(since, int) and not isinstance(since, bool):
+            answer["trail"] = [list(entry) for entry in self.trail if entry[0] > since]
+        return answer
+
+    # --- a microphone in use -------------------------------------------
+    def _mic_wanted(self):
+        """Look only while something is playing, waiting or held: an idle controller asks nobody."""
+        return bool(self.proc or self.replay_proc or self.queue or self.live_paused or self.replay_paused
+                    or self.held)
+
+    def _own_pids(self):
+        """Our own process ids: this one, what it started and the helpers it works with. They never record."""
+        now = time.time()
+        if now - self.own_known[0] < 5.0:
+            return self.own_known[1]
+        mine = {os.getpid()}
+        mine.update(proc.pid for proc in (self.proc, self.replay_proc, self.media_proc) if proc is not None)
+        helper = state.media_helper_pid()
+        if helper:
+            mine.add(helper)
+        if os.path.isdir(os.path.join(state.VC_HOME, "engines")):
+            from voice_companion import engines
+            for name in engines.live():
+                try:
+                    pid = engines.request(name, {"cmd": "status"}, timeout=0.3).get("pid")
+                except (OSError, ValueError):
+                    continue
+                if isinstance(pid, int):
+                    mine.add(pid)
+        self.own_known = (now, frozenset(mine))
+        return self.own_known[1]
+
+    def _mic_tick(self, force=False, anyway=False):
+        """Look at the microphone if it is time, and hold or release speech as the looks say.
+
+        An idle controller asks nobody, unless `anyway`: a reading that is only wanted when
+        nothing holds it back looks first.
+        """
+        if self.mic_looking or not (anyway or self._mic_wanted()):
+            return
+        now = time.time()
+        if not force and now < self.mic_next:
+            return
+        self.mic_next = now + microphone.POLL_SECONDS
+        self.mic_looking = True  # holding pauses, which can start the next reading, which looks
+        try:
+            try:
+                users = self.mic.look(self._own_pids)
+            except Exception as error:  # a look that fails is a quiet microphone
+                state.log("MIC look failed: %s: %s" % (type(error).__name__, str(error)[:120]))
+                users = frozenset()
+            event = self.watch.update(users, now)
+            if event == "hold":
+                self._mic_hold(self.watch.members)
+            elif event == "free":
+                self._mic_release("the microphone is free")
+            elif event == "ceiling":
+                state.log("MIC held for %d s with nothing changing: speech is released, and %s is taken for "
+                          "background listening until it has stopped once"
+                          % (microphone.HOLD_CEILING, "; ".join(microphone.describe(k) for k in sorted(users))))
+                self._mic_release()  # the line above is the one line the log gets for this
+        finally:
+            self.mic_looking = False
+
+    def _mic_hold(self, keys):
+        """A microphone came into use: end everything that plays or is paused, and drop what waits.
+
+        The owner's rule ("the microphone interrupts anything"): the user is speaking, so what
+        plays would be talked over, and what waits, or was paused, is stale by the time they have
+        finished. A replay ends, and so does a reading the listener paused, which is no longer
+        theirs to take up: Play has nothing to start. While the hold lasts nothing new is taken
+        (see _refuse_held), so nothing plays when it ends.
+        """
+        self.held = True
+        self.held_by = self.mic.names(keys, self._own_pids)
+        state.log("MIC held: %s" % (self.mic.reason(keys) or "a microphone is in use"))
+        self._end_playing()
+        for reading in self.queue:
+            reading.status = "dropped"
+        self.queue.clear()
+        self._sync_media()
+
+    def _end_playing(self):
+        """End what plays or is paused: a replay, or the live reading."""
+        if self.replay_proc is not None:
+            self._stop_proc(self.replay_proc)
+        if self.replay_reading is not None:
+            self.replay_reading.status = "interrupted"
+        self.replay_proc = None
+        self.replay_reading = None
+        self.replay_paused = False
+        self._stop_proc(self.proc)  # a paused reading has none, or one held with a signal
+        if self.current is not None:
+            self.current.status = "interrupted"
+            self.current = None
+        self.proc = None
+        self.live_paused = False
+        self.active_since = None
+        self.cut_pause = False
+
+    def _mic_release(self, why=None):
+        """The microphone is free (or the hold ended otherwise): readings are taken again.
+
+        Nothing was kept for this moment, so nothing plays now. `why` is the line for the log; a
+        caller that has logged its own gives none.
+        """
+        if self.held and why:
+            state.log("MIC released: %s" % why)
+        self.held = False
+        self.held_by = []
+
+    def _to_hear(self, command):
+        """True when a command that starts speech has something to start.
+
+        Play with nothing to take up reads the reply the last ping announced, and Next always has
+        something to say: the next sentence, or where things stand.
+        """
+        if command in ("resume", "toggle"):
+            idle = self._active_reading() is None and not self.queue
+            return bool(self._active_paused() or self.queue or (idle and self.pinged is not None))
+        if command == "next":
+            return True
+        return bool(self.history)
+
+    def _mic_override(self):
+        """The listener pressed play while a microphone holds speech back: speech wins."""
+        state.log("MIC hold overridden: the listener started speech")
+        self.held = False
+        self.held_by = []
+
+    # --- the heartbeat ---------------------------------------------------
+    def heartbeat(self, payload):
+        """Arm the heartbeat, or end it: "Still working." after a silence inside a turn (the plan).
+
+        A front end arms it when a turn starts and renews it as the turn goes on, and ends it when
+        the turn ends. `on` true arms or renews it; anything else ends it. `after` is how many
+        seconds of silence come before the line (HEARTBEAT_AFTER), `lasts` how long an arming
+        holds that is not renewed (HEARTBEAT_LASTS), `voice` and `rate` say it. `turn` names the
+        turn: once a turn is ended, a renewal of it that comes late arms nothing (`why` "ended").
+        Renewing it also says that nothing waits for the user any more (see enqueue).
+
+        A turn can end with no word to the front end: an agent stopped with Esc fires no event.
+        `watch` names a file the agent writes to and `ends_on` the texts that it writes there then;
+        the line is not said once the file has gained one of them since the turn was armed, and
+        the turn counts as ended (see _watch). `chime` true plays the short sound that says the
+        user's message arrived (see _chime; `chimed` says whether it played).
+        """
+        turn = payload.get("turn")
+        turn = str(turn)[:120] if turn else None
+        if not payload.get("on"):
+            if turn and turn not in self.ended_turns:
+                self.ended_turns.append(turn)
+            self.beat = None
+            return {"ok": True, "armed": False}
+        if turn and turn in self.ended_turns:
+            return {"ok": True, "armed": False, "why": "ended"}
+        now = time.time()
+        same = self.beat if self.beat is not None and self.beat.get("turn") == turn else None
+        if same is None:
+            self.quiet_since = now  # the silence of a turn is counted from its arming
+        try:
+            rate = int(payload.get("rate") or self.rate)
+        except (TypeError, ValueError):
+            rate = self.rate
+        self.beat = {
+            "after": _seconds(payload.get("after"), HEARTBEAT_AFTER),
+            "until": now + _seconds(payload.get("lasts"), HEARTBEAT_LASTS),
+            "turn": turn,
+            "voice": payload.get("voice") or self.voice,
+            "rate": rate,
+        }
+        self.beat.update(_watch(payload, same))
+        self.user_waits = False
+        answer = {"ok": True, "armed": True}
+        if payload.get("chime"):
+            answer["chimed"] = self._chime()
+        return answer
+
+    def _chime(self):
+        """Play the short sound that says the user's message arrived (CHIME). Return True when it started.
+
+        Never while the voice is off, in a session that does not have the voice, or while a microphone
+        is in use (the owner: the microphone interrupts anything), and never twice at once.
+        """
+        if not SOUND_PLAYER or state.is_disabled() or not self._heartbeat_ours():
+            return False
+        self._mic_tick(force=True, anyway=True)  # a microphone that came into use holds this back too
+        if self.held or (self.chime_proc is not None and self.chime_proc.poll() is None):
+            return False
+        argv = ([SOUND_PLAYER, "-v", CHIME_VOLUME, CHIME] if sys.platform == "darwin"
+                else [SOUND_PLAYER, CHIME])
+        try:
+            self.chime_proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            self.chime_proc = None
+            return False
+        return True
+
+    def _heartbeat_ours(self):
+        """True unless another session has the voice: a session that lost it says nothing of its turn."""
+        try:
+            holder = ownership.owner()
+        except Exception:  # an owner record that cannot be read is no reason for silence
+            return True
+        return holder is None or holder == state.session_key(self.session)
+
+    def _heartbeat_tick(self):
+        """Say "Still working." once the voice has been quiet for `after` seconds inside an armed turn.
+
+        Never while anything plays, waits or is paused, while a microphone holds speech back (the
+        owner: the microphone interrupts anything), while a prompt line waits for the user, while the
+        voice is off, or in a session that does not have the voice. The silence is counted again
+        after each of those. The line is a step (see _take_step): a little quieter, said
+        at once or never, and the same words twice in a row are said once, so a long silence hears it
+        once, until something else is said.
+        """
+        beat = self.beat
+        if beat is None:
+            return
+        now = time.time()
+        if now > beat["until"]:
+            self.beat = None
+            return
+        if self._busy() or self.held or self.user_waits:
+            self.quiet_since = now
+            return
+        if now - self.quiet_since < beat["after"]:
+            return
+        self.quiet_since = now  # one try for each stretch of silence
+        if self.retiring or state.is_disabled() or not self._heartbeat_ours():
+            return  # a controller that is to leave after what it has starts nothing new
+        if _turn_over(beat):
+            # The turn ended with no word to its front end (stopped with Esc): its heartbeat ends with it.
+            if beat.get("turn") and beat["turn"] not in self.ended_turns:
+                self.ended_turns.append(beat["turn"])
+            self.beat = None
+            state.log("HEARTBEAT ended: the turn was stopped")
+            return
+        self.enqueue({"cmd": "enqueue", "kind": "step", "text": vc_words.say("step.still_working"),
+                      "reading_id": "heartbeat-%d" % int(now * 1000), "voice": beat["voice"],
+                      "rate": beat["rate"], "language": vc_words.LANGUAGE})
+
+    # --- protocol ------------------------------------------------------
+    def identity(self):
+        """Who this controller is: what a copy that finds it needs to know."""
+        return {"ok": True, "session": self.session, "protocol": protocol.CONTROL,
+                "version": __version__, "root": state.ENGINE_ROOT}
+
+    def handle(self, payload):
+        command = payload.get("cmd")
+        if command in USER_KEYS:
+            state.note_keys_used()
+        # A press that starts speech wins over a microphone that holds it back. The hold
+        # ends first, so that what the press does is not undone; what then waits is started after.
+        overridden = command in PLAYS and self.held and self._to_hear(command)
+        if overridden:
+            self._mic_override()
+        answer = self._dispatch(payload)
+        if overridden:
+            self._start_next()
+        return answer
+
+    def _dispatch(self, payload):
+        command = payload.get("cmd")
+        if command == "ping":
+            return self.identity()
+        if command == "enqueue":
+            return self.enqueue(payload)
+        if command == "pause":
+            return self.pause()
+        if command == "resume":
+            return self.resume()
+        if command == "toggle":
+            return self.toggle()
+        if command == "interrupt":
+            return self.interrupt(payload.get("keep"), payload.get("hand_over") is True)
+        if command == "end":
+            return self.end(payload.get("readings"))
+        if command == "replay":
+            return self.replay(payload.get("index"))
+        if command == "back":
+            return self.back()
+        if command == "forward":
+            return self.forward()
+        if command in KEYS:
+            return self.press(command, payload.get("at"))
+        if command == "sentence_back":
+            return self._moved(self.sentence_back())
+        if command == "sentence_forward":
+            return self._moved(self.sentence_forward()[0])
+        if command == "reply_back":
+            return self._moved(self.reply_back())
+        if command == "reply_forward":
+            return self._moved(self.reply_forward())
+        if command == "history":
+            return self.history_list()
+        if command == "status":
+            return self.status(payload.get("since"))
+        if command == "off":
+            return self.off()
+        if command == "on":
+            return self.on()
+        if command == "heartbeat":
+            return self.heartbeat(payload)
+        if command == "shutdown":
+            self.running = False
+            return {"ok": True}
+        if command == "retire":
+            self.retiring = True
+            return {"ok": True, "busy": self._busy()}
+        if command == "list":
+            return self._relist(payload)
+        return {"ok": False, "error": "unknown command"}
+
+    def _relist(self, payload):
+        """Make the list the replies of this session, oldest first: those the keys go through once the voice is here.
+
+        A front end sends them when the voice moves to its session, so that Previous and Next go
+        through that session's replies, including those it finished while another session had the
+        voice, which were only pinged there. They are listed unheard, as a reply that comes while a
+        microphone is in use is, and the keys start from the newest. What was in the list goes. The
+        list stays as it is while a reading of it plays, is paused or waits (`why` busy).
+        """
+        made = []
+        config = state.load_config()
+        for given in payload.get("readings") if isinstance(payload.get("readings"), list) else []:
+            reply = _reply(given)
+            if reply is not None:
+                reading = Reading(reply["reading_id"], reply["text"], payload.get("voice") or self.voice,
+                                  _rate(payload.get("rate"), self.rate), "final", reply.get("language"),
+                                  config.get("voices"),
+                                  segments=reply.get("segments"))
+                reading.status = "dropped"  # listed unheard
+                made.append(reading)
+        if not made:
+            return {"ok": False, "error": "no readings"}
+        active = self._active_reading()
+        if (active is not None and active.kind == "final") or any(waiting.kind == "final" for waiting in self.queue):
+            return {"ok": True, "listed": 0, "why": "busy"}
+        self.history = made[-MAX_HISTORY:]
+        self.cursor = len(self.history) - 1
+        self.last_position = (self.history[-1], 0)
+        return {"ok": True, "listed": len(self.history)}
+
+    def _busy(self):
+        return bool(
+            self.proc is not None
+            or self.replay_proc is not None
+            or self.queue
+            or self.live_paused
+            or self.replay_paused
+        )
+
+    def serve(self):
+        while self.running:
+            try:
+                self._move_on()
+            except Exception as error:  # keep serving; the next reading may be fine
+                state.log("CONTROLLER error while moving on: %s: %s" % (type(error).__name__, str(error)[:160]))
+                self._reset_after_error()
+            try:
+                self._mic_tick()
+            except Exception as error:  # speech that is not held is better than a controller that stops
+                state.log("MIC error: %s: %s" % (type(error).__name__, str(error)[:160]))
+            try:
+                self._heartbeat_tick()
+            except Exception as error:  # a heartbeat that fails is silence, not a controller that stops
+                state.log("HEARTBEAT error: %s: %s" % (type(error).__name__, str(error)[:160]))
+                self.beat = None
+            if self.media_proc is not None and self.media_app:
+                self.media_proc.poll()  # `open` exits at once; collect it
+            now = time.time()
+            if self._busy():
+                self.last_active = now
+            elif self.retiring:
+                state.log("CONTROLLER retired session=%s" % self.session)
+                break
+            elif IDLE_EXIT > 0 and now - self.last_active > IDLE_EXIT:
+                state.log("CONTROLLER idle exit session=%s" % self.session)
+                break
+            # Poll fast only while a speech process may finish; a command
+            # wakes the loop at once either way.
+            wait = 0.05 if (self.proc or self.replay_proc) else 0.5
+            if self._mic_wanted():
+                wait = min(wait, microphone.POLL_SECONDS)
+            try:
+                ready, _, _ = select.select([self.server], [], [], wait)
+            except OSError:
+                break
+            if not ready:
+                continue
+            try:
+                conn, _ = self.server.accept()
+            except OSError:
+                continue
+            conn.settimeout(0.5)
+            response = {"ok": False, "error": "bad request"}
+            try:
+                data = b""
+                while not data.endswith(b"\n"):
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+                payload = json.loads(data.decode("utf-8")) if data.strip() else {}
+                if payload.get("cmd") not in PASSIVE_COMMANDS:
+                    self.last_active = time.time()
+                response = self.handle(payload)
+            except Exception as error:
+                response = {"ok": False, "error": str(error)}
+            try:
+                conn.sendall((json.dumps(response) + "\n").encode("utf-8"))
+            except OSError:
+                pass
+            try:
+                conn.close()
+            except OSError:
+                pass
+        self.cleanup()
+
+    def _reset_after_error(self):
+        """Drop whatever was playing, so the queue can go on."""
+        for proc in (self.proc, self.replay_proc):
+            try:
+                self._stop_proc(proc)
+            except Exception:
+                pass
+        for reading in (self.current, self.replay_reading):
+            if reading is not None and reading.status in ("playing", "replaying"):
+                reading.status = "failed"
+        self.proc = self.current = None
+        self.replay_proc = self.replay_reading = None
+        self.live_paused = self.replay_paused = False
+        self.active_since = None
+        try:
+            self._start_next()
+        except Exception:
+            pass
+
+    def cleanup(self):
+        # `serve` ends with this and so does `main`. Once is enough. A second pass wrote the state for
+        # Now Playing again after the socket and the pid file were gone, into a folder that whoever
+        # waited for them to go may already have been removing.
+        if self.cleaned:
+            return
+        self.cleaned = True
+        try:
+            if self.replay_proc:
+                self._stop_proc(self.replay_proc)
+            if self.proc:
+                self._stop_proc(self.proc)
+        except Exception:
+            pass
+        if self.media_proc and not self.media_app:
+            try:
+                self.media_proc.terminate()
+            except OSError:
+                pass
+        self._media("stopped", None)
+        for path in (
+            self.sock_path,
+            self.pid_path,
+            self.media_path,
+            self._error_path("live"),
+            self._error_path("replay"),
+        ):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        if state.current_session() == self.session:
+            try:
+                os.unlink(state.CURRENT)
+            except OSError:
+                pass
+        if self.server:
+            try:
+                self.server.close()
+            except OSError:
+                pass
+        if self.lock_handle is not None:
+            try:
+                fcntl.flock(self.lock_handle, fcntl.LOCK_UN)
+                self.lock_handle.close()
+            except OSError:
+                pass
+            self.lock_handle = None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--session", required=True)
+    parser.add_argument("--voice", default=DEFAULT_VOICE)
+    parser.add_argument("--rate", type=int, default=DEFAULT_RATE)
+    args = parser.parse_args()
+
+    controller = Controller(args.session, args.voice, args.rate)
+    if controller.start() != 0:
+        return 0
+
+    def stop_handler(_signum, _frame):
+        controller.running = False
+
+    signal.signal(signal.SIGTERM, stop_handler)
+    signal.signal(signal.SIGINT, stop_handler)
+    try:
+        controller.serve()
+    finally:
+        controller.cleanup()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

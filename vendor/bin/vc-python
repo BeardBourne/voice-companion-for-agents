@@ -1,0 +1,41 @@
+#!/bin/sh
+# Run a Voice Companion Python entry point with the best available interpreter:
+# the private environment made by `vc setup`, then the system Python.
+VC_DIR="${VC_HOME:-$HOME/.voice-companion}"
+if [ -x "$VC_DIR/venv/bin/python3" ]; then
+    PY="$VC_DIR/venv/bin/python3"
+elif [ "$(uname -s)" != Darwin ] && [ -x /usr/bin/python3 ]; then
+    # Linux distributions ship a working python3 here; there is no stub.
+    PY=/usr/bin/python3
+elif [ -x /usr/bin/python3 ] && /usr/bin/xcode-select -p >/dev/null 2>&1; then
+    # /usr/bin/python3 is only a stub until the Command Line Tools are installed.
+    PY=/usr/bin/python3
+else
+    # Another python3 on the PATH, such as Homebrew's, but never that stub: it asks to install
+    # the tools and fails, and it would do so for every hook.
+    PY=
+    SAVED_IFS=$IFS
+    IFS=:
+    for FOLDER in $PATH; do
+        if [ -n "$FOLDER" ] && [ "$FOLDER" != /usr/bin ] && [ -x "$FOLDER/python3" ]; then
+            PY="$FOLDER/python3"
+            break
+        fi
+    done
+    IFS=$SAVED_IFS
+    if [ -z "$PY" ]; then
+        if [ -n "${VC_NO_PYTHON:-}" ] && [ -f "$VC_NO_PYTHON" ]; then
+            # A front end whose output nobody sees, such as an agent's hook, names a shell script that tells
+            # the user in its own way. It runs in Python's place: in this process, with the same words and input.
+            exec sh "$VC_NO_PYTHON" "$@"
+        fi
+        # 127, as a shell answers for a command it cannot find.
+        if [ "$(uname -s)" = Darwin ]; then
+            echo "voice-companion: Python 3 was not found. Install the Command Line Tools with: xcode-select --install" >&2
+        else
+            echo "voice-companion: Python 3 was not found. Install it with your package manager, for example: sudo apt install python3" >&2
+        fi
+        exit 127
+    fi
+fi
+exec "$PY" "$@"

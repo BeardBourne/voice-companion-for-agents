@@ -1,0 +1,5 @@
+The build is green and the deploy is ready.
+[[slnc 200]] Nothing is shipped yet.
+[[slnc 700]] The table below shows 2 checks,
+[[slnc 250]] 1 passed and 1 is still running.
+[[slnc 900]] Run make deploy when you are ready.

@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""The ladder and the brief switch, and the settings that hold them.
+
+The commands that move along the ladder are tested in test_cli.py, and what is
+read at each rung in test_updates.py and test_cues.py.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
+from voice_companion import state  # noqa: E402
+from vc_agents import modes  # noqa: E402
+from vc_agents import settings  # noqa: E402
+
+
+class ModesTest(unittest.TestCase):
+    def test_updates_is_the_rung_of_a_new_user_and_brief_is_off(self):
+        self.assertEqual(modes.LADDER, ("ping", "final", "updates", "steps"))
+        defaults = settings.defaults()
+        self.assertEqual((defaults["ladder"], defaults["brief"]), ("updates", False))
+        self.assertEqual(modes.rung({}), "updates")
+
+    def test_the_updates_are_read_at_their_rung_and_above(self):
+        self.assertEqual([modes.reads_updates({"ladder": rung}) for rung in modes.LADDER], [False, False, True, True])
+
+    def test_the_steps_are_read_at_their_rung_only(self):
+        self.assertEqual([modes.reads_steps({"ladder": rung}) for rung in modes.LADDER], [False, False, False, True])
+        self.assertFalse(modes.reads_steps({}))  # a new user is at the rung of updates
+
+    def test_ping_is_the_bottom_rung_and_the_ladder_walks_both_ways(self):
+        self.assertEqual([modes.pings({"ladder": rung}) for rung in modes.LADDER], [True, False, False, False])
+        config, walked = {"ladder": "ping"}, []
+        for by in (1, 1, 1, 1, -1, -1, -1, -1):
+            config = dict(config, ladder=modes.step(config, by) or config["ladder"])
+            walked.append(config["ladder"])
+        self.assertEqual(walked, ["final", "updates", "steps", "steps", "updates", "final", "ping", "ping"])
+        self.assertIsNone(modes.step({"ladder": "steps"}, 1))
+        self.assertIsNone(modes.step({"ladder": "ping"}, -1))
+
+    def test_each_rung_is_said_in_words(self):
+        self.assertEqual(modes.describe({"ladder": "ping"}),
+                         "Ping: the first paragraph when a turn ends, and one line when something waits for you.")
+        self.assertEqual(modes.describe({"ladder": "final"}), "Final: only the final reply is read.")
+        self.assertEqual(modes.describe({"ladder": "updates"}),
+                         "Updates: the final reply and the updates between tool calls are read.")
+        self.assertEqual(modes.describe({"ladder": "steps"}), "Steps: the final reply, the updates and the steps are read.")
+
+    def test_what_is_not_a_rung_is_read_as_the_default(self):
+        for config in ({"ladder": "verbose"}, {"ladder": 3}, {}):
+            self.assertEqual(modes.rung(config), "updates", config)
+
+
+class SettingsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(self.tmp.name, "config.json")
+        patch = mock.patch.object(state, "CONFIG", self.path)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def write(self, data):
+        with open(self.path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+
+    def test_every_setting_of_the_table_is_the_engines_to_read_and_check(self):
+        settings.register()
+        self.assertEqual(sorted(settings.SETTINGS), ["brief", "confirm", "confirm_words", "decline_words", "ladder"])
+        self.assertEqual(state.EXTRA_SETTINGS["brief"], (False, "switch"))
+        self.assertEqual(state.EXTRA_SETTINGS["ladder"], ("updates", ("ping", "final", "updates", "steps")))
+        # A setting that the engine defines itself is not defined again here.
+        for name in ("voice", "rate", "languages", "media_keys", "now_playing_title"):
+            self.assertIn(name, state.DEFAULT_CONFIG, name)
+            self.assertNotIn(name, settings.SETTINGS, name)
+        # What became fixed behavior is no setting of either: nothing can switch it.
+        for name in ("hush_on_prompt", "instant_commands", "unattended", "cues", "mic_pause"):
+            self.assertNotIn(name, state.DEFAULT_CONFIG, name)
+            self.assertNotIn(name, settings.SETTINGS, name)
+
+    def test_defaults_when_there_is_no_file(self):
+        loaded = settings.load()
+        self.assertEqual((loaded["ladder"], loaded["brief"]), ("updates", False))
+        self.assertFalse(os.path.exists(self.path))  # reading writes nothing
+
+    def test_the_words_are_read_whatever_their_case_and_any_other_is_the_default(self):
+        self.write({"ladder": "FINAL"})
+        self.assertEqual(settings.load()["ladder"], "final")
+        self.write({"ladder": " Ping"})
+        self.assertEqual(settings.load()["ladder"], "ping")
+        self.write({"ladder": ["steps"]})
+        self.assertEqual(settings.load()["ladder"], "updates")
+
+    def test_the_mode_of_an_earlier_version_becomes_the_ladder_or_brief_once_and_goes(self):
+        for mode, ladder, brief in ((" PING", "ping", False), ("brief", "final", True), ("read", "final", False)):
+            self.write({"mode": mode, "ladder": "final", "rate": 230})
+            loaded = settings.load()
+            self.assertEqual((loaded["ladder"], loaded["brief"], loaded["rate"]), (ladder, brief, 230), mode)
+            with open(self.path, encoding="utf-8") as handle:
+                self.assertNotIn("mode", json.load(handle), mode)
+
+    def test_the_settings_of_an_earlier_version_are_not_read_and_the_file_is_left_alone(self):
+        old = {"contract": False, "final": "brief", "middle": "off", "brief_min_chars": 400, "brief_words": 50,
+               "questions": False, "alerts": False, "summary": False, "hush_on_prompt": False,
+               "instant_commands": False, "unattended": True, "cues": False, "mic_pause": False, "rate": 230}
+        self.write(old)
+        loaded = settings.load()
+        self.assertEqual((loaded["ladder"], loaded["brief"], loaded["rate"]), ("updates", False, 230))
+        for gone in ("contract", "final", "middle", "brief_min_chars", "brief_words", "questions", "alerts",
+                     "hush_on_prompt", "instant_commands", "unattended", "cues", "mic_pause"):
+            self.assertNotIn(gone, loaded, gone)
+        with open(self.path, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), old)  # nothing is mapped or taken out
+
+
+if __name__ == "__main__":
+    unittest.main()

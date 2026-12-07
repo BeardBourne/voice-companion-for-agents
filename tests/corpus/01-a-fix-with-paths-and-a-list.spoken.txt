@@ -1,0 +1,12 @@
+The login bug is fixed and all tests pass.
+[[slnc 200]] The cause was a stale session cookie that the server kept accepting.
+[[slnc 200]] Nothing is deployed yet, you decide when to ship.
+[[slnc 700]] The fix is in the session file.
+[[slnc 200]] The server compared only the cookie name, not its expiry.
+[[slnc 450]] Cause,
+[[slnc 400]] the session check ignored the expiry.
+[[slnc 450]] Fix,
+[[slnc 400]] the check now rejects cookies older than 24 hours.
+[[slnc 450]] Tests,
+[[slnc 400]] 212 of 212 passed in 48 seconds.
+[[slnc 700]] Run make test to confirm, then push the branch when you are ready.

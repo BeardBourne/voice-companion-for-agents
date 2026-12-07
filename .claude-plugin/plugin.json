@@ -1,0 +1,20 @@
+{
+  "name": "voice-companion",
+  "displayName": "Voice Companion",
+  "version": "0.1.0",
+  "description": "Hear your coding agent: its replies read aloud on macOS and Linux as it wrote them, in your language, with media-key control. Speech stays on your machine.",
+  "author": {
+    "name": "BeardBourne",
+    "url": "https://github.com/BeardBourne"
+  },
+  "homepage": "https://github.com/BeardBourne/voice-companion-for-agents",
+  "repository": "https://github.com/BeardBourne/voice-companion-for-agents",
+  "license": "MIT",
+  "keywords": ["voice", "text-to-speech", "tts", "read-aloud", "speech", "accessibility", "macos", "linux"],
+  "mcpServers": {
+    "voice-companion": {
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/vendor/bin/vc", "mcp"]
+    }
+  }
+}

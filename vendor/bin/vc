@@ -1,0 +1,12 @@
+#!/bin/sh
+# Voice Companion command-line control. Safe to symlink onto your PATH.
+SELF=$0
+while [ -L "$SELF" ]; do
+    LINK=$(readlink "$SELF")
+    case "$LINK" in
+        /*) SELF=$LINK ;;
+        *) SELF=$(dirname -- "$SELF")/$LINK ;;
+    esac
+done
+ROOT=$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd)
+exec sh "$ROOT/bin/vc-python" "$ROOT/voice_companion/cli.py" "$@"

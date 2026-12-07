@@ -1,0 +1,8 @@
+#!/bin/sh
+# Launched by open(1) from the playback controller. A thin wrapper around the
+# Python Now Playing helper; it has no UI and no dock icon. It starts the helper
+# through the shared `vc` command, so the copy of the engine that answers `vc`
+# is the one that runs it.
+VC_DIR="${VC_HOME:-$HOME/.voice-companion}"
+[ -x "$VC_DIR/bin/vc" ] || exit 1
+exec "$VC_DIR/bin/vc" media

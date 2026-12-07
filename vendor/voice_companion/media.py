@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""macOS Now Playing helper for the voice companion.
+
+One helper owns the media keys and follows the active session. The
+playback controller sets `~/.voice-companion/current` when a reading starts; when
+that changes, the helper sends later commands to the new session and republishes
+its Now Playing title. A lock makes this a single instance even though multiple
+session controllers may ask for it.
+
+The app in native/ starts it with `vc media`, through the shared `vc` command,
+so the copy of the engine that answers `vc` is the one that runs it.
+
+Note: MPRemoteCommandCenter delivers discrete commands, not key down/up events.
+A true long press is therefore not available here. Interrupt is a quick double
+Play/Pause; a single Play/Pause pauses or resumes. The previous and next keys
+are passed on with the moment they were pressed: the playback controller makes
+a sentence step of one press and a reply step of two quick ones.
+"""
+import argparse
+import fcntl
+import os
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from voice_companion import client  # noqa: E402
+from voice_companion import state as vc_state  # noqa: E402
+
+try:
+    import AppKit
+    import MediaPlayer
+except Exception as error:  # pragma: no cover - platform guard
+    print(f"media helper unavailable: {error}", file=sys.stderr)
+    raise SystemExit(1)
+
+GESTURE_WINDOW = 0.45
+POLL_INTERVAL = 0.2
+LOG_PATH = os.environ.get("VC_MEDIA_LOG") or os.path.join(
+    vc_state.VC_HOME, "media.log"
+)
+LOCK_PATH = vc_state.MEDIA_LOCK
+
+
+def _log(message):
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), mode=0o700, exist_ok=True)
+        with open(LOG_PATH, "a", encoding="utf-8") as handle:
+            handle.write("%d %s\n" % (int(time.time()), message))
+        os.chmod(LOG_PATH, 0o600)
+    except OSError:
+        pass
+
+
+def _acquire_lock():
+    # Whoever checks that a helper is alive holds the lock for an instant.
+    # That is not another helper, so try for a moment before giving way.
+    for _attempt in range(10):
+        handle = None
+        try:
+            os.makedirs(vc_state.VC_HOME, mode=0o700, exist_ok=True)
+            handle = open(LOCK_PATH, "a+", encoding="utf-8")
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.chmod(LOCK_PATH, 0o600)
+            return handle
+        except (OSError, BlockingIOError):
+            if handle is not None:
+                handle.close()
+            time.sleep(0.1)
+    return None
+
+
+def _write_ready(helper):
+    vc_state.write_json(
+        vc_state.MEDIA_READY,
+        {
+            "pid": os.getpid(),
+            "session": helper.session or "",
+            # The copy that answers `vc`, when the shared command started this
+            # helper. The controller stops a helper whose copy no longer answers.
+            "root": os.environ.get("VC_LAUNCH_ROOT") or None,
+            "at": time.time(),
+        },
+    )
+
+
+def _clear_ready():
+    data = vc_state.read_json(vc_state.MEDIA_READY)
+    try:
+        if int(data.get("pid") or 0) == os.getpid():
+            os.unlink(vc_state.MEDIA_READY)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+class MediaHelper:
+    def __init__(self, session=None):
+        self.follow_current = session is None
+        self.session = session
+        self.state_path = vc_state.media_path(session) if session else None
+        self.info_center = MediaPlayer.MPNowPlayingInfoCenter.defaultCenter()
+        self.command_center = MediaPlayer.MPRemoteCommandCenter.sharedCommandCenter()
+        self.last_toggle = 0.0
+        self.last_signature = None
+        self.last_alive_check = 0.0
+        self.dead_checks = 0
+        self._register()
+        self._refresh_session()
+
+    def _refresh_session(self):
+        if not self.follow_current:
+            return bool(self.session)
+        current = vc_state.current_session()
+        if current != self.session:
+            self.session = current
+            self.state_path = vc_state.media_path(current) if current else None
+            self.last_signature = None
+            self.dead_checks = 0
+            _log("SESSION " + (current or "none"))
+            _write_ready(self)
+        return bool(self.session)
+
+    def _send(self, command, **extra):
+        self._refresh_session()
+        _log("COMMAND " + command + " session=" + (self.session or "none"))
+        if not self.session:
+            return MediaPlayer.MPRemoteCommandHandlerStatusSuccess
+        try:
+            answer = client.command(self.session, command, **extra)
+            if isinstance(answer, dict) and answer.get("error") == "version":
+                _log("REFUSED " + command + ": that controller is another version of Voice Companion")
+        except Exception:
+            pass
+        return MediaPlayer.MPRemoteCommandHandlerStatusSuccess
+
+    def _play(self, _event):
+        return self._send("resume")
+
+    def _pause(self, _event):
+        return self._send("pause")
+
+    def _toggle(self, _event):
+        now = time.time()
+        if now - self.last_toggle <= GESTURE_WINDOW:
+            self.last_toggle = 0.0
+            return self._send("interrupt")
+        self.last_toggle = now
+        return self._send("toggle")
+
+    def _next(self, _event):
+        return self._send("next", at=time.time())
+
+    def _previous(self, _event):
+        return self._send("previous", at=time.time())
+
+    def _register(self):
+        center = self.command_center
+        for name, handler in (
+            ("playCommand", self._play),
+            ("pauseCommand", self._pause),
+            ("togglePlayPauseCommand", self._toggle),
+            ("nextTrackCommand", self._next),
+            ("previousTrackCommand", self._previous),
+        ):
+            command = getattr(center, name)()
+            command.setEnabled_(True)
+            command.addTargetWithHandler_(handler)
+            _log(
+                "%s enabled=%s supported=%s"
+                % (name, bool(command.isEnabled()), bool(command.isSupportedAndEnabled()))
+            )
+
+    def _publish(self):
+        if not self._refresh_session():
+            if self.last_signature != ("none",):
+                self.last_signature = ("none",)
+                self.info_center.setNowPlayingInfo_(None)
+                self.info_center.setPlaybackState_(
+                    MediaPlayer.MPNowPlayingPlaybackStateStopped
+                )
+            return
+        data = vc_state.read_json(self.state_path)
+        status = data.get("state") or "stopped"
+        title = data.get("title") or "Voice Companion"
+        signature = (self.session, status, title)
+        if signature == self.last_signature:
+            return
+        self.last_signature = signature
+        if status == "stopped":
+            self.info_center.setNowPlayingInfo_(None)
+            self.info_center.setPlaybackState_(MediaPlayer.MPNowPlayingPlaybackStateStopped)
+            return
+        rate = 1.0 if status == "playing" else 0.0
+        info = {
+            MediaPlayer.MPMediaItemPropertyTitle: title,
+            MediaPlayer.MPMediaItemPropertyArtist: "Voice Companion",
+            MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate: rate,
+        }
+        self.info_center.setNowPlayingInfo_(info)
+        playback = (
+            MediaPlayer.MPNowPlayingPlaybackStatePlaying
+            if status == "playing"
+            else MediaPlayer.MPNowPlayingPlaybackStatePaused
+        )
+        self.info_center.setPlaybackState_(playback)
+
+    def _poll(self):
+        while True:
+            try:
+                self._refresh_session()
+                self._publish()
+                now = time.time()
+                if now - self.last_alive_check >= 2.0:
+                    self.last_alive_check = now
+                    alive = bool(
+                        self.session and client.is_available(self.session)
+                    )
+                    if alive:
+                        self.dead_checks = 0
+                    else:
+                        self.dead_checks += 1
+                    if self.dead_checks >= 5:
+                        _log("EXIT controller gone")
+                        _clear_ready()
+                        os._exit(0)
+            except Exception:
+                pass
+            time.sleep(POLL_INTERVAL)
+
+    def run(self):
+        thread = threading.Thread(target=self._poll, daemon=True)
+        thread.start()
+        app = AppKit.NSApplication.sharedApplication()
+        app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+        app.run()
+
+
+def probe():
+    center = MediaPlayer.MPRemoteCommandCenter.sharedCommandCenter()
+    for name in (
+        "playCommand",
+        "pauseCommand",
+        "togglePlayPauseCommand",
+        "nextTrackCommand",
+        "previousTrackCommand",
+    ):
+        command = getattr(center, name)()
+        command.setEnabled_(True)
+        print(f"{name}: enabled={bool(command.isEnabled())} supported={bool(command.isSupportedAndEnabled())}")
+    print("title key:", MediaPlayer.MPMediaItemPropertyTitle)
+    print("playback states:", MediaPlayer.MPNowPlayingPlaybackStatePlaying,
+          MediaPlayer.MPNowPlayingPlaybackStatePaused,
+          MediaPlayer.MPNowPlayingPlaybackStateStopped)
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="vc media", description=__doc__)
+    parser.add_argument("--session", default=None)
+    parser.add_argument("--probe", action="store_true")
+    args = parser.parse_args(argv)
+    if args.probe:
+        return probe()
+    lock = _acquire_lock()
+    if lock is None:
+        _log("EXIT duplicate")
+        return 0
+    helper = MediaHelper(args.session)
+    _write_ready(helper)
+    helper.run()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

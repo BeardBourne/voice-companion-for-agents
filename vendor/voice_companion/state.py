@@ -1,0 +1,530 @@
+#!/usr/bin/env python3
+"""Shared paths, configuration and the master switch for Voice Companion."""
+import json
+import os
+import re
+import time
+
+VC_HOME = os.environ.get("VC_HOME") or os.path.expanduser("~/.voice-companion")
+PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
+# Where this copy of the engine lives: the folder that holds the package, the
+# launchers in bin and the media helper in native. The standalone reader keeps
+# its copy in STANDALONE. A program that carries a copy of its own has it in its
+# own folder, which moves when that program is updated. State never goes here.
+ENGINE_ROOT = os.path.dirname(PACKAGE_DIR)
+STANDALONE = os.path.join(VC_HOME, "engine")
+# Where a program that carries a copy of the engine says it lives (a plugin).
+PLUGIN_ROOT_FILE = os.path.join(VC_HOME, "plugin-root")
+CONTROL_DIR = os.path.join(VC_HOME, "control")
+# A private Python environment made by `vc setup`; bin/vc-python prefers it.
+VENV = os.path.join(VC_HOME, "venv")
+# A `vc` command at a path that does not move when a copy is updated.
+CLI_SHIM = os.path.join(VC_HOME, "bin", "vc")
+DISABLED = os.path.join(VC_HOME, "disabled")
+CURRENT = os.path.join(VC_HOME, "current")
+MEDIA_READY = os.path.join(VC_HOME, "media.ready")
+MEDIA_LOCK = os.path.join(VC_HOME, "media.lock")
+CONFIG = os.environ.get("VC_CONFIG") or os.path.join(VC_HOME, "config.json")
+# How often each hint was said, and the last time a media key was used: numbers
+# and times, never any text. See cues.py.
+HINTS = os.path.join(VC_HOME, "hints.json")
+KEYS_USED = os.path.join(VC_HOME, "keys-used")
+LOG = os.path.join(VC_HOME, "voice-companion.log")
+MAX_LOG_BYTES = 256 * 1024
+MIN_RATE, MAX_RATE = 90, 400
+DEFAULT_CONFIG = {
+    "voice": "auto",
+    "rate": 204,
+    "media_keys": True,
+    "languages": True,
+    "now_playing_title": True,
+}
+BOOL_KEYS = ("media_keys", "languages", "now_playing_title")
+# Settings a front-end adds, kept in the same file: name -> (default, kind).
+# The kind is "switch" (on or off), "phrases" (a list of phrases, typed with commas
+# between them), or the smallest whole number the setting may have, or a tuple of
+# words: the setting is one of those words.
+EXTRA_SETTINGS = {}
+PHRASES = "phrases"
+# What separates the phrases of a list typed as one text: the comma, and the commas a Japanese, Chinese or Arabic
+# keyboard or dictation writes (、，､﹐،), so that "はい、うん" is two phrases.
+_COMMAS = re.compile("[,、，､﹐،]")
+
+
+def is_choice(kind):
+    """True for a kind that is a list of words, one of which the setting is."""
+    return isinstance(kind, (tuple, list))
+
+
+def as_choice(value, words, default=None):
+    """`value` as one of `words`, whatever its case, or `default` when it is none of them."""
+    if isinstance(value, str):
+        wanted = value.strip().lower()
+        for word in words:
+            if word.lower() == wanted:
+                return word
+    return default
+
+
+def as_phrases(value):
+    """The phrases of a setting of phrases: from a list of texts, or from one text with commas between them.
+
+    Any comma of _COMMAS separates them. Each phrase loses the spaces around it and keeps one
+    between its words. A phrase with no letter or digit in it says nothing, and is left out.
+    Anything else, such as a number or a list with something other than text in it, has no
+    phrases: ().
+    """
+    if isinstance(value, str):
+        value = _COMMAS.split(value)
+    if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
+        return ()
+    found = (" ".join(item.split()) for item in value)
+    return tuple(phrase for phrase in found if any(mark.isalnum() for mark in phrase))
+
+
+def add_settings(table):
+    """Teach load_config the settings of a front-end: {name: (default, kind)}.
+
+    A setting that is one of a few words is `(default, ("word", "other"))`; the
+    default must be one of the words. It is checked when the file is read and in
+    `vc config`, and what is stored that is none of the words reads as the default.
+
+    A setting of phrases is `(default, "phrases")`, its default a list or a text with
+    commas, or a function that gives one when the setting is read: a default that
+    comes from elsewhere, such as a line of the word list. A setting that has no
+    phrases, empty or broken, reads as the default.
+    """
+    for name, (default, kind) in table.items():
+        if is_choice(kind) and (not kind or as_choice(default, kind) is None):
+            raise ValueError("The default of %s must be one of %s, not %r." % (name, ", ".join(kind) or "no words", default))
+    EXTRA_SETTINGS.update(table)
+
+
+def ensure_dirs():
+    for path, mode in ((VC_HOME, 0o700), (CONTROL_DIR, 0o700)):
+        os.makedirs(path, mode=mode, exist_ok=True)
+        try:
+            os.chmod(path, mode)
+        except OSError:
+            pass
+
+
+# --- which copy answers -------------------------------------------------------
+# Two copies of the engine can share one home: the standalone reader, and the
+# copy a plugin carries. The `vc` command at a stable path, the Quick Action
+# and the media-key helper all go through one small script, and the rule is
+# written once, there: the standalone reader answers when it is installed,
+# otherwise the plugin that recorded its folder in plugin-root. A plugin-only
+# Mac keeps its `vc`; installing the reader takes nothing from the plugin, and
+# removing either leaves the other working.
+
+def recorded_plugin_root():
+    try:
+        with open(PLUGIN_ROOT_FILE, "r", encoding="utf-8") as handle:
+            return handle.read().strip() or None
+    except OSError:
+        return None
+
+
+def record_plugin_root(root):
+    """Record where a plugin's code lives now. Return True when that moved."""
+    if recorded_plugin_root() == root:
+        return False
+    ensure_dirs()
+    tmp = PLUGIN_ROOT_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(root)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, PLUGIN_ROOT_FILE)
+    return True
+
+
+def same_folder(first, second):
+    """True when two paths name the same folder, whatever links lead to it."""
+    if not first or not second:
+        return False
+    return os.path.realpath(first) == os.path.realpath(second)
+
+
+def answering_root():
+    """The folder whose bin/vc answers the shared `vc` command now, or None.
+
+    The shell script below says the same thing; a test runs both.
+    """
+    if os.path.isfile(os.path.join(STANDALONE, "bin", "vc")):
+        return STANDALONE
+    root = recorded_plugin_root()
+    if root and os.path.isfile(os.path.join(root, "bin", "vc")):
+        return root
+    return None
+
+
+# Raise the number when the script changes. A copy never writes over a script
+# with a higher number than its own, so an older copy cannot undo a newer one.
+SHIM_VERSION = 1
+_SHIM = """#!/bin/sh
+# vc-shim %(version)d
+# Voice Companion command line, at a path that stays put. The standalone reader
+# answers when it is installed. Otherwise the plugin that recorded its folder
+# in plugin-root does; that folder moves with every update of the plugin.
+VC_HOME=${VC_HOME:-%(home)s}
+export VC_HOME
+if [ -f "$VC_HOME/engine/bin/vc" ]; then
+    VC_LAUNCH_ROOT="$VC_HOME/engine"
+else
+    VC_LAUNCH_ROOT=$(cat "$VC_HOME/plugin-root" 2>/dev/null)
+fi
+if [ -z "$VC_LAUNCH_ROOT" ] || [ ! -f "$VC_LAUNCH_ROOT/bin/vc" ]; then
+    echo "Voice Companion is not installed here: no standalone reader in $VC_HOME/engine and no plugin recorded in $VC_HOME/plugin-root." >&2
+    exit 1
+fi
+export VC_LAUNCH_ROOT
+exec sh "$VC_LAUNCH_ROOT/bin/vc" "$@"
+"""
+
+
+def shim_version(text):
+    """The version a script of ours says it has; 0 for any other text."""
+    found = re.search(r"^# vc-shim (\d+)$", text or "", re.M)
+    return int(found.group(1)) if found else 0
+
+
+def ensure_cli_shim():
+    """Keep `vc` where a terminal, a keyboard shortcut or a Quick Action can find it.
+
+    The copies of the engine live in folders that move, so this small script
+    in VC_HOME looks the right one up each time it runs. Return True when it
+    was written.
+    """
+    import shlex
+    content = _SHIM % {"version": SHIM_VERSION, "home": shlex.quote(VC_HOME)}
+    try:
+        with open(CLI_SHIM, "r", encoding="utf-8") as handle:
+            current = handle.read()
+    except OSError:
+        current = None
+    if current == content:
+        return False
+    if current is not None and shim_version(current) > SHIM_VERSION:
+        return False  # a newer copy wrote it; going back would undo its work
+    ensure_dirs()
+    os.makedirs(os.path.dirname(CLI_SHIM), mode=0o700, exist_ok=True)
+    tmp = CLI_SHIM + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(content)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, CLI_SHIM)
+    return True
+
+
+def session_key(session_id):
+    raw = str(session_id or "unknown")
+    safe = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in raw)
+    return (safe[:128] or "unknown")
+
+
+# A Unix socket's path must fit in 104 bytes on macOS.
+MAX_SOCKET_PATH = 100
+
+
+def socket_file(path):
+    """A path a Unix socket can be bound to, for the place it belongs.
+
+    A long home folder would make the path too long to bind, and the voice
+    would fail for no visible reason. Such a socket lives in a private folder
+    in the temporary directory instead, under a name made from its real path.
+    """
+    if len(path.encode("utf-8")) <= MAX_SOCKET_PATH:
+        return path
+    import hashlib
+    import stat
+    import tempfile
+    folder = os.path.join(tempfile.gettempdir(), "vc-%d" % os.getuid())
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    info = os.lstat(folder)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+        raise OSError("%s is not a private folder of this user" % folder)
+    return os.path.join(folder, hashlib.sha1(path.encode("utf-8")).hexdigest()[:20] + ".sock")
+
+
+def socket_path(session_id):
+    return socket_file(os.path.join(CONTROL_DIR, session_key(session_id) + ".sock"))
+
+
+def pid_path(session_id):
+    return os.path.join(CONTROL_DIR, session_key(session_id) + ".pid")
+
+
+def media_path(session_id):
+    return os.path.join(CONTROL_DIR, session_key(session_id) + ".media.json")
+
+
+def is_disabled():
+    return os.path.exists(DISABLED)
+
+
+def set_disabled(value):
+    ensure_dirs()
+    if value:
+        with open(DISABLED, "w", encoding="utf-8") as handle:
+            handle.write(str(int(time.time())))
+        try:
+            os.chmod(DISABLED, 0o600)
+        except OSError:
+            pass
+    else:
+        try:
+            os.unlink(DISABLED)
+        except FileNotFoundError:
+            pass
+
+
+def set_current(session_id):
+    """Mark the session the media keys act on. Hooks and controllers write this at once, so each
+    writes through a temporary file of its own: a name they shared made one rename fail."""
+    ensure_dirs()
+    fd, tmp = private_temp(CURRENT)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(session_key(session_id))
+        os.replace(tmp, CURRENT)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def current_session():
+    try:
+        with open(CURRENT, "r", encoding="utf-8") as handle:
+            return handle.read().strip() or None
+    except OSError:
+        return None
+
+
+def note_keys_used(now=None):
+    """Remember that a media key, or a command that does what one does, was just used.
+
+    The file's own modification time is the record: there is nothing to read or
+    to parse, and a press costs one system call. cues.hint_due reads it.
+    """
+    now = time.time() if now is None else now
+    try:
+        ensure_dirs()
+        os.close(os.open(KEYS_USED, os.O_WRONLY | os.O_CREAT, 0o600))
+        os.utime(KEYS_USED, (now, now))
+    except OSError:
+        pass  # a folder that cannot be written must not stop a key
+
+
+def keys_last_used():
+    """When the media keys were last used, or None when they never were."""
+    try:
+        return os.path.getmtime(KEYS_USED)
+    except OSError:
+        return None
+
+
+def private_temp(path):
+    """Open a new file beside `path` that only the owner can read.
+
+    Return (file descriptor, name). The name is this process's own and O_EXCL
+    refuses one that already exists, which is what tempfile.mkstemp gives,
+    without loading that module on every call.
+    """
+    directory = os.path.dirname(path)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    for attempt in range(100):
+        name = os.path.join(directory, ".vc-%d-%d-%d" % (os.getpid(), time.time_ns(), attempt))
+        try:
+            return os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), name
+        except FileExistsError:
+            continue
+    raise OSError("no temporary file name is free in %s" % directory)
+
+
+def write_json(path, data):
+    fd, tmp = private_temp(path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, separators=(",", ":"))
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def read_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+            return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def as_bool(value, default):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "on", "true", "yes"}
+    return default
+
+
+def load_config():
+    """The settings in the file, each one checked: one that is missing or broken reads as its default."""
+    return _checked(read_json(CONFIG))
+
+
+def default_config():
+    """Every setting at its default, a front-end's too: what an empty file reads as."""
+    return _checked({})
+
+
+def _checked(data):
+    result = dict(DEFAULT_CONFIG)
+    for key in BOOL_KEYS:
+        result[key] = as_bool(data.get(key), DEFAULT_CONFIG[key])
+    try:
+        rate = int(data.get("rate", DEFAULT_CONFIG["rate"]))
+        result["rate"] = min(MAX_RATE, max(MIN_RATE, rate))
+    except (TypeError, ValueError, OverflowError):  # 1e999 is a number to JSON
+        result["rate"] = DEFAULT_CONFIG["rate"]
+    voice = data.get("voice")
+    if isinstance(voice, str) and voice.strip():
+        result["voice"] = voice.strip()
+    per_language = data.get("voices")
+    result["voices"] = (
+        {str(k): v.strip() for k, v in per_language.items() if isinstance(v, str) and v.strip()}
+        if isinstance(per_language, dict)
+        else {}
+    )
+    for key, (default, kind) in EXTRA_SETTINGS.items():
+        if kind == "switch":
+            result[key] = as_bool(data.get(key), default)
+            continue
+        if is_choice(kind):
+            result[key] = as_choice(data.get(key), kind, as_choice(default, kind))
+            continue
+        if kind == PHRASES:
+            result[key] = as_phrases(data.get(key)) or as_phrases(default() if callable(default) else default)
+            continue
+        try:
+            result[key] = max(int(kind), int(data.get(key, default)))
+        except (TypeError, ValueError, OverflowError):
+            result[key] = default
+    return result
+
+
+def save_config(updates):
+    """Write settings, keeping every other key of the file.
+
+    The file is shared by every copy of the engine and every front-end, and
+    this copy may not know a setting another one wrote. Dropping it would
+    quietly reset it, so only the keys named here change.
+    """
+    data = read_json(CONFIG)
+    data.update(updates)
+    write_json(CONFIG, data)
+    return load_config()
+
+
+def log(message):
+    """Append one line to the diagnostic log. Never pass reply text here."""
+    try:
+        ensure_dirs()
+        try:
+            if os.path.getsize(LOG) > MAX_LOG_BYTES:
+                os.replace(LOG, LOG + ".1")
+        except OSError:
+            pass
+        line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+        fd = os.open(LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, line.encode("utf-8"))
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def _pid(value):
+    """A usable process id, or None. Zero and negatives address whole groups."""
+    try:
+        pid = int(value or 0)
+    except (TypeError, ValueError):
+        return None
+    return pid if pid > 1 else None
+
+
+def pid_alive(value):
+    pid = _pid(value)
+    if pid is None:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def media_helper_pid():
+    """The media-key helper's process id, or None when no helper is running.
+
+    The helper holds a lock for as long as it lives. The number in its ready
+    file proves nothing by itself: after a crash it can belong to any program,
+    and that program must not be sent a signal.
+    """
+    pid = _pid(read_json(MEDIA_READY).get("pid"))
+    if pid is None or not pid_alive(pid):
+        return None
+    import fcntl
+    try:
+        handle = open(MEDIA_LOCK, "a+", encoding="utf-8")
+    except OSError:
+        return None
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return pid  # held: a helper is alive
+    else:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        return None  # nobody holds it: the number is left over
+    finally:
+        handle.close()
+
+
+def stop_media_helper(only_root=None, wait=0.0):
+    """Ask the media-key helper to stop. Return True when one was running.
+
+    With `only_root`, a helper that runs from another copy is left alone. With
+    `wait`, wait up to that many seconds for it to be gone.
+    """
+    pid = media_helper_pid()
+    if not pid:
+        return False
+    if only_root and not same_folder(read_json(MEDIA_READY).get("root"), only_root):
+        return False
+    stopped = terminate(pid)
+    deadline = time.time() + wait
+    while time.time() < deadline and pid_alive(pid):
+        time.sleep(0.05)
+    return stopped
+
+
+def terminate(value):
+    """Ask one process to stop. Never signals a process group."""
+    pid = _pid(value)
+    if pid is None:
+        return False
+    try:
+        os.kill(pid, 15)
+        return True
+    except OSError:
+        return False

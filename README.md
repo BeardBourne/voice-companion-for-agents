@@ -6,7 +6,7 @@ words as it works, hear one line when it finishes or needs you, or hear a short
 spoken version of each answer. It works with Claude Code, in the terminal, the
 desktop app and the VS Code extension.
 
-[![The demo: a reply as written, next to what is heard](docs/demo/poster.png)](docs/demo/voice-companion-demo.mp4)
+https://github.com/user-attachments/assets/76e199c6-cdfa-4b3a-90d8-bb0f252955c8
 
 The demo is 27 seconds long and has sound: a reply as Claude wrote it, next to
 what you hear at the default rung. If no player shows above, open

@@ -1,10 +1,10 @@
 # Voice Companion for Agents
 
-Voice Companion reads your coding agent aloud on your Mac, so a long task does
-not tie you to the screen. Hear the agent's own words as it works, hear one line
-when it finishes or needs you, or hear a short spoken version of each answer. It
-works with Claude Code, in the terminal, the desktop app and the VS Code
-extension.
+Voice Companion reads your coding agent aloud on your Mac or on your Linux
+machine, so a long task does not tie you to the screen. Hear the agent's own
+words as it works, hear one line when it finishes or needs you, or hear a short
+spoken version of each answer. It works with Claude Code, in the terminal, the
+desktop app and the VS Code extension.
 
 [![The demo: a reply as written, next to what is heard](docs/demo/poster.png)](docs/demo/voice-companion-demo.mp4)
 
@@ -31,10 +31,13 @@ spoken    The fix is in the session file. It took 350 milliseconds, down from 1.
 
 ## Install
 
-You need macOS, Python 3.8 or newer (the one that comes with the Xcode Command
-Line Tools is enough: `xcode-select --install`; without Python, a session says so
-once), and Claude Code on the same Mac:
-a cloud session runs on another machine and cannot play sound on yours. Codex and
+You need macOS or Linux and Python 3.8 or newer (on macOS the one that comes
+with the Xcode Command Line Tools is enough: `xcode-select --install`; without
+Python, a session says so once), and Claude Code on the same machine:
+a cloud session runs on another machine and cannot play sound on yours. On
+Linux the voices come from a speech engine you install once, Piper or eSpeak NG
+or Kokoro; the [engine's README](https://github.com/BeardBourne/voice-companion-engine)
+says how. Codex and
 Gemini CLI are planned; [docs/architecture.md](docs/architecture.md) shows where
 another agent's adapter goes.
 

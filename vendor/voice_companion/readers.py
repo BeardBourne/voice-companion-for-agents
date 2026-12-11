@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Reader front ends that answer a key: Play, with nothing to read, reads what the user selected.
+
+A reader front end (an app that reads the text a user selected, through `vc bridge`) can take
+the Play key when the voice has nothing to read, so that the key reads the selection as the
+front end's own shortcut does. It asks for that in its `hello` (`"keys": ["play"]`). Its bridge
+then listens on a datagram socket of its own and leaves an entry beside it in DIR, which says
+where the socket is and which keys it answers.
+
+A controller that is told Play (`resume` or `toggle`) with nothing playing, paused or waiting
+sends the key to the newest bridge that answers it (see Controller._play_idle), and does nothing
+else. The bridge writes `{"event":"play"}`. Its front end reads the selection with `read`, or, with
+nothing selected, hands the key back with `pass`: the bridge tells the controller `passed`, and Play
+does what it does without a reader, which is to read the reply the last ping announced.
+
+What is sent is the name of the key and the session whose controller was told it: never any text.
+A bridge that ends removes its entry and its socket. The entry of one that was killed is removed by
+the first controller that finds its process gone, or its socket deaf.
+"""
+import json
+import os
+import socket
+import time
+
+from voice_companion import state
+
+KEYS = ("play",)  # the keys a front end may take
+DIR = os.path.join(state.VC_HOME, "readers")
+
+
+def _entry_path(pid):
+    return os.path.join(DIR, "%d.json" % pid)
+
+
+def socket_path(pid):
+    """Where the bridge of process `pid` listens. A long home folder moves it (see state.socket_file)."""
+    return state.socket_file(os.path.join(DIR, "%d.sock" % pid))
+
+
+def wanted(given):
+    """The keys of KEYS that a hello's `keys` names, in KEYS' order. Anything else names none."""
+    if not isinstance(given, list):
+        return ()
+    return tuple(key for key in KEYS if key in given)
+
+
+class Listener:
+    """The socket a bridge listens on for keys, and the entry that tells controllers where it is."""
+
+    def __init__(self, keys, client_name=None):
+        self.keys = tuple(keys)
+        self.pid = os.getpid()
+        self.path = socket_path(self.pid)
+        os.makedirs(DIR, mode=0o700, exist_ok=True)
+        try:
+            os.unlink(self.path)  # left by a process of the same number that was killed
+        except FileNotFoundError:
+            pass
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            self.sock.bind(self.path)
+            os.chmod(self.path, 0o600)
+            self.sock.setblocking(False)
+            state.write_json(_entry_path(self.pid), {
+                "pid": self.pid, "socket": self.path, "keys": list(self.keys),
+                "client": client_name if isinstance(client_name, str) else None, "at": time.time()})
+        except OSError:
+            self.close()
+            raise
+
+    def fileno(self):
+        return self.sock.fileno()
+
+    def take(self):
+        """The keys that arrived since the last look, oldest first: a list of (key, session or None)."""
+        found = []
+        while True:
+            try:
+                data = self.sock.recv(4096)
+            except OSError:  # nothing more now (BlockingIOError), or the socket is gone
+                break
+            try:
+                message = json.loads(data.decode("utf-8"))
+            except ValueError:
+                continue
+            if isinstance(message, dict) and message.get("key") in self.keys:
+                session = message.get("session")
+                found.append((message["key"], session if isinstance(session, str) and session else None))
+        return found
+
+    def close(self):
+        for path in (_entry_path(self.pid), self.path):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def _forget(path, entry):
+    """Remove the entry at `path`, and the socket it names, if that socket is in DIR or is a moved one."""
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    where = entry.get("socket") if isinstance(entry, dict) else None
+    pid = entry.get("pid") if isinstance(entry, dict) else None
+    if isinstance(where, str) and isinstance(pid, int) and where == socket_path(pid):
+        try:
+            os.unlink(where)
+        except OSError:
+            pass
+
+
+def entries(key):
+    """The entries of the bridges that answer `key`, newest first. Those of processes that are gone are removed."""
+    try:
+        names = os.listdir(DIR)
+    except OSError:
+        return []
+    found = []
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(DIR, name)
+        entry = state.read_json(path)
+        pid = entry.get("pid")
+        if not isinstance(pid, int) or isinstance(pid, bool) or not state.pid_alive(pid):
+            _forget(path, entry)
+            continue
+        keys = entry.get("keys")
+        if isinstance(keys, list) and key in keys and isinstance(entry.get("socket"), str):
+            found.append(entry)
+    found.sort(key=lambda entry: entry.get("at") if isinstance(entry.get("at"), (int, float)) else 0, reverse=True)
+    return found
+
+
+def listening(key):
+    """True when a bridge answers `key`."""
+    return bool(entries(key))
+
+
+def ask(key, session):
+    """Hand `key` to the newest bridge that answers it. True when one took it.
+
+    A bridge whose socket nobody listens on any more (its process number was taken by another
+    program) loses its entry, and the next one is tried.
+    """
+    message = json.dumps({"key": key, "session": session}).encode("utf-8")
+    for entry in entries(key):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            sock.setblocking(False)
+            sock.sendto(message, entry["socket"])
+            return True
+        except (ConnectionRefusedError, FileNotFoundError):
+            _forget(_entry_path(entry["pid"]), entry)
+        except OSError:
+            continue  # its queue is full, or something else: it is not taking keys now
+        finally:
+            sock.close()
+    return False

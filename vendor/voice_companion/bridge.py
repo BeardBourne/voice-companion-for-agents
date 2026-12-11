@@ -6,18 +6,20 @@ a user selected, hands over the sentences from there on and marks the sentence t
 being spoken. It talks JSON lines: one object per line on standard input and one on
 standard output, each flushed at once. docs/architecture.md tells the whole story.
 
-    {"cmd":"hello","client":"reader-mac","version":"0.1"}
+    {"cmd":"hello","client":"reader-mac","version":"0.1","keys":["play"]}
     {"cmd":"read","batch":1,"language":null,"rate":null,"sentences":[{"id":1,"text":"First sentence."}]}
     {"cmd":"append","batch":2,"sentences":[{"id":2,"text":"Second one."}]}
     {"cmd":"pause"}  {"cmd":"resume"}  {"cmd":"toggle"}    the voice in the reading going on
     {"cmd":"back"}  {"cmd":"forward"}       a sentence back or on, within the readings of this bridge
     {"cmd":"rate","rate":250}               a new speed (words a minute; null for the setting), at once
+    {"cmd":"pass"}                          nothing selected for the Play key: it does what it does without one
     {"cmd":"stop"}   {"cmd":"quit"}
 
     {"event":"hello","engine":"0.1.0","protocol":6,"commands":[...],"rate":204,"rates":[90,400]}
     {"event":"sentence","id":2}     the voice has started sentence 2, also after a key moved it there
     {"event":"paused"}  {"event":"resumed"}
     {"event":"rate","rate":250}     the speed of this bridge's readings from now on
+    {"event":"play"}                Play was pressed with nothing to read: read the selection, or `pass`
     {"event":"finished"}            everything handed over so far has been spoken
     {"event":"stopped","reason":"stop"|"interrupted"|"replaced"|"off"}
     {"event":"error","message":"..."}
@@ -30,6 +32,13 @@ the speed of the setting. `back` and `forward` move as the keys do, but never ou
 readings of this bridge: back at the first sentence says it again, and forward at the last
 sentence handed over goes nowhere. They and `pause`, `resume`, `toggle` and `rate` need a
 reading going on; without one they are an `error`.
+
+`keys` in a hello names the keys the front end answers when the voice has nothing to read. The
+only one is "play": with it, Play pressed while nothing plays, is paused or waits writes `play`
+instead of doing what it does otherwise, and the front end reads what the user selected with a
+`read`, or answers `pass` when nothing is selected; then Play does what it does without a reader
+(it reads the reply the last ping announced). A front end that does not answer loses that press.
+A later hello changes the keys; one without `keys` answers none. readers.py tells how it works.
 
 A `read`, with the `append`s that follow it, ends with exactly one `finished` or `stopped`.
 A new `read` while one is going on ends it: the old one gets `stopped` with the reason
@@ -57,6 +66,7 @@ from voice_companion import __version__
 from voice_companion import client
 from voice_companion import prepare
 from voice_companion import protocol
+from voice_companion import readers
 from voice_companion import say
 from voice_companion import state
 from voice_companion import voices
@@ -70,7 +80,8 @@ MAX_SENTENCES = 5000  # in one read or append
 MAX_CHARACTERS = 200000  # of text in one read or append, as many as `vc say` takes
 SWITCHED_OFF = "Voice Companion is off. Run `vc on` first."
 # The commands this bridge takes, as the hello lists them for a front end.
-COMMANDS = ("hello", "read", "append", "pause", "resume", "toggle", "back", "forward", "rate", "stop", "quit")
+COMMANDS = ("hello", "read", "append", "pause", "resume", "toggle", "back", "forward", "rate", "pass", "stop", "quit")
+PASS_SECONDS = 10.0  # how long a `pass` may come after the `play` it answers
 
 _PAUSE = re.compile(r"\[\[slnc \d+\]\]")
 _TAG = re.compile(r"^([A-Za-z]{2,3})(?:[-_]([A-Za-z]{2,4}))?$")
@@ -121,12 +132,15 @@ class _Lines:
         self.pending = b""
         self.eof = False
 
-    def wait(self, seconds):
-        """The whole lines that have arrived, waiting up to `seconds` for something to come."""
+    def wait(self, seconds, also=None):
+        """The whole lines that have arrived, waiting up to `seconds` for something to come.
+
+        `also` is something more to wait for, with a fileno(): the socket keys arrive on.
+        """
         if not self.eof:
             try:
-                ready = select.select([self.fd], [], [], seconds)[0]
-                if ready:
+                ready = select.select([self.fd] + ([also] if also is not None else []), [], [], seconds)[0]
+                if self.fd in ready:
                     chunk = os.read(self.fd, 65536)
                     if chunk:
                         self.pending += chunk
@@ -174,6 +188,8 @@ class Bridge:
         self.gone_since = None  # when the voice was first found to have left the reading, for no reason yet known
         self.stopping = False
         self.complained = False
+        self.listener = None  # where keys arrive, when the front end answers any (see readers.py)
+        self.asked = None  # (session, when) of the last `play` written, which a `pass` answers
 
     # --- what is written -------------------------------------------------
     def _error(self, message, command=None):
@@ -212,7 +228,7 @@ class Bridge:
             return False
         methods = {"hello": self.hello, "read": self.read, "append": self.append, "stop": self.stop,
                    "pause": self.pause, "resume": self.resume, "toggle": self.toggle,
-                   "back": self.back, "forward": self.forward, "rate": self.set_rate}
+                   "back": self.back, "forward": self.forward, "rate": self.set_rate, "pass": self.pass_key}
         method = methods.get(name) if isinstance(name, str) else None
         if method is None:
             self._error("unknown command: %s" % (name[:30] if isinstance(name, str) else "none"), command)
@@ -230,8 +246,44 @@ class Bridge:
 
     def hello(self, command):
         config = state.load_config()
+        self._listen(readers.wanted(command.get("keys")), command.get("client"))
         self.write({"event": "hello", "engine": __version__, "protocol": protocol.CONTROL,
                     "commands": list(COMMANDS), "rate": config.get("rate"), "rates": [state.MIN_RATE, state.MAX_RATE]})
+
+    # --- keys pressed with nothing to read (readers.py) -------------------
+    def _listen(self, keys, client_name):
+        """Answer these keys from now on, and no others: listen for them, or stop listening."""
+        if self.listener is not None and self.listener.keys == keys:
+            return
+        self.stop_listening()
+        if keys:
+            try:
+                self.listener = readers.Listener(keys, client_name)
+            except OSError as error:
+                sys.stderr.write("vc bridge: cannot listen for keys: %s\n" % error)
+
+    def stop_listening(self):
+        if self.listener is not None:
+            self.listener.close()
+            self.listener = None
+        self.asked = None
+
+    def _keys(self):
+        """Write `play` for each Play a controller handed over since the last look."""
+        for key, session in self.listener.take() if self.listener is not None else ():
+            if key == "play":
+                self.asked = (session or state.current_session(), time.monotonic())
+                self.write({"event": "play"})
+
+    def pass_key(self, command):
+        """Nothing is selected for the Play the front end was told of: Play does what it does without a reader."""
+        asked, self.asked = self.asked, None
+        if asked is None or asked[0] is None or time.monotonic() - asked[1] > PASS_SECONDS:
+            return  # nothing to answer, or too late: the press is over
+        try:
+            client.command(asked[0], "passed", key="play")
+        except (OSError, ValueError):
+            pass  # no controller: nothing would play
 
     def _sentences(self, command):
         """The (id, text) pairs of a read or an append. A problem names what is wrong."""
@@ -537,10 +589,11 @@ class Bridge:
         next_look = time.monotonic()
         while not self.stopping:
             wait = max(0.0, next_look - time.monotonic()) if self.watching() else IDLE_SECONDS
-            arrived = lines.wait(wait)
+            arrived = lines.wait(wait, self.listener)
             for raw in arrived:
                 if not self.handle(raw):
                     return
+            self._keys()
             if lines.eof:
                 return
             if arrived or time.monotonic() >= next_look:
@@ -577,4 +630,5 @@ def serve(stdin=None, stdout=None):
         bridge.close()
     except Exception:
         pass
+    bridge.stop_listening()
     return code

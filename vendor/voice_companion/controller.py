@@ -46,6 +46,7 @@ from voice_companion import languages  # noqa: E402
 from voice_companion import microphone  # noqa: E402
 from voice_companion import ownership  # noqa: E402
 from voice_companion import protocol  # noqa: E402
+from voice_companion import readers  # noqa: E402
 from voice_companion import standing  # noqa: E402
 from voice_companion import state  # noqa: E402
 from voice_companion import voices  # noqa: E402
@@ -1456,7 +1457,7 @@ class Controller:
         reading = self._active_reading()
         if reading is None:
             if not self.queue:
-                self._play_pinged()
+                self._play_idle()
             return self.status()
         if not self._active_paused():
             return self.status()
@@ -1499,7 +1500,7 @@ class Controller:
         reading = self._active_reading()
         if reading is None:
             if not self.queue:
-                self._play_pinged()
+                self._play_idle()
             return self.status()
         if self._active_paused():
             return self.resume()
@@ -2069,10 +2070,32 @@ class Controller:
         return self._start_replay(index)
 
     # --- pings and where things stand ------------------------------------
+    def _play_idle(self):
+        """Play with nothing playing, nothing paused and nothing waiting. True when something starts, or may.
+
+        A reader front end that takes the key reads what the user selected (see readers.py): it is
+        told first, and nothing else is done. It hands the key back with `passed` when nothing is
+        selected. Without one, Play reads the reply the last ping announced.
+        """
+        if not state.is_disabled() and readers.ask("play", self.session):
+            state.log("KEY play handed to a reader front end")
+            return True
+        return self._play_pinged()
+
+    def key_passed(self, key):
+        """A reader front end had nothing selected for the Play it was handed: Play does what it does without one.
+
+        Only while there is still nothing to take up: what started in the meantime is left as it is.
+        """
+        if key == "play" and self._active_reading() is None and not self.queue:
+            self._play_pinged()
+        return self.status()
+
     def _play_pinged(self):
         """Read the reply the last ping announced, whichever session it came from. True when it starts.
 
-        Play does this when nothing plays, nothing is paused and nothing waits (the plan, "Ping").
+        Play does this when nothing plays, nothing is paused and nothing waits (the plan, "Ping"), and
+        no reader front end takes the key (see _play_idle).
         The reply is read as a final reply is, but live: it belongs to the list of its own session
         (see _relist), not to this one. Play again reads it again.
         """
@@ -2512,12 +2535,14 @@ class Controller:
     def _to_hear(self, command):
         """True when a command that starts speech has something to start.
 
-        Play with nothing to take up reads the reply the last ping announced, and Next always has
-        something to say: the next sentence, or where things stand.
+        Play with nothing to take up reads the selection of a reader front end that takes the key,
+        or the reply the last ping announced, and Next always has something to say: the next
+        sentence, or where things stand.
         """
         if command in ("resume", "toggle"):
             idle = self._active_reading() is None and not self.queue
-            return bool(self._active_paused() or self.queue or (idle and self.pinged is not None))
+            return bool(self._active_paused() or self.queue
+                        or (idle and (self.pinged is not None or readers.listening("play"))))
         if command == "next":
             return True
         return bool(self.history)
@@ -2673,6 +2698,8 @@ class Controller:
             return self.resume()
         if command == "toggle":
             return self.toggle()
+        if command == "passed":
+            return self.key_passed(payload.get("key"))
         if command == "interrupt":
             return self.interrupt(payload.get("keep"), payload.get("hand_over") is True)
         if command == "end":

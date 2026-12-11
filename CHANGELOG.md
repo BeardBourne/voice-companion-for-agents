@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### The engine copy reads the five reading fixes
+
+The engine copy is the engine's version that reads five things better: a short text
+in the Latin script takes another language when two different common words of it and
+none of English's are in it ("Edita el archivo ... y ejecuta npm test." is Spanish);
+a dash with spaces beside a figure is a comma, unless it is a range, a subtraction or
+a minus; a number with two or more points says "point" in the prose (v2.4.1); a hash
+or a long id in the prose is "this"; and the engine server cuts a long Japanese or
+Chinese sentence at its full-width commas. The engine's changelog tells each.
+
 ### No gap every half second on Bluetooth headphones
 
 The owner's report: on Bluetooth headphones the Piper voice stopped for a moment

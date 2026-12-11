@@ -424,6 +424,8 @@ def _expand_counts(text):
 
 
 def _pronounce(text):
+    # First, so that a unit or a word of the table after its last part is read: 10.15.7ms, ios17.1.2.
+    text = _say_points(text)
     # A slash before a time unit is a rate: "5 MB/s", "requests/min".
     text = _RATE_RE.sub(lambda m: " per " + _PER_UNITS[m.group(1)], text)
     text = _expand_units(text)
@@ -922,17 +924,41 @@ def _gap(left, right, written):
 # ./ or ../, or ends in a slash, or ends in a file name. Words with a slash stay as they are:
 # and/or, TCP/IP, km/h, 24/7, input/output. Only ASCII belongs to either, so that Japanese
 # or Chinese text right after it is not taken along.
+#
+# So is a hash or a long id: a token that stands alone (no letter, figure, "_", "-" or "/"
+# touches it, and no point that joins it to a word) and has one of three shapes. Seven or more
+# hex characters that change between a letter and a figure at least twice: a1b289a, a digest.
+# Once is a word joined to a number, which the rulebook reads (ed25519, like python3), and
+# letters or figures alone are a word or a number (deadbeef, 20261212). A UUID: hex groups of
+# 8, 4, 4, 4 and 12 joined by hyphens. Twenty or more letters, figures, "_" and "-" that change
+# between a letter and a figure at least four times: the id of a call or a key.
 _BARE_RE = re.compile(
     r"(?P<address><?(?:(?<![\w+.-])[a-z][\w+.-]*://|(?<![\w.-])www\.)[^\s<>\u0080-\U0010ffff]+>?)"
-    r"|(?P<slashed>(?<![\w/.~@<>$+-])[\w.@~+$-]*(?:/[\w.@~+$-]*)+)",
+    r"|(?P<slashed>(?<![\w/.~@<>$+-])[\w.@~+$-]*(?:/[\w.@~+$-]*)+)"
+    r"|(?P<token>(?<![\w/-])(?<!\w\.)[\w-]{7,}(?![\w/-]|\.\w))",
     re.A | re.I,
 )
 _PATH_SHAPE = re.compile(r"^(?:~|\.{1,2})?/[\w.@~+$-]|/[^/]*\.[a-z]\w*$", re.A | re.I)
+_HEX_RE = re.compile(r"[0-9a-f]+", re.A | re.I)
+_UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.A | re.I)
+_LETTER_FIGURE_RE = re.compile(r"(?<=[a-z])(?=[0-9])|(?<=[0-9])(?=[a-z])", re.A | re.I)  # a change between them
+
+
+def _is_id(token):
+    """True for a hash or a long id (see above), which is left out like an address."""
+    if _UUID_RE.fullmatch(token):
+        return True
+    changes = len(_LETTER_FIGURE_RE.findall(token))
+    if _HEX_RE.fullmatch(token):
+        return changes >= 2
+    return len(token) >= 20 and changes >= 4
 
 
 def _replace_bare(text):
-    """Leave out each web address and each path in the prose; words with a slash stay."""
+    """Leave out each web address, each path, each hash and each long id in the prose; words with a slash stay."""
     def repl(match):
+        if match.group("token") is not None:
+            return _mark(_OMIT) if _is_id(match.group("token")) else match.group(0)
         body = match.group(0).strip("<>")
         said = body.rstrip(".,;:!?)]}'\"")  # what ends a sentence or an aside is not part of it
         if match.group("slashed") is not None:
@@ -1251,17 +1277,48 @@ def add_pauses(text, stop=".", ends=".!?"):
 # a mark where the text means a pause: the British Siri voice (en-GB-C) says "semicolon" in
 # "It only asks; it never moves it." and "colon" in "He asks: why?", and each costs a second
 # more than a comma does. It takes next to no pause at a hyphen with spaces around it. So no
-# voice is handed a semicolon, a colon or a dash between two words. A mark with no space after
-# it (a;b, 12:30, 16:9), the full-width ones and the semicolon that ends a character reference
-# (&copy;) are left alone. A colon with nothing but a pause or the end after it is a comma too:
-# the voice says "colon" there as well. A dash with a figure beside it (3 - 5) is left alone
-# too. A semicolon that ends the text is its stop.
+# voice is handed a semicolon, a colon or a dash with spaces around it between two parts of a
+# sentence. A mark with no space after it (a;b, 12:30, 16:9), the full-width ones and the
+# semicolon that ends a character reference (&copy;) are left alone. A colon with nothing but a
+# pause or the end after it is a comma too: the voice says "colon" there as well. A semicolon
+# that ends the text is its stop.
+#
+# A dash (-, --, an en dash, an em dash) stays where a figure follows it and either a figure
+# stands before it (3 - 5, $20 - $5: a range or a subtraction) or it is a single hyphen (n - 1
+# may be a minus, and a sign is never changed). The figure may be anywhere in the word next to
+# the dash. After "this" and its pause the comma comes before the pause, as it does where the
+# comma is written. A dash that opens a line or follows a stop parts nothing and is left alone,
+# also where a closing quote or bracket stands after the stop: a quote and its source,
+# "Great value." \u2014 Dana. A comma there would follow the stop.
+_ENDS_OR_PAUSES = re.escape(_AFTER_COMMA) + "\u2026"  # marks after which, or before which, a dash parts nothing
+_STOP_CLOSED_RE = re.compile("[.!?\u2026\u3002\uff01\uff1f][\"'\u201d\u2019\u00bb)\u300d\u300f\uff09]+$")
 _CLAUSE_RE = re.compile(
     r"(?P<reference>&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]+);)"
     r"|(?<![ \t])[ \t]*(?P<semicolon>;)(?=\s|$)"
     r"|(?<![ \t])[ \t]*(?P<colon>:)(?=\s*(?:$|\[\[slnc |" + _ANCHOR_RE.pattern + r")|\s+(?!\[\[slnc |" + _ANCHOR_RE.pattern + r")\S)"
-    r"|(?P<dash>(?<=[^\W\d_])[ \t]+(?:-{1,2}|[\u2013\u2014])[ \t]+(?=[^\W\d_]))"
+    r"|(?<=[^\s\]" + _ENDS_OR_PAUSES + r"])(?P<pause>[ \t]+\[\[slnc \d+\]\])?"
+    r"[ \t]+(?P<dash>-{1,2}|[\u2013\u2014])[ \t]+(?=[^\s\[" + _ENDS_OR_PAUSES + r"])"
 )
+_FIGURE_RE = re.compile(r"\d")
+_WORD_AFTER_RE = re.compile(r"[^\s\[\]]*")
+
+
+def _word_before(text, end):
+    """The word that ends at `end`, back to the white space or the pause before it."""
+    start = end
+    while start > 0 and not text[start - 1].isspace() and text[start - 1] != "]":
+        start -= 1
+    return text[start:end]
+
+
+def _dash_stays(match):
+    """True for a dash that parts nothing, or is a range, a subtraction or a minus: see above."""
+    text = match.string
+    if _STOP_CLOSED_RE.search(text[max(0, match.start() - 8):match.start()]):
+        return True
+    if not _FIGURE_RE.search(_WORD_AFTER_RE.match(text, match.end()).group(0)):
+        return False
+    return match.group("dash") == "-" or bool(_FIGURE_RE.search(_word_before(text, match.start())))
 
 
 # What may follow a colon. Only pauses before a block: the colon ends the sentence that introduced
@@ -1282,7 +1339,9 @@ def _clause_marks(text, stop="."):
         if match.group("reference"):
             return match.group("reference")
         if match.group("dash"):
-            return ", "
+            if _dash_stays(match):
+                return match.group(0)
+            return "," + (match.group("pause") or "") + " "
         if match.group("colon"):
             ahead = text[match.end():]
             if _BLOCK_AHEAD_RE.match(ahead):
@@ -1528,20 +1587,22 @@ def _ranges_other(text, word):
 _POINTED_RE = re.compile(r"(?<![0-9０-９.．])[0-9０-９]+(?:[.．][0-9０-９]+)+(?![0-9０-９]|[.．][0-9０-９])")
 
 
-def _decimals_other(text):
+def _decimals_other(text, word, narrow):
     """Points between figures: one is a decimal, more make a version or an address.
 
-    Both voices read a decimal well when its point is the narrow one: 3.14 is
-    さんてんいちよん. So the wide point of ３２．３度 is made narrow and nothing
-    else is touched. Written as 点, the figures after it are read as a whole
-    number (さんてんじゅうよん). A version or an address has no decimal:
-    v2.4.1 is v2点4点1, each part a number of its own.
+    Both Japanese voices read a decimal well when its point is the narrow one:
+    3.14 is さんてんいちよん. So where `narrow` is True the wide point of
+    ３２．３度 is made narrow, and nothing else is touched. Written as 点, the
+    figures after it are read as a whole number (さんてんじゅうよん). A version
+    or an address has no decimal: v2.4.1 is v2点4点1, each part a number of its
+    own. `word` is the pack's word for a point: 点 in Japanese and Chinese, 點 in
+    Traditional Chinese.
     """
     def repl(match):
         number = match.group(0)
         if len(re.findall("[.．]", number)) == 1:
-            return number.replace("．", ".")
-        return re.sub("[.．]", "点", number)
+            return number.replace("．", ".") if narrow else number
+        return re.sub("[.．]", word, number)
 
     return _POINTED_RE.sub(repl, text)
 
@@ -1597,7 +1658,9 @@ def _render_other(text, language):
         text = re.sub("(?:%s)\\s*" % pattern, words, text)
     if pack["range"]:
         text = _ranges_other(text, pack["range"])
-        text = _decimals_other(text)
+    if pack["point"]:
+        # The wide point of a decimal was measured on the Japanese voices only.
+        text = _decimals_other(text, pack["point"], narrow=base == "ja")
     text = re.sub("・{2,}", "…", text)  # Siri says the dots of "・・・", Kyoko skips them
     text = _decorations(text, pack["comma"])
     if base in ("ja", "zh"):
@@ -1892,7 +1955,17 @@ _NUMBER = r"\d+(?:[.,]\d+)*"
 _TOKEN = r"(?:%s(?:%s)?|[+-]?[$\u20ac\u00a3\u00a5\uffe5]?%s(?:%%|%s)?)" % (_WORD, _NUMBER, _NUMBER, _WORD)
 _PLAIN_RE = re.compile(_TOKEN + r"(?:(?: +|[_-])" + _TOKEN + r")*")
 _CAPITAL_JOIN = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-_DOTTED = re.compile(r"([^\W\d_]?)(\d+(?:\.\d+){2,})")
+# A number with two or more points is no decimal: a version, an address, a section. It says
+# "point" between its parts, in code marks and in the prose, and a letter right before it is
+# set apart: v2.4.1 is "v 2 point 4 point 1". A stop after it stays a stop, and a decimal
+# (3.14) is left to the voice.
+_DOTTED = re.compile(r"([^\W\d_]?)(?<!\d)(\d+(?:\.\d+){2,})")  # from where a run of figures starts, so a long one is read once
+
+
+def _say_points(text):
+    """Say "point" between the parts of each number with two or more points: 2 point 1 point 330."""
+    return _DOTTED.sub(
+        lambda match: (match.group(1) + " " if match.group(1) else "") + match.group(2).replace(".", " point "), text)
 
 
 def _pack_words(text, pack):
@@ -1913,9 +1986,7 @@ def _say_code(code, named=True, pack=None):
     value = _CAPITAL_JOIN.sub(" ", value.replace("_", " "))
     if pack is not None:
         return _pack_words(value, pack)
-    # A number with two or more points says "point" between its parts: 2 point 1 point 330.
-    return _DOTTED.sub(
-        lambda match: (match.group(1) + " " if match.group(1) else "") + match.group(2).replace(".", " point "), value)
+    return _say_points(value)
 
 
 # What the renderer says itself in English: the `rulebook.` lines of the word list

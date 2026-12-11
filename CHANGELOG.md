@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### The engine copy follows the Mac's default output in the middle of a reading
+
+The engine copy now checks the Mac's default sound output between two pieces of a
+reading, and moves when it has changed, reading the device list again at once so a
+headset that has just appeared is known. Headphones turned on after a reading began
+are heard from the next sentence instead of at the end of the reading, and nothing
+moves while the default stays.
+
 ### The engine copy reads the five reading fixes
 
 The engine copy is the engine's version that reads five things better: a short text

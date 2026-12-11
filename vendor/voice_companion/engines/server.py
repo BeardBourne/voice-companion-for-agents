@@ -34,6 +34,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from voice_companion import __version__  # noqa: E402
 from voice_companion import engines  # noqa: E402
+from voice_companion import microphone  # noqa: E402
 from voice_companion import protocol  # noqa: E402
 from voice_companion import state  # noqa: E402
 
@@ -290,6 +291,9 @@ class _NullPlayer:
     def finish(self, stopped=None):
         return True
 
+    def moved(self):
+        return False  # it plays nowhere, so nowhere can change
+
     def abort(self):
         pass
 
@@ -300,7 +304,7 @@ class _NullPlayer:
 class NullSink:
     """For tests and for a machine without a sound device."""
 
-    def open(self, sample_rate):
+    def open(self, sample_rate, refresh=False):
         return _NullPlayer(sample_rate)
 
 
@@ -323,6 +327,24 @@ def _stream_settings(sample_rate, platform=sys.platform):
     if platform == "darwin":
         return 0, MAC_LATENCY_SECONDS
     return int(sample_rate * 0.5), None
+
+
+_core_audio = None  # the CoreAudio reader, made once when the Mac's output must be known
+
+
+def _default_output_uid():
+    """The UID of the Mac's default sound output, or None elsewhere or when it cannot be read.
+
+    A UID names the hardware, so it stays the same when the default moves away
+    and back, and differs when the user picks another output.
+    """
+    global _core_audio
+    if sys.platform != "darwin":
+        return None
+    if _core_audio is None:
+        _core_audio = microphone.CoreAudioReader()
+    device = _core_audio.default_output()
+    return _core_audio.device_uid(device) if device else None
 
 
 class _DevicePlayer:
@@ -366,11 +388,23 @@ class _DevicePlayer:
         else:
             # PortAudio counts it: the ring, the device's buffer and its latency.
             self.ahead = float(self.stream.latency)
+        # The output this stream plays to, as the user's default when it opened.
+        self.device = _default_output_uid()
         self.writer = threading.Thread(target=self._feed, name="vc-audio-feed", daemon=True)
         self.writer.start()
 
     def begin(self):
         pass  # the stream never stopped
+
+    def moved(self):
+        """True once the Mac's default output is no longer the one this stream plays to.
+
+        The way to a device that was connected after the sound started playing:
+        PortAudio keeps the device it opened. The server replaces this player
+        between two pieces of a reading, and the new one follows the default.
+        """
+        now = _default_output_uid()
+        return bool(now and self.device and now != self.device)
 
     def _feed(self):
         """Hand queued sound to PortAudio; it plays from its own code in the background."""
@@ -497,8 +531,9 @@ class _DevicePlayer:
 class DeviceSink:
     """The default sound output, through PortAudio, opened anew for every
     request. PortAudio remembers the devices it found when it started, so the
-    list is read again now and then, while nothing plays: that is what lets
-    the voice follow the user to another output."""
+    list is read again now and then, while nothing plays, and at once when a
+    player found the default moved: that is what lets the voice follow the
+    user to another output, a headset turned on in the middle of a reading."""
 
     def __init__(self):
         import sounddevice
@@ -519,9 +554,11 @@ class DeviceSink:
         with self.guard:
             self.playing -= 1
 
-    def open(self, sample_rate):
+    def open(self, sample_rate, refresh=False):
         with self.guard:
-            if self.playing == 0 and time.time() - self.refreshed > DEVICE_REFRESH_SECONDS:
+            # `refresh` says a player found the default output moved, so a new
+            # device may have arrived since the list was last read.
+            if self.playing == 0 and (refresh or time.time() - self.refreshed > DEVICE_REFRESH_SECONDS):
                 self._refresh()
             self.playing += 1
         try:
@@ -587,6 +624,9 @@ class _PipePlayer:
         frames = int(self.sample_rate * milliseconds / 1000.0)
         return self.write(b"\x00" * (frames * BYTES_PER_SAMPLE), stopped)
 
+    def moved(self):
+        return False  # one process plays one request; the next one opens the default
+
     def finish(self, stopped=None):
         try:
             self.proc.stdin.close()
@@ -621,7 +661,7 @@ class _PipePlayer:
 class PipeSink:
     """Sound output through PipeWire or PulseAudio, without PortAudio."""
 
-    def open(self, sample_rate):
+    def open(self, sample_rate, refresh=False):
         tool = _pipe_tool()
         if not tool:
             raise RuntimeError("no sound player found; install paplay (PulseAudio) or pw-play (PipeWire)")
@@ -889,14 +929,18 @@ class Server:
         """The sound output for this request, kept from one sentence to the next.
 
         A device opened and closed for every sentence ticks between them, so a
-        reading keeps one. An output of another rate is closed and replaced.
+        reading keeps one. An output of another rate is closed and replaced,
+        and so is one the user has just moved the default away from: a headset
+        turned on in the middle of a reading is heard from the next piece. The
+        list of devices is read again for the new output.
         """
         with self.player_lock:
-            if self.player is not None and (self.player_rate != rate
+            moved = self.player is not None and self.player.moved()
+            if self.player is not None and (self.player_rate != rate or moved
                                             or not getattr(self.player, "reusable", True)):
                 self._drop_player_locked()
             if self.player is None:
-                self.player = self.sink.open(rate)
+                self.player = self.sink.open(rate, refresh=moved)
                 self.player_rate = rate
             self.player.begin()
             return self.player
@@ -928,7 +972,9 @@ class Server:
                         if sound is None:
                             finished = False
                         else:
-                            if player is None:
+                            if player is None or player.moved():
+                                # A default the user has just changed is followed
+                                # between two pieces, so no word is cut in half.
                                 player = self._player(self.backend.sample_rate)
                             finished = player.write(faded(scaled(sound, volume), self.player_rate or 22050),
                                                     stopped)

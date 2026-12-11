@@ -209,6 +209,18 @@ class CoreAudioReader:
         self._foundation.CFRelease(reference)
         return buffer.value.decode("utf-8", "replace")
 
+    def default_output(self):
+        """The Mac's default sound output: its device number, or None when that cannot be read."""
+        if not self._load():
+            return None
+        return self._number(SYSTEM_OBJECT, "dOut")
+
+    def device_uid(self, device):
+        """An audio device's UID, the same while it is the same hardware, or None when unread."""
+        if not self._load() or not device:
+            return None
+        return self._text(device, "uid ")
+
     def cpu_seconds(self, pid):
         """CPU seconds a process of this user has used so far, or None when that cannot be read."""
         if not self._load():

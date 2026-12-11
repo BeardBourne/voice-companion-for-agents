@@ -313,8 +313,11 @@ class CliTest(unittest.TestCase):
                 proc.kill()
                 proc.communicate()
         self.assertEqual((proc.returncode, err), (0, b""))
-        self.assertEqual(json.loads(out.decode("utf-8")),
+        hello = json.loads(out.decode("utf-8"))
+        # the engine's own tests check what else the hello lists (its commands and speeds)
+        self.assertEqual({key: hello.get(key) for key in ("event", "engine", "protocol")},
                          {"event": "hello", "engine": pinned["version"], "protocol": pinned["protocol"]})
+        self.assertIn("read", hello.get("commands", []))
         self.assertEqual(out.count(b"\n"), 1)
         control = os.path.join(self.home, "control")
         self.assertEqual([name for name in os.listdir(control) if name.endswith(".sock")]

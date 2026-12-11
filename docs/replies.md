@@ -269,7 +269,9 @@ after its sentence. A session that finishes again before its ping is said is
 announced once, with its newest reply. Past
 three, the rest are one line ("Two more sessions finished."). Play, with
 nothing playing, reads the reply the last ping announced, whichever session it
-came from, and keeps it out of your list; the other keys stay with yours. When the
+came from, and keeps it out of your list; the other keys stay with yours. A
+reader app that takes the Play key through the engine's bridge is asked first,
+and reads the selection when there is one. When the
 voice comes to a session, its list becomes its last ten replies, read from its
 transcript and not played, so the keys go through that session's own replies.
 

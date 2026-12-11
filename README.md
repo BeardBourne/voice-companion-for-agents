@@ -343,7 +343,8 @@ sessions finished."). A message you send stops what is
 being read, but the line of something that still waits in another session is
 said, by the session you typed in. Play, with nothing playing,
 reads the reply the last ping announced, from whichever session it came from, without
-adding it to this session's list. When the voice comes to a session, its list
+adding it to this session's list. (A reader app that takes the Play key, through the
+engine's bridge, is asked first: with text selected, Play reads the selection.) When the voice comes to a session, its list
 becomes that session's last ten replies, read from its transcript, so Previous and
 Next go through its own replies, those it finished while you were elsewhere too.
 

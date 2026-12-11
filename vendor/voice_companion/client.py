@@ -225,9 +225,11 @@ def enqueue(session_id, text, reading_id, voice, rate, kind="final", language="e
 
     A ping may carry `reply`, the reply it announces: {"reading_id", "text",
     "segments" (optional), "language" (optional)}, prepared as a final reply is. Once
-    the ping has been said, Play with nothing playing reads it. A ping may name the
-    session it speaks for in `sender`: a newer ping of that session takes the place of
-    the one that waits, and the answer says `replaced`.
+    the ping has been said, Play with nothing playing reads it. A line may name the
+    session it speaks for in `sender`. When that is not the session of the controller
+    that says it, the line is read in the voice chosen for other sessions
+    (`others_voice`), and so is the reply its ping announces. A newer ping of that session
+    takes the place of the one that waits, and the answer says `replaced`.
 
     A final reply may name in `continues` the reading whose text it goes on with, as the
     reader bridge does for its next batch. A replay of that reading then does not give way

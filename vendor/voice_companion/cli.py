@@ -31,6 +31,9 @@ BOOL_SETTINGS = {
     "now_playing_title": "macOS Now Playing shows the first sentence being read",
 }
 VOICE_LANGUAGES = ("en", "ja", "zh", "zh-Hant", "ko", "es", "fr", "de", "pt", "it")
+# `vc voice others NAME` chooses the voice of other sessions, kept as the setting OTHERS_VOICE.
+OTHERS = "others"
+OTHERS_VOICE = "others_voice"
 # How a command is written where its words are read: `vc` in a terminal. A front end that runs a command inside
 # an agent's session, where the user types `/vc`, sets this first, so that the help and every line that names a
 # command say what to type there.
@@ -56,6 +59,7 @@ COMMAND_HELP = (
     ("play | pause | stop", "pause and play what is read; stop ends it and drops what waits"),
     ("previous | next", "what the keys do: once a sentence, twice quickly a reading"),
     ("voice [NAME]", "the voice: with a name, use it; without one, the voice each language gets"),
+    ("voice others [NAME]", "the voice of other sessions' pings and lines; auto is the same voice"),
     ("speed [NUMBER]", "how fast it speaks, in words a minute"),
     ("say [TEXT]", "read any text aloud; --clipboard, --selection, --now, or pipe it in"),
     ("test", "speak one test sentence"),
@@ -254,6 +258,12 @@ def print_voice_ladder():
     print("Choose one with `%s`. `%s` lists the voices of a language, and `%s` goes back to the best one. "
           "For one language alone: `%s`." % (as_typed("voice NAME"), as_typed("voice en"), as_typed("voice auto"),
                                               as_typed("config voice.ja NAME")))
+    others = config.get(OTHERS_VOICE) or voices.AUTO
+    if others == voices.AUTO:
+        print("Other sessions speak in the same voice; `%s` gives them one of their own." % as_typed("voice others NAME"))
+    else:
+        print("Other sessions speak in %s; `%s` gives them the same voice again."
+              % (voices.label(others), as_typed("voice others auto")))
     for name, engine in sorted(engines.ENGINES.items()):
         if name == "fake":
             continue
@@ -352,21 +362,59 @@ def voice_command(args):
 
     A name that is no voice is taken as a filter: a language, a part of a name or an engine's name
     lists the voices it matches, so that the list is one command away from the choice.
+    `vc voice others` is the voice of other sessions (see others_voice_command).
     """
     name = " ".join(args.name).strip()
     if not name:
         return print_voices()
+    first, _space, rest = name.partition(" ")
+    if first.lower() == OTHERS:
+        return others_voice_command(rest.strip())
     ok, problem = voices.check_voice(name)
     if ok:
         vc_state.save_config({"voice": name})
         print("The voice is now %s." % voices.label(name))
         return 0
+    return _no_voice_named(name, problem, "voice NAME")
+
+
+def others_voice_command(name):
+    """`vc voice others` says the voice of other sessions. `vc voice others NAME` uses that voice for them.
+
+    When the voice follows the user from session to session, every other session speaks through it:
+    its pings, the line of what waits there, and the reply Play reads after a ping. Those lines are
+    read by this voice, so that the user hears they come from elsewhere; `auto` gives them the voice
+    of all again. Any voice can be named, of `say`, Siri or an engine. It reads the lines of its own
+    language: a line in another language is read as it would be without it.
+    """
+    if not name:
+        chosen = vc_state.load_config().get(OTHERS_VOICE) or voices.AUTO
+        if chosen == voices.AUTO:
+            print("Other sessions speak in the same voice. `%s` gives them a voice of their own."
+                  % as_typed("voice others NAME"))
+        else:
+            print("Other sessions speak in %s. `%s` gives them the same voice again."
+                  % (voices.label(chosen), as_typed("voice others auto")))
+        return 0
+    ok, problem = voices.check_voice(name)
+    if ok:
+        vc_state.save_config({OTHERS_VOICE: name})
+        if name == voices.AUTO:
+            print("Other sessions speak in the same voice again.")
+        else:
+            print("Other sessions now speak in %s." % voices.label(name))
+        return 0
+    return _no_voice_named(name, problem, "voice others NAME")
+
+
+def _no_voice_named(name, problem, typed):
+    """Say that no voice is named `name`: list the voices it matches as a filter, or say why none can be used."""
     lines, found = _voice_lines(name.lower())
     if found:
         print("No voice is named %s. These voices match it:" % name)
         for line in lines:
             print(line)
-        print("Use one of these names with `%s`." % as_typed("voice NAME"))
+        print("Use one of these names with `%s`." % as_typed(typed))
         return 0
     print(_voice_problem(problem))
     return 1
@@ -397,6 +445,7 @@ def print_config(profile):
     print(f"rate={config.get('rate')}")
     for language, chosen in sorted((config.get("voices") or {}).items()):
         print(f"voice.{language}={chosen}")
+    print(f"{OTHERS_VOICE}={config.get(OTHERS_VOICE) or voices.AUTO}")
     for key in BOOL_SETTINGS:
         print(f"{key}={'on' if config.get(key) else 'off'}")
     for key, (_default, kind, _what) in profile.settings.items():
@@ -487,13 +536,13 @@ def set_config(args, profile):
         vc_state.save_config({"voices": chosen})
         print(f"voice.{language}={value or voices.AUTO}")
         return 0
-    elif key == "voice":
+    elif key in ("voice", OTHERS_VOICE):
         if args.value is None:
-            print(f"voice={config[key]}")
+            print(f"{key}={config[key]}")
             return 0
         value = args.value.strip()
         if not value:
-            print("voice cannot be empty.")
+            print(f"{key} cannot be empty.")
             return 1
         ok, problem = voices.check_voice(value)
         if not ok:
@@ -509,7 +558,8 @@ def set_config(args, profile):
             return 1
         value = word in ON_WORDS
     else:
-        names = ", ".join(sorted(k.replace("_", "-") for k in list(BOOL_SETTINGS) + list(profile.settings) + ["voice", "rate"]))
+        names = ", ".join(sorted(k.replace("_", "-") for k in list(BOOL_SETTINGS) + list(profile.settings)
+                                 + ["voice", OTHERS_VOICE, "rate"]))
         print(f"Unknown setting {args.key!r}. Settings: {names}.")
         return 1
     saved = vc_state.save_config({key: value})
@@ -697,6 +747,12 @@ def doctor(args, profile):
     ok, problem = voices.check_voice(config.get("voice"))
     line(ok, "voice: %s" % voices.label(config.get("voice")),
          _spelled(problem) + " Set another with `%s`." % as_typed("voice"))
+    others = config.get(OTHERS_VOICE) or voices.AUTO
+    if others != voices.AUTO:
+        ok, problem = voices.check_voice(others)
+        line(ok, "voice of other sessions: %s" % voices.label(others),
+             _spelled(problem) + " Set another with `%s`, or `%s`." % (as_typed("voice others NAME"),
+                                                                       as_typed("voice others auto")))
     try:
         vc_state.ensure_dirs()
         writable = os.access(vc_state.VC_HOME, os.W_OK)
@@ -716,8 +772,8 @@ def doctor(args, profile):
     for name, engine in sorted(engines.ENGINES.items()):
         if name == "fake":
             continue
-        wanted = [value for value in [config.get("voice")] + list((config.get("voices") or {}).values())
-                  if engines.split(value)[0] == name]
+        wanted = [value for value in [config.get("voice"), config.get(OTHERS_VOICE)]
+                  + list((config.get("voices") or {}).values()) if engines.split(value)[0] == name]
         if engines.installed(name):
             state_word = "running" if engines.running(name) else "starts with the next reading"
             print("info     %s engine: installed, %s" % (engine["title"], state_word))

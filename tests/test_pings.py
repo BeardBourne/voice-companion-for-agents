@@ -562,6 +562,25 @@ class ElsewhereTest(HookCase):
         self.stop("two", "Done.")
         self.assertEqual(self.owner.readings()[0]["sender"], "two")
 
+    def test_the_line_of_what_waits_in_another_session_names_it_too(self):
+        # The owner's controller reads a line of another session in the voice of other sessions (`vc voice others`).
+        self.hook(PROMPT_HOOK, {"hook_event_name": "PermissionRequest", "session_id": "two", "cwd": "/work/beta",
+                                "tool_name": "Bash", "tool_input": {"command": "make test",
+                                                                    "description": "Run the tests"}})
+        sent = self.owner.readings()[0]
+        self.assertEqual((sent["kind"], sent["sender"]), (kinds.PROMPT, "two"))
+
+    def test_a_line_handed_over_keeps_the_session_it_speaks_for(self):
+        # The voice moved here: a line the controller it left hands over is said here, still as the other session's.
+        self.call("from vc_agents.claude_code import sessions\n"
+                  "sessions._take_over('one', {'reading_id': 'p1', 'text': 'Beta waits for you.', 'kind': 'prompt',"
+                  " 'language': 'en', 'voice': 'Samantha (English (US))', 'rate': 200, 'sender': 'two'}, {})\n"
+                  "sessions._take_over('one', {'reading_id': 'p2', 'text': 'Gamma waits for you.', 'kind': 'prompt',"
+                  " 'language': 'en', 'voice': 'Samantha (English (US))', 'rate': 200}, {})\n")
+        first, second = self.owner.readings(2)
+        self.assertEqual((first["reading_id"], first["kind"], first["sender"]), ("p1", "prompt", "two"))
+        self.assertNotIn("sender", second)  # a line that named no session names none here either
+
     def test_nothing_is_handed_over_while_the_voice_is_off_and_the_record_is_still_written(self):
         open(os.path.join(self.home, "disabled"), "w").close()
         self.stop("two", "Done.")

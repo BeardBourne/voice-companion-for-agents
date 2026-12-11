@@ -393,8 +393,9 @@ def follow(session_id, config):
 def _take_over(session_id, line, config):
     """Say a line that a controller the voice left handed over (see follow), in this session's controller.
 
-    It keeps its id, its voice and its speed: one line is one reading, wherever it is said.
-    Never fails.
+    It keeps its id, its voice and its speed: one line is one reading, wherever it is said. It
+    keeps the session it speaks for too, so that the line of another session is still read in
+    the voice of other sessions there, and a line of this session no longer is. Never fails.
     """
     text, reading_id = line.get("text"), line.get("reading_id")
     if not isinstance(text, str) or not text.strip() or not isinstance(reading_id, str) or not reading_id:
@@ -402,11 +403,12 @@ def _take_over(session_id, line, config):
     from voice_companion import client
     from voice_companion import voices
     from vc_agents import kinds
+    sender = line.get("sender")
     try:
         client.enqueue(session_id, text, reading_id, line.get("voice") or config.get("voice") or voices.AUTO,
                        line.get("rate") or config.get("rate") or vc_state.DEFAULT_CONFIG["rate"],
                        kind=line.get("kind") or kinds.PROMPT, language=line.get("language") or "en",
-                       reply=line.get("reply"))
+                       reply=line.get("reply"), sender=sender if isinstance(sender, str) and sender else None)
     except Exception:
         pass  # the line is lost, as every hushed line was before: the session's record still says what waits
 
@@ -778,8 +780,10 @@ def deliver(owner, text, reading_id, kind, config, language="en", reply=None, se
 
     Every line goes through the owner's voice, so nothing talks over anything else (see
     voice_for). Nothing is spoken directly when no controller can be reached: a ping is not
-    worth two voices at once. A ping names the session it speaks for in `sender`, so that a
-    newer one of that session takes the place of the one that still waits.
+    worth two voices at once. A line names the session it speaks for in `sender`: a newer ping
+    of that session takes the place of the one that still waits, and the controller reads the
+    line of another session in the voice chosen for other sessions (the setting
+    `others_voice`, `vc voice others NAME`), so that the user hears it comes from elsewhere.
     """
     if not text.strip() or vc_state.is_disabled():
         return False
@@ -811,7 +815,8 @@ def say_elsewhere(session_id, cwd, transcript_path, line, seed, config):
     language, voice_language = reply_hook._languages(said, config)
     text = reply_hook.prepare_text(said, language, voice_language, config)
     digest = hashlib.sha1("\0".join((str(session_id), str(seed), line)).encode("utf-8", "replace")).hexdigest()
-    return deliver(voice_for(session_id), text, "prompt-" + digest[:16], kinds.PROMPT, config, voice_language)
+    return deliver(voice_for(session_id), text, "prompt-" + digest[:16], kinds.PROMPT, config, voice_language,
+                   sender=session_id)
 
 
 def say_failed(session_id, said_name, seed, config):

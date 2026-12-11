@@ -34,6 +34,9 @@ MAX_LOG_BYTES = 256 * 1024
 MIN_RATE, MAX_RATE = 90, 400
 DEFAULT_CONFIG = {
     "voice": "auto",
+    # The voice of the lines of other sessions: their pings, what waits in them, and the replies
+    # Play reads after a ping. "auto" is the voice every other line has.
+    "others_voice": "auto",
     "rate": 204,
     "media_keys": True,
     "languages": True,
@@ -396,9 +399,10 @@ def _checked(data):
         result["rate"] = min(MAX_RATE, max(MIN_RATE, rate))
     except (TypeError, ValueError, OverflowError):  # 1e999 is a number to JSON
         result["rate"] = DEFAULT_CONFIG["rate"]
-    voice = data.get("voice")
-    if isinstance(voice, str) and voice.strip():
-        result["voice"] = voice.strip()
+    for key in ("voice", "others_voice"):
+        voice = data.get(key)
+        if isinstance(voice, str) and voice.strip():
+            result[key] = voice.strip()
     per_language = data.get("voices")
     result["voices"] = (
         {str(k): v.strip() for k, v in per_language.items() if isinstance(v, str) and v.strip()}

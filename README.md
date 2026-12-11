@@ -270,6 +270,7 @@ words it does not take, gets one line that points to `/vc help`.
 | `/vc play`, `/vc pause`, `/vc stop` | Control the current reading; `stop` ends it and drops what waits, as a double press of the play/pause key does. While the voice is off, these and the two below say so |
 | `/vc previous`, `/vc next` | What the keys below do, for a key of your own |
 | `/vc voice [NAME]` | Use a voice; without a name, the voice each language gets |
+| `/vc voice others [NAME]` | A voice of their own for other sessions' pings and lines; `auto` gives them the same voice |
 | `/vc speed [NUMBER]` | How fast it speaks, in words a minute |
 | `/vc say TEXT` | Read any text aloud |
 | `/vc test` | Speak one test sentence |
@@ -345,6 +346,20 @@ reads the reply the last ping announced, from whichever session it came from, wi
 adding it to this session's list. When the voice comes to a session, its list
 becomes that session's last ten replies, read from its transcript, so Previous and
 Next go through its own replies, those it finished while you were elsewhere too.
+
+Other sessions can speak in a voice of their own, so you hear at once that a line
+comes from elsewhere:
+
+```text
+/vc voice others piper:en_US-lessac-medium
+/vc voice others auto
+```
+
+Their pings, the lines of what waits there and the reply Play reads after a ping
+then have that voice; the session you are in keeps yours. Any voice will do: one of
+your Mac's, a Siri voice, or a Piper, Kokoro or eSpeak voice (`/vc voice en` lists
+them). It reads the lines of its own language; a line in another language keeps
+the voice it would have had. `auto`, the default, gives every session the same voice.
 
 `/vc doctor` lists the sessions and marks the one that has the voice. The voice is
 released when its session ends, `/clear` and `/resume` keep it in the same window,
@@ -478,6 +493,7 @@ a rare need, such as turning the media keys off.
 | `decline-words` | cancel, no, never mind | The replies that drop it at once, or say no, the same way |
 | `voice` | auto | A voice name, an identifier or an engine voice such as `kokoro:bf_emma`, or `auto` |
 | `voice.LANG` | auto | A voice for one language, for example `voice.ja` |
+| `others-voice` | auto | The voice of other sessions' pings and lines, as `/vc voice others` sets it; `auto` is the same voice |
 | `rate` | 204 | Words per minute, 90 to 400 |
 | `languages` | on | Read each reply with a voice of its own language |
 | `media-keys` | on | The media keys control playback |

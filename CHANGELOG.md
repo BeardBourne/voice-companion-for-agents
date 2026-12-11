@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Other sessions can speak in a voice of their own
+
+The owner's request: one voice for the session you are in, another for every
+other session, with every engine. `/vc voice others NAME` sets it; the pings of
+other sessions, the lines of what waits there, and the reply Play reads after a
+ping then have that voice, and `/vc voice others auto` gives them the same voice
+again (the default). Any voice will do, of the Mac, Siri, Piper, Kokoro or
+eSpeak; it reads the lines of its own language. The line of what waits in
+another session now names that session in `sender`, as a ping did, and a line
+handed over when the voice moves keeps it. The engine copy is the engine's
+version with protocol 5, which reads those lines in that voice.
+
 ### A fall back to the plainest voice is not silent
 
 The owner's report: the engine fell back to the system voice and the

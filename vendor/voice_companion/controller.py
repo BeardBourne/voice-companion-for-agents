@@ -511,7 +511,9 @@ class Reading:
         self.merged = 0  # for the one line that stands for pings past MAX_PINGS: how many it stands for
         self.senders = set()  # for that line: the sessions whose pings it stands for, when they gave one
         self.reply = None  # for a ping: the reply it announces, which Play reads after it (see _reply)
-        self.sender = None  # for a ping: the session it speaks for, when the front end gave one
+        # The session it speaks for, when the front end gave one: a ping's, or a line of what waits
+        # in another session. A line of another session is read in the voice of other sessions.
+        self.sender = None
         # For a final reply: the id of the reading whose text it goes on with (the reader bridge's next
         # batch), or None. A replay of that reading does not give way to it (see _new_to).
         self.continues = None
@@ -942,8 +944,9 @@ class Controller:
         for waiting in self.queue:
             if waiting is reading:
                 continue
-            same = (waiting.voice, waiting.language, waiting.rate, waiting.kind == "step") == (
-                reading.voice, reading.language, reading.rate, reading.kind == "step")
+            # The voices of a language too: a line of another session may have a voice of its own.
+            same = (waiting.voice, waiting.overrides, waiting.language, waiting.rate, waiting.kind == "step") == (
+                reading.voice, reading.overrides, reading.language, reading.rate, reading.kind == "step")
             return _ahead(waiting, 0) if same and 0 not in waiting.cues else None
         return None
 
@@ -1558,10 +1561,13 @@ class Controller:
         """A reading that leaves this controller, as the fields of an `enqueue` that adds it to another.
 
         Its text is the whole reading without its cues, as a controller that does not know cues
-        says it; a ping keeps the reply it announces.
+        says it; a ping keeps the reply it announces. A line keeps the session it speaks for, so
+        that the controller it goes to reads it in the voice of other sessions when it is one.
         """
         found = {"reading_id": reading.id, "text": reading.text, "kind": reading.kind,
                  "language": reading.language, "voice": reading.voice, "rate": reading.rate}
+        if reading.sender is not None:
+            found["sender"] = reading.sender
         if reading.reply is not None:
             found["reply"] = dict(reading.reply)
         return found
@@ -1601,6 +1607,15 @@ class Controller:
             self._start_next()  # the voice is free: what waits goes on
         return self.status()
 
+    def _elsewhere(self, sender):
+        """True when a line speaks for another session than this controller's own.
+
+        Such a line is read in the voice chosen for other sessions (`others_voice`, see
+        voices.for_others): a ping, the line of what waits there, and the reply Play reads after
+        a ping. A line of this session, and one that names no session, has the voice of all.
+        """
+        return state.session_key(sender) != state.session_key(self.session)
+
     def enqueue(self, payload, live=False):
         """Take a reading and put it where its kind says (see KINDS). Return the answer.
 
@@ -1611,7 +1626,9 @@ class Controller:
         `reply` (see _reply): once the ping has been said, Play reads that reply when nothing plays
         (see _play_pinged). A final reply may name the reading it `follows` (see _place): when that
         one no longer plays or waits, and something else was said after it, the reply is `late`,
-        not said and kept in the list (`listed`).
+        not said and kept in the list (`listed`). A line may name the session it speaks for,
+        `sender`: the line of another session is read in the voice of other sessions (see
+        _elsewhere), and so is the reply its ping announces.
         """
         if state.is_disabled():
             return {"ok": False, "error": "disabled", "added": False}
@@ -1645,13 +1662,21 @@ class Controller:
         follows = payload.get("follows")
         if kind == "final" and isinstance(follows, str) and follows:
             reading.follows = follows  # said right after that reading, or not at all (see _place)
+        sender = payload.get("sender")
+        if isinstance(sender, str) and sender:
+            # The session the line speaks for. One ping of a session waits at a time (see _replace_ping),
+            # and the line of another session is read in the voice chosen for other sessions.
+            reading.sender = sender
+            if self._elsewhere(sender):
+                reading.overrides = voices.for_others(reading.overrides, config.get("others_voice"),
+                                                      reading.language)
         if kind == "ping":
             reading.reply = _reply(payload.get("reply"))
             if reading.reply is not None:
-                reading.reply.update(voice=voice, rate=rate)  # read in the voice that said the ping
-            sender = payload.get("sender")
-            if isinstance(sender, str) and sender:
-                reading.sender = sender  # one ping of a session waits at a time (see _replace_ping)
+                # Read in the voice that said the ping: the reply speaks for the same session.
+                reading.reply.update(voice=voice, rate=rate)
+                if reading.sender is not None:
+                    reading.reply["sender"] = reading.sender
         self._mic_tick(force=True, anyway=True)  # a microphone that came into use refuses what comes now
         if self.held:
             return self._refuse_held(reading)

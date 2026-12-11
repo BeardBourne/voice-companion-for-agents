@@ -42,6 +42,15 @@ the next reading. Number 4 also says where things stand when Next finds nothing 
 (see standing.py), and its answer then holds the line as `standing`; a copy that does
 not know the field ignores it.
 
+CONTROL is 5 since the lines of other sessions may have a voice of their own. `sender`
+in an `enqueue` was a ping's alone; now any line may name the session it speaks for,
+and a controller of another session reads it in the voice of the setting
+`others_voice`, as it reads the reply its ping announces. A controller of number 4
+takes the field without a word and reads every line in the one voice, the case that
+raised the number to 2; with number 5 it is asked to retire at the next reading. The
+`handed` lines of an `interrupt` keep their `sender` too, so that the controller the
+voice moved to tells them apart in the same way.
+
 The hold of speech while a microphone is in use needed no number of its own. The
 `held` and `held_by` fields of `status` are answers that a copy which does not know
 them ignores.
@@ -95,7 +104,7 @@ prompt line or a ping that comes meanwhile is said between the two, as before.
 new message passes ["prompt"], so that another session's prompt line that waits behind a
 reply is still said, and one that is being said is said to its end. With `hand_over` as
 well, the kept readings leave the controller instead, and its answer lists them in `handed`
-({reading_id, text, kind, language, voice, rate}, and a ping's `reply`), so that the front
+({reading_id, text, kind, language, voice, rate}, a line's `sender` and a ping's `reply`), so that the front
 end gives them to the controller the voice moved to. A controller that does not know the
 fields ends everything, as every `interrupt` did before, and its answer has no `handed`: the
 line is dropped as it always was, and nothing is misread.
@@ -109,7 +118,7 @@ number would make two copies that differ by it do that to each other whenever
 they take turns. A server that nobody uses leaves after fifteen minutes anyway.
 """
 
-CONTROL = 4
+CONTROL = 5
 ENGINE_SERVER = 1
 
 # The kinds of reading `enqueue` takes (see controller.py, where the rules of each are).

@@ -366,6 +366,25 @@ def resolve_voice(voice, language="en", overrides=None):
     return _basic_say_voice(language) or FALLBACK_VOICE
 
 
+def for_others(overrides, others, language="en"):
+    """The voices of one language for a line of another session: `overrides`, with `others` for `language`.
+
+    `others` is the voice chosen for the lines of other sessions (the setting `others_voice`).
+    It reads a line of its own language, whatever voice that language has otherwise, so the
+    user hears that the line comes from elsewhere. Any voice will do: one `say` speaks, a Siri
+    voice, or an engine's. A line of another language, or with `others` automatic, unknown or of
+    an engine that is gone, keeps the voices it had: a voice cannot read a language it was not
+    made for. `language` is that of the voice that reads the line.
+    """
+    language = language or "en"
+    chosen = _named((others or "").strip(), _base(language))
+    if not chosen:
+        return overrides
+    found = dict(overrides or {})
+    found[language] = chosen
+    return found
+
+
 def siri_available(language="en"):
     return any(voice.siri for voice in ladder(language))
 

@@ -19,6 +19,14 @@
     "en/en_GB/alba/medium/en_GB-alba-medium.onnx.json": {
       "size": 6295,
       "sha256": "ed4b1f015a8aae5eb26d4bdeed7b712c660f5698a0dd954aa6df9c8be60b900b"
+    },
+    "en/en_GB/cori/medium/en_GB-cori-medium.onnx": {
+      "size": 63221984,
+      "sha256": "2e0a55e140de672aa19b182602b407607bd2e6c35fc6020c0b1516053c02e995"
+    },
+    "en/en_GB/cori/medium/en_GB-cori-medium.onnx.json": {
+      "size": 6354,
+      "sha256": "7204f5ead17759278419129290e51ebb414f09f7ac6cd0e567532592956bbbac"
     }
   }
 }

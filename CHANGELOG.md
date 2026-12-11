@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Cori, a second British voice for Piper
+
+The owner's request: a woman's British English voice on the same engine as
+Alba, a little different from it, for the voice of other sessions. The engine
+copy offers Cori (`piper:en_GB-cori-medium`), an English speaker beside Alba's
+Scottish one, at a gain measured to sit between Lessac and Alba. On a Mac
+where Piper is installed, `/vc setup piper` adds her 63 MB and nothing else;
+then `/vc voice others piper:en_GB-cori-medium`.
+
 ### Other sessions can speak in a voice of their own
 
 The owner's request: one voice for the session you are in, another for every

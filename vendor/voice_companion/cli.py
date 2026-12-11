@@ -863,6 +863,16 @@ def setup_engine(args):
             print("Would remove %s." % engines.home(name))
             return 0
         return install.remove(name)
+    if engines.installed(name) and not args.force and name == "piper" and install.piper_missing():
+        # A voice joined this copy after the engine was installed: only its files are downloaded.
+        try:
+            install.add_piper_voices(dry_run=args.dry_run)
+        except install.SetupError as error:
+            print(str(error))
+            return 1
+        if not args.dry_run:
+            print("`%s` lists the voices." % as_typed("voice piper"))
+        return 0
     if engines.installed(name) and not args.force and not args.dry_run:
         print("%s is already installed. `%s` installs it again." % (
             engines.ENGINES[name]["title"], as_typed("setup %s --force" % name)))

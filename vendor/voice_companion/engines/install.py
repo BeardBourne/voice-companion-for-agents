@@ -437,6 +437,63 @@ def piper_supported():
     raise SetupError("The Piper engine is packaged for macOS and Linux so far.")
 
 
+def piper_missing():
+    """The pinned files of Piper's voices that the installed engine lacks: [(path, entry), ...].
+
+    A voice that joined the table after the engine was installed is not on the machine yet. A file
+    whose size is not the pinned one counts as missing too: it is a download that broke off.
+    """
+    files = piper_files()
+    voices = os.path.join(engines.home("piper"), "voices")
+    missing = []
+    for path, entry in sorted(files["files"].items()):
+        target = os.path.join(voices, os.path.basename(path))
+        try:
+            whole = os.path.getsize(target) == entry["size"]
+        except OSError:
+            whole = False
+        if not whole:
+            missing.append((path, entry))
+    return missing
+
+
+def add_piper_voices(say=print, dry_run=False):
+    """Add the voices this copy offers that the installed Piper lacks, and nothing else.
+
+    Only their files are downloaded, each checked by its size and SHA-256 before it is used, and
+    they go into place once every one of them is here, so that no model is there without its
+    settings. The engine itself stays as it is, and so does every voice it had; a server that
+    runs reads a new voice the first time it is asked for it. Raises SetupError.
+    """
+    missing = piper_missing()
+    if not missing:
+        return 0
+    names = sorted({engines.PIPER_NAMES.get(os.path.basename(path).split(".")[0], os.path.basename(path))
+                    for path, _entry in missing})
+    total = sum(entry["size"] for _path, entry in missing)
+    say("Piper is installed. Adding the voices it lacks: %s, about %s from huggingface.co." % (
+        ", ".join(names), megabytes(total)))
+    if dry_run:
+        return 0
+    files = piper_files()
+    base = "https://huggingface.co/%s/resolve/%s/" % (files["repository"], files["revision"])
+    downloads = os.path.join(engines.ENGINES_DIR, "downloads")
+    voices = os.path.join(engines.home("piper"), "voices")
+    try:
+        fetched = [(fetch(base + path, os.path.join(downloads, entry["sha256"][:16] + "-" + os.path.basename(path)),
+                          entry["sha256"], entry["size"], say), os.path.basename(path))
+                   for path, entry in missing]
+        os.makedirs(voices, mode=0o700, exist_ok=True)
+        for cached, name in fetched:
+            os.replace(cached, os.path.join(voices, name))
+    except OSError as error:
+        raise SetupError("Adding the voices stopped: %s. The voices Piper had are unchanged." % error)
+    finally:
+        shutil.rmtree(downloads, ignore_errors=True)
+    say("Added %s." % ", ".join(names))
+    return 0
+
+
 def install_piper(say=print, dry_run=False):
     """Install the Piper engine. Raises SetupError with a message for the user."""
     name = "piper"

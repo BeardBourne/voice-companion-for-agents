@@ -351,7 +351,7 @@ Other sessions can speak in a voice of their own, so you hear at once that a lin
 comes from elsewhere:
 
 ```text
-/vc voice others piper:en_US-lessac-medium
+/vc voice others piper:en_GB-cori-medium
 /vc voice others auto
 ```
 

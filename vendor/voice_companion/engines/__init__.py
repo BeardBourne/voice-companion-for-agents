@@ -65,12 +65,16 @@ KOKORO_WPM = 175.0
 # --- Piper -------------------------------------------------------------------
 # The voices this copy offers. Piper's own catalogue is much larger; these are
 # the ones the installer pins, so a voice costs one download and no surprise.
+# Alba is a Scottish speaker, Cori an English one (Cori Samuel, a LibriVox
+# reader): two British voices that differ a little, for the voice of all and
+# the voice of other sessions.
 PIPER_LANGUAGES = {
     "en_US-lessac-medium": "en-US",
     "en_GB-alba-medium": "en-GB",
+    "en_GB-cori-medium": "en-GB",
 }
-PIPER_NAMES = {"en_US-lessac-medium": "Lessac", "en_GB-alba-medium": "Alba"}
-PIPER_VOICES = ("en_US-lessac-medium", "en_GB-alba-medium")
+PIPER_NAMES = {"en_US-lessac-medium": "Lessac", "en_GB-alba-medium": "Alba", "en_GB-cori-medium": "Cori"}
+PIPER_VOICES = ("en_US-lessac-medium", "en_GB-alba-medium", "en_GB-cori-medium")
 PIPER_DEFAULTS = {"en": "en_US-lessac-medium"}
 # Words per minute at length_scale 1.0; the `rate` setting is in words per minute.
 PIPER_WPM = 200.0
@@ -260,11 +264,24 @@ def label(voice):
     return "%s %s (%s)" % (ENGINES[split(voice)[0]]["title"], row["name"], row["language"])
 
 
+def downloaded(voice):
+    """True when the files of an engine voice are on this machine.
+
+    Piper has one model a voice, which its installer downloads. An engine installed before a voice
+    joined the table lacks it until `vc setup piper` adds the voices it lacks. The other engines
+    have every voice of theirs once they are installed.
+    """
+    name, voice_id = split(voice)
+    if name != "piper":
+        return True
+    return os.path.exists(os.path.join(home(name), "voices", voice_id + ".onnx"))
+
+
 def usable(voice):
     """True when this engine voice can speak right now."""
     name, _voice_id = split(voice)
     row = find(voice)
-    return bool(name and row and row["spoken"] and installed(name))
+    return bool(name and row and row["spoken"] and installed(name) and downloaded(voice))
 
 
 def check(voice):
@@ -285,6 +302,8 @@ def check(voice):
             ENGINES[name]["title"], row["language"])
     if not installed(name):
         return False, "The %s engine is not installed. Run `vc setup %s` first." % (ENGINES[name]["title"], name)
+    if not downloaded(voice):
+        return False, "%s is not on this machine yet. Run `vc setup %s` to add it." % (label(voice), name)
     return True, ""
 
 

@@ -486,6 +486,16 @@ class ServerTest(unittest.TestCase):
         self.assertIn("only when the user or Voice Companion asks you to", tools[0]["description"])
 
 
+def clean_tmp(tmp, tries=100):
+    """Remove a test's folder, waiting out a helper that is still writing into it (a slow CI runner)."""
+    for _ in range(tries):
+        try:
+            tmp.cleanup()
+            return
+        except OSError:
+            time.sleep(0.05)
+
+
 class HookTest(unittest.TestCase):
     """The hooks of a session in Brief mode, end to end, with a stand-in controller that writes down what it gets."""
 
@@ -493,7 +503,7 @@ class HookTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
         self.recorder = recorder.Recorder(self.dir, SESSION)
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(clean_tmp, self.tmp)
         self.addCleanup(self.recorder.stop)
         base.write_config(self.dir, mode="brief", ladder="updates")
         base.own(self.dir, SESSION)  # Brief is the owner's: a session without the voice pings (build item 4)

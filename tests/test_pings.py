@@ -974,7 +974,12 @@ class HelperWaitTest(HookCase):
                   cwd="/work/beta")
         age = ("import json, os, time\npath = os.path.join(os.environ['VC_HOME'], 'status', 'two.json')\n"
                "record = json.load(open(path)); record['at'] = time.time() - 700\njson.dump(record, open(path, 'w'))")
-        line = "from voice_companion import standing\nprint(standing.line('two'))"
+        # The record is 11.7 minutes old; a fresh CI machine booted less than that ago would take it for
+        # one from before its start and drop it, so the machine is made to look a week old first.
+        line = ("import time\n"
+                "from voice_companion import ownership, standing\n"
+                "ownership.boot_time = lambda: time.time() - 7 * 24 * 3600\n"
+                "print(standing.line('two'))")
         self.call(age)
         self.assertTrue(self.call(line).startswith("No news for"))
         self.tool("two", "Read", {"file_path": "/work/beta/a.py"}, cwd="/work/beta", agent_id="h1")

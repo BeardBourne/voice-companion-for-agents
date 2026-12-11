@@ -71,6 +71,12 @@ TONE = struct.pack("<f", 0.5)  # one sample of the fake engine's sound
 # How often the list of sound devices is read again, so that the voice follows
 # the user to the headphones they have just connected.
 DEVICE_REFRESH_SECONDS = 3.0
+# The latency asked of the sound output on macOS. It sets the size of the ring
+# PortAudio keeps the sound in: 8192 frames at the voices' rates, about a third
+# of a second. The longest the feeding thread was seen kept waiting is 20 ms
+# while Piper or Kokoro made a sentence and 100 ms while Piper loaded a voice;
+# a larger ring would also hold back the start of every reading. See _stream_settings.
+MAC_LATENCY_SECONDS = 0.1
 
 
 def _parts(phrase):
@@ -259,6 +265,27 @@ class NullSink:
         return _NullPlayer(sample_rate)
 
 
+def _stream_settings(sample_rate, platform=sys.platform):
+    """The blocksize and the suggested latency of a blocking output stream here.
+
+    On macOS PortAudio keeps the sound of a blocking stream in a ring of its
+    own, and the device takes it from there one bite per callback: a whole
+    blocksize when one is set, else what the device asks for. When the ring
+    holds less than a bite, the rest of that bite is silence. The ring's size
+    comes from the latency (twice it, at least three device buffers, rounded up
+    to a power of two), not from the blocksize. A half-second blocksize once met
+    a ring of 8192 frames on Bluetooth headphones, and every half second the
+    voice stopped for an eighth of one. So the device chooses the bite, which is
+    never more than a third of the ring, and the latency sets the ring.
+
+    Elsewhere PortAudio writes straight into the sound system's own buffer,
+    with no ring of its own in between, and the settings stay as they were.
+    """
+    if platform == "darwin":
+        return 0, MAC_LATENCY_SECONDS
+    return int(sample_rate * 0.5), None
+
+
 class _DevicePlayer:
     """One open output stream, fed by a writing thread rather than a callback.
 
@@ -278,6 +305,7 @@ class _DevicePlayer:
         self.closed = closed
         self.pending = collections.deque()  # float32 arrays not yet given to PortAudio
         self.frames_pending = 0
+        self.in_flight = 0  # the frames of the write PortAudio has in hand now
         self.cond = threading.Condition()
         self.most_pending = int(sample_rate * 8.0)  # a second of sound is plenty
         self.underflows = 0  # writes that found the device's buffer empty mid-piece
@@ -285,15 +313,20 @@ class _DevicePlayer:
         self.generation = 0  # one number per write() of a piece, so a hole inside a piece is known
         self.fed_gen = -1
         self.fed_in_gen = 0
-        # The ring that holds the sound before the device takes it is the stream's
-        # blocksize. Half a second has been enough to ride out the tens of
-        # milliseconds a busy Python process can keep the feeding thread waiting.
-        self.blocksize = int(sample_rate * 0.5)
+        self.blocksize, latency = _stream_settings(sample_rate)
+        options = {} if latency is None else {"latency": latency}
         self.stream = module.OutputStream(samplerate=sample_rate, channels=1, dtype="float32",
-                                          blocksize=self.blocksize)
+                                          blocksize=self.blocksize, **options)
         self.stream.start()
-        time.sleep(0.05)  # let it fill its first buffers
-        self.ring = self.stream.write_available or self.blocksize
+        # `ahead`: how long a frame written to a full buffer takes to be heard.
+        if self.blocksize:
+            time.sleep(0.05)  # let it fill its first buffers
+            ring = self.stream.write_available or self.blocksize
+            # The buffer, then the block the device took last, then a moment.
+            self.ahead = (ring + self.blocksize) / float(sample_rate) + 0.05
+        else:
+            # PortAudio counts it: the ring, the device's buffer and its latency.
+            self.ahead = float(self.stream.latency)
         self.writer = threading.Thread(target=self._feed, name="vc-audio-feed", daemon=True)
         self.writer.start()
 
@@ -310,6 +343,7 @@ class _DevicePlayer:
                     return
                 chunk, gen = self.pending.popleft()
                 self.frames_pending -= len(chunk)
+                self.in_flight = len(chunk)
                 self.fed_in_gen = 0 if gen != self.fed_gen else self.fed_in_gen + 1
                 self.fed_gen = gen
                 first = self.fed_in_gen == 0  # the first block of a piece: a pause before it is natural
@@ -321,6 +355,10 @@ class _DevicePlayer:
                 if not self.done:
                     time.sleep(0.05)  # try again with the next block
                 continue
+            finally:
+                with self.cond:
+                    self.in_flight = 0
+                    self.cond.notify_all()
             if empty and not first:
                 # The device wanted more sound while a piece was still being fed:
                 # that is the hole that clicks. A pause between pieces is silent anyway.
@@ -367,21 +405,25 @@ class _DevicePlayer:
                 if stopped is not None and stopped():
                     return False
                 self.cond.wait(0.05)
-        # All of it is in PortAudio's buffer now; wait for the device to take it.
-        deadline = time.time() + self.ring / float(self.sample_rate) + 2.0
-        while time.time() < deadline:
+        # All of it is in PortAudio's hands now. A frame written to a full
+        # buffer is heard `ahead` seconds later, and the room free in the buffer
+        # is sound the device has already taken, so every look gives an end that
+        # is not too early. A write still under way counts whole: it is read
+        # before the room, so a write ending in between counts twice, never not
+        # at all. The soonest of those ends is the truest: once the buffer is
+        # empty, the later looks only add the time that has passed since.
+        rate = float(self.sample_rate)
+        end = None
+        while True:
             if stopped is not None and stopped():
                 return False
-            if self.stream.write_available >= self.ring:
-                break
-            time.sleep(0.02)
-        # Then one more block: the last one handed over is still in flight.
-        end = time.time() + self.blocksize / float(self.sample_rate) + 0.05
-        while time.time() < end:
-            if stopped is not None and stopped():
-                return False
-            time.sleep(min(0.02, max(0.0, end - time.time())))
-        return True
+            now = time.time()
+            writing = self.in_flight
+            left = max(0.0, self.ahead - self.stream.write_available / rate) + writing / rate
+            end = now + left if end is None else min(end, now + left)
+            if now >= end:
+                return True
+            time.sleep(min(0.02, end - now))
 
     def abort(self):
         with self.cond:

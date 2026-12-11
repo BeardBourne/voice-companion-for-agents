@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### No gap every half second on Bluetooth headphones
+
+The owner's report: on Bluetooth headphones the Piper voice stopped for a moment
+every half second, while the MacBook's speakers played it smoothly.
+
+The engine copy is the engine's version whose sound output on macOS lets the device
+choose how much it takes from PortAudio's ring at a time, and asks for a latency of
+0.1 s, which sizes that ring at about a third of a second. The old half-second bite
+was more than the headphones' ring could hold, so every bite ended in silence. The
+voice also starts sooner on the speakers, and the next sentence follows the voice's
+own pause rather than up to half a second after it. Other systems keep their
+settings.
+
 ### The engine copy takes the reader app's controls
 
 The engine copy is the engine's version with protocol 6. Its `vc bridge`, which the

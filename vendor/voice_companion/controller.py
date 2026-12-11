@@ -321,6 +321,14 @@ def _segment_chunks(segments, language):
     return Pieces(chunks, cues, hints, leads, first, sources)
 
 
+def _within(payload):
+    """The readings a step may go to, from the `within` of a command: a list of names, or None for any."""
+    value = payload.get("within")
+    if not isinstance(value, list):
+        return None
+    return {name for name in value if isinstance(name, str)}
+
+
 def _ahead(reading, index):
     """Chunk `index` as it is said when it follows the chunk before it: its silence, then its words."""
     return _pause(reading.leads.get(index, 0)) + reading.chunks[index]
@@ -2137,8 +2145,13 @@ class Controller:
             return self._restart_live(chunk)
         return self._start_replay(self._history_index(reading), chunk)
 
-    def sentence_back(self, origin=None):
-        """Say this sentence again; just after its start, the one before it."""
+    def sentence_back(self, origin=None, within=None):
+        """Say this sentence again; just after its start, the one before it.
+
+        `within`, when given, lists the readings the step may go to (a front end's own, see
+        _within): at the first sentence of the first of them, the step says that sentence again
+        rather than going into the reading before it.
+        """
         reading, chunk, heard, active = origin or self._position()
         if reading is None:
             return {"ok": False, "error": "no history"}
@@ -2151,13 +2164,13 @@ class Controller:
         if number > 0:
             return self._goto(reading, reading.start_of(number - 1))
         index = self._history_index(reading)
-        if index > 0:
+        if index > 0 and (within is None or self.history[index - 1].id in within):
             # The first sentence of a reply: back into the end of the one before.
             before = self.history[index - 1]
             return self._goto(before, before.start_of(len(before.stops) - 1))
         return self._goto(reading, 0)
 
-    def sentence_forward(self, origin=None):
+    def sentence_forward(self, origin=None, within=None):
         """Go on to the next sentence. Return (result, True if it moved by a reply).
 
         A move by a reply is all that a second quick press would do (see press), so that press
@@ -2168,6 +2181,10 @@ class Controller:
         play what comes, by priority). A reply kept unheard
         while a microphone was in use (see _refuse_held) is read from its start: nobody has heard
         any of it, so it is the next reply as well as the next sentence.
+
+        `within`, when given, lists the readings the step may go to (a front end's own, see
+        _within): at the last sentence of one of them, the step goes on only into the next of
+        them, and otherwise nowhere (the answer says `end`).
         """
         if self.current is not None and self.current.kind in LIVE_ONLY:
             return self.reply_forward(), True
@@ -2179,7 +2196,43 @@ class Controller:
         number = reading.sentence_of(chunk)
         if number + 1 < len(reading.stops):
             return self._goto(reading, reading.start_of(number + 1)), False  # a cue is stepped over
+        if within is not None:
+            after = self._next_reading(reading)
+            if after is None or after.id not in within:
+                return {"ok": True, "end": True}, False
         return self.reply_forward(), True
+
+    def _next_reading(self, reading):
+        """The reading a step by a reply goes to from this one: what waits next while it plays live,
+        else the next one in the list. None when there is none."""
+        if reading is self.current and self.replay_reading is None:
+            return self.queue[0] if self.queue else None
+        index = self._history_index(reading)
+        return self.history[index + 1] if 0 <= index < len(self.history) - 1 else None
+
+    def set_rate(self, readings, rate):
+        """Give the readings listed a new speed, at once: the sentence being said starts again at it.
+
+        A front end that reads on its own (the reader app, through `vc bridge`) sends it when its
+        listener picks another speed. A reading that waits, or is in the list, is heard at it when
+        it comes; a paused one from its resume, which says its sentence again (RESUME_MODE).
+        """
+        if not isinstance(readings, list) or not readings:
+            return {"ok": False, "error": "no readings"}
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate != rate or abs(rate) == float("inf"):
+            return {"ok": False, "error": "rate must be a number"}
+        value = min(state.MAX_RATE, max(state.MIN_RATE, int(round(rate))))
+        wanted = {name for name in readings if isinstance(name, str)}
+        seen = set()
+        for reading in [self.current, self.replay_reading] + list(self.queue) + list(self.history):
+            if reading is not None and reading.id in wanted and id(reading) not in seen:
+                seen.add(id(reading))
+                reading.rate = value
+        active = self._active_reading()
+        if active is not None and active.id in wanted and not self._active_paused() and self._active_proc() is not None:
+            chunk = self.replay_chunk if self.replay_reading is not None else self.live_chunk
+            self._goto(active, active.start_of(active.sentence_of(chunk)))
+        return {"ok": True, "rate": value, "readings": len(seen)}
 
     def reply_back(self, origin=None):
         """Read this reply from its start; at its start, the reply before it."""
@@ -2633,9 +2686,11 @@ class Controller:
         if command in KEYS:
             return self.press(command, payload.get("at"))
         if command == "sentence_back":
-            return self._moved(self.sentence_back())
+            return self._moved(self.sentence_back(within=_within(payload)))
         if command == "sentence_forward":
-            return self._moved(self.sentence_forward()[0])
+            return self._moved(self.sentence_forward(within=_within(payload))[0])
+        if command == "rate":
+            return self.set_rate(payload.get("readings"), payload.get("rate"))
         if command == "reply_back":
             return self._moved(self.reply_back())
         if command == "reply_forward":

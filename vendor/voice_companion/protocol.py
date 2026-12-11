@@ -51,6 +51,15 @@ raised the number to 2; with number 5 it is asked to retire at the next reading.
 `handed` lines of an `interrupt` keep their `sender` too, so that the controller the
 voice moved to tells them apart in the same way.
 
+CONTROL is 6 since a front end may keep the keys within readings of its own. `within`
+in `sentence_back` and `sentence_forward` lists the readings a step may go to: the back of
+the reader app at its first sentence says that sentence again rather than going into the
+reply before it, and its forward at the last sentence it handed over goes nowhere. A
+controller of number 5 takes the field without a word and steps out of those readings, the
+case that raised the number to 2; with number 6 it is asked to retire at the next reading.
+`rate`, which gives the readings it lists a new speed at once, is a new command: a
+controller that does not know it refuses it, and nothing is misread.
+
 The hold of speech while a microphone is in use needed no number of its own. The
 `held` and `held_by` fields of `status` are answers that a copy which does not know
 them ignores.
@@ -118,7 +127,7 @@ number would make two copies that differ by it do that to each other whenever
 they take turns. A server that nobody uses leaves after fifteen minutes anyway.
 """
 
-CONTROL = 5
+CONTROL = 6
 ENGINE_SERVER = 1
 
 # The kinds of reading `enqueue` takes (see controller.py, where the rules of each are).

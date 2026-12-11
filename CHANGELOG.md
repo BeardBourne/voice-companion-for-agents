@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### The engine copy takes the reader app's controls
+
+The engine copy is the engine's version with protocol 6. Its `vc bridge`, which the
+reader app talks to, takes pause, resume, toggle, back, forward and a speed, so that
+the app's small floating controller can steer a reading: back and forward stay
+within the app's own reading, and its speed is the app's alone, so replies keep the
+speed set with `/vc speed`. Nothing changes for the hooks. A controller of protocol
+5 that is still running is asked to retire at the next reading, as with every new
+number.
+
 ### Cori, a second British voice for Piper
 
 The owner's request: a woman's British English voice on the same engine as

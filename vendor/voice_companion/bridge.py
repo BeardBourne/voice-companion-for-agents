@@ -7,16 +7,29 @@ being spoken. It talks JSON lines: one object per line on standard input and one
 standard output, each flushed at once. docs/architecture.md tells the whole story.
 
     {"cmd":"hello","client":"reader-mac","version":"0.1"}
-    {"cmd":"read","batch":1,"language":null,"sentences":[{"id":1,"text":"First sentence."}]}
+    {"cmd":"read","batch":1,"language":null,"rate":null,"sentences":[{"id":1,"text":"First sentence."}]}
     {"cmd":"append","batch":2,"sentences":[{"id":2,"text":"Second one."}]}
+    {"cmd":"pause"}  {"cmd":"resume"}  {"cmd":"toggle"}    the voice in the reading going on
+    {"cmd":"back"}  {"cmd":"forward"}       a sentence back or on, within the readings of this bridge
+    {"cmd":"rate","rate":250}               a new speed (words a minute; null for the setting), at once
     {"cmd":"stop"}   {"cmd":"quit"}
 
-    {"event":"hello","engine":"0.1.0","protocol":3}
+    {"event":"hello","engine":"0.1.0","protocol":6,"commands":[...],"rate":204,"rates":[90,400]}
     {"event":"sentence","id":2}     the voice has started sentence 2, also after a key moved it there
     {"event":"paused"}  {"event":"resumed"}
+    {"event":"rate","rate":250}     the speed of this bridge's readings from now on
     {"event":"finished"}            everything handed over so far has been spoken
     {"event":"stopped","reason":"stop"|"interrupted"|"replaced"|"off"}
     {"event":"error","message":"..."}
+
+`commands` in the hello lists the commands this bridge takes, so that a front end shows only
+the controls it can use; an older bridge sends none and takes hello, read, append, stop and quit.
+`rate` is the speed of the setting, and `rates` the lowest and the highest a voice is given.
+`rate` in a `read` is the speed of that reading and of what is appended to it; null or none is
+the speed of the setting. `back` and `forward` move as the keys do, but never out of the
+readings of this bridge: back at the first sentence says it again, and forward at the last
+sentence handed over goes nowhere. They and `pause`, `resume`, `toggle` and `rate` need a
+reading going on; without one they are an `error`.
 
 A `read`, with the `append`s that follow it, ends with exactly one `finished` or `stopped`.
 A new `read` while one is going on ends it: the old one gets `stopped` with the reason
@@ -56,6 +69,8 @@ PATIENCE = 5.0  # the longest any wait for a controller may be: a front end wait
 MAX_SENTENCES = 5000  # in one read or append
 MAX_CHARACTERS = 200000  # of text in one read or append, as many as `vc say` takes
 SWITCHED_OFF = "Voice Companion is off. Run `vc on` first."
+# The commands this bridge takes, as the hello lists them for a front end.
+COMMANDS = ("hello", "read", "append", "pause", "resume", "toggle", "back", "forward", "rate", "stop", "quit")
 
 _PAUSE = re.compile(r"\[\[slnc \d+\]\]")
 _TAG = re.compile(r"^([A-Za-z]{2,3})(?:[-_]([A-Za-z]{2,4}))?$")
@@ -195,7 +210,9 @@ class Bridge:
         name = command.get("cmd")
         if name == "quit":
             return False
-        methods = {"hello": self.hello, "read": self.read, "append": self.append, "stop": self.stop}
+        methods = {"hello": self.hello, "read": self.read, "append": self.append, "stop": self.stop,
+                   "pause": self.pause, "resume": self.resume, "toggle": self.toggle,
+                   "back": self.back, "forward": self.forward, "rate": self.set_rate}
         method = methods.get(name) if isinstance(name, str) else None
         if method is None:
             self._error("unknown command: %s" % (name[:30] if isinstance(name, str) else "none"), command)
@@ -212,7 +229,9 @@ class Bridge:
         return True
 
     def hello(self, command):
-        self.write({"event": "hello", "engine": __version__, "protocol": protocol.CONTROL})
+        config = state.load_config()
+        self.write({"event": "hello", "engine": __version__, "protocol": protocol.CONTROL,
+                    "commands": list(COMMANDS), "rate": config.get("rate"), "rates": [state.MIN_RATE, state.MAX_RATE]})
 
     def _sentences(self, command):
         """The (id, text) pairs of a read or an append. A problem names what is wrong."""
@@ -281,6 +300,8 @@ class Bridge:
         given = command.get("language")
         if given is not None and (not isinstance(given, str) or _language(given) is None):
             raise Problem("language must be null or a language code such as en or ja")
+        if command.get("rate") is not None:
+            self._rate(command.get("rate"), {})  # refused before the reading going on is touched
         try:
             self._read(command, sentences, given)
         except Closed:
@@ -300,6 +321,7 @@ class Bridge:
             return
         language, voice_language = self._languages(sentences, given, config)
         segments = self._segments(sentences, language, voice_language, config)
+        rate = self._rate(command.get("rate"), config)
         # The old reading is over whether or not the new one has anything to say.
         self._leave("replaced")
         self.ids, self.session = [], None
@@ -309,7 +331,7 @@ class Bridge:
         say.stop()  # the voice is taken as `vc say --now` takes it, before the session to read in is chosen
         session = say.target_session()
         self.voice, self.rate, self.language, self.voice_language = (
-            config.get("voice"), config.get("rate"), language, voice_language)
+            config.get("voice"), rate, language, voice_language)
         identifier, why = self._add(session, segments, self.voice, self.rate, voice_language)
         if identifier is None:
             self._error("Could not start playback: %s" % why, command)
@@ -337,6 +359,53 @@ class Bridge:
     def stop(self, command):
         """End the reading. It is answered with `stopped` when there was one to end."""
         self._leave("stop")
+
+    # --- steering the reading going on ----------------------------------
+    def _rate(self, given, config):
+        """The speed a front end asked for, held to the range a voice is given; the setting's for null."""
+        if given is None:
+            return config.get("rate")
+        if isinstance(given, bool) or not isinstance(given, (int, float)) or given != given or abs(given) == float("inf"):
+            raise Problem("rate must be null or a number of words a minute")
+        return min(state.MAX_RATE, max(state.MIN_RATE, int(round(given))))
+
+    def _steer(self, name, **fields):
+        """Tell the controller of the reading going on to do what a key does. The events follow from the looks."""
+        if self.phase != "reading" or not self.watching():
+            raise Problem("nothing is being read: a reading starts with read")
+        try:
+            answer = client.command(self.session, name, **fields)
+        except (OSError, ValueError):
+            raise Problem("The playback controller is not there.")
+        if isinstance(answer, dict) and answer.get("ok") is False and answer.get("error"):
+            raise Problem(str(answer["error"])[:200])
+        return answer
+
+    def pause(self, command):
+        self._steer("pause")
+
+    def resume(self, command):
+        self._steer("resume")
+
+    def toggle(self, command):
+        self._steer("toggle")
+
+    def back(self, command):
+        """A sentence back, as the key goes, but never into a reading that is not this bridge's."""
+        self._steer("sentence_back", within=list(self.ids))
+
+    def forward(self, command):
+        """The next sentence, as the key goes, but never into a reading that is not this bridge's."""
+        self._steer("sentence_forward", within=list(self.ids))
+
+    def set_rate(self, command):
+        """A new speed for this bridge's readings: the sentence being said starts again at it."""
+        rate = self._rate(command.get("rate"), state.load_config())
+        if self.phase != "reading" or not self.watching():
+            raise Problem("nothing is being read: a reading starts with read")
+        self._steer("rate", readings=list(self.ids), rate=rate)
+        self.rate = rate
+        self.write({"event": "rate", "rate": rate})
 
     def _leave(self, reason):
         """Write `stopped` if the reading had not ended yet, and end our readings in the controller.

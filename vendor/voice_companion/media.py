@@ -175,19 +175,18 @@ class MediaHelper:
         return self._toggle(None)
 
     def _switch(self):
-        """⌃⌥V: the whole engine off, and on again. Off stops what plays and drops what waits."""
+        """⌃⌥V: the whole engine off, and on again.
+
+        The session's controller says "Voice off." or "Voice on." (its own on() and off()), so the
+        switch is heard; with no controller to say it, the switch is written here, silently."""
         self._refresh_session()
         try:
-            if vc_state.is_disabled():
-                vc_state.set_disabled(False)
-                _log("SWITCH on")
-                if self.session:
-                    client.command(self.session, "on")
+            if self.session:
+                client.command(self.session, "on" if vc_state.is_disabled() else "off")
+                _log("SWITCH " + ("on" if vc_state.is_disabled() else "off") + " asked of the controller")
             else:
-                vc_state.set_disabled(True)
-                _log("SWITCH off")
-                if self.session:
-                    client.command(self.session, "off")
+                vc_state.set_disabled(not vc_state.is_disabled())
+                _log("SWITCH %s silently" % ("off" if vc_state.is_disabled() else "on"))
         except Exception:
             pass
         return MediaPlayer.MPRemoteCommandHandlerStatusSuccess

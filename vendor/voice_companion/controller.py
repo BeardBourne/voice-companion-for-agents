@@ -674,6 +674,9 @@ class Controller:
         # Set after a plugin update: finish what is queued, then exit so the
         # next reading starts a controller from the new code.
         self.retiring = False
+        # The switch said off: the line "Voice off." is said first, and the master switch goes off
+        # when nothing plays any more (see off()).
+        self.disable_when_quiet = False
         # A microphone in use stops speech (see microphone.py and _mic_hold). `held` is that state:
         # while it lasts, nothing new is said and nothing waits for it to end.
         self.mic = microphone.Microphone()
@@ -2446,13 +2449,48 @@ class Controller:
 
     # --- master and status --------------------------------------------
     def off(self):
-        state.set_disabled(True)
-        return self.interrupt()
+        """The whole engine off. "Voice off." is said first, then the master switch goes off when that
+        line has been said: a switch that silenced itself could not announce anything."""
+        if state.is_disabled():
+            return self.interrupt()
+        self.interrupt()
+        if self._announce("Voice off."):
+            self.disable_when_quiet = True
+        else:
+            state.set_disabled(True)
+        return self.status()
 
     def on(self):
+        if not state.is_disabled():
+            self._start_next()
+            return self.status()
         state.set_disabled(False)
+        self._announce("Voice on.")
         self._start_next()
         return self.status()
+
+    def _announce(self, sentence):
+        """Say one short sentence at once, as a prompt line: "Voice off.", "Voice on.". True when it was
+        taken. The voice and speed are the setting's, as the standing line's are (see _say_standing)."""
+        try:
+            from voice_companion import prepare
+            config = state.load_config()
+            language, voice_language = prepare.languages_of(sentence, config)
+            text = prepare.prepare(sentence, language, voice_language, config)
+        except Exception as error:
+            state.log("ANNOUNCE failed: %s: %s" % (type(error).__name__, str(error)[:160]))
+            return False
+        if not text.strip():
+            return False
+        try:
+            rate = int(config.get("rate") or self.rate)
+        except (TypeError, ValueError):
+            rate = self.rate
+        answer = self.enqueue({"cmd": "enqueue", "kind": "final", "text": text,
+                               "reading_id": "switch-%d" % int(time.time() * 1000),
+                               "voice": config.get("voice") or self.voice, "rate": rate,
+                               "language": voice_language})
+        return bool(answer.get("ok") and answer.get("added"))
 
     def where(self):
         """Where the voice is, for a front end that follows it: the reading in play and the chunk it says.
@@ -2875,6 +2913,10 @@ class Controller:
         while self.running:
             try:
                 self._move_on()
+                if self.disable_when_quiet and not self._busy():
+                    state.set_disabled(True)
+                    self.disable_when_quiet = False
+                    state.log("SWITCH off, after the line")
             except Exception as error:  # keep serving; the next reading may be fine
                 state.log("CONTROLLER error while moving on: %s: %s" % (type(error).__name__, str(error)[:160]))
                 self._reset_after_error()

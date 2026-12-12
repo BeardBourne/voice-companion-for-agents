@@ -589,9 +589,14 @@ def asked_elsewhere(session_id, since):
                for other, record in found.items())
 
 
+# The front end that keeps these records, said in each: the Reader's menu shows where a session
+# comes from, and future front ends write their own name here.
+AGENT = "Claude Code"
+
+
 def note_start(session_id, cwd, title, source, transcript_path=None):
     """A session starts: its name, and nothing is going on in it yet. A compaction is no new start."""
-    fields = {"name": name(session_id, cwd, transcript_path, title=title)}
+    fields = {"name": name(session_id, cwd, transcript_path, title=title), "agent": AGENT}
     if source != "compact":
         fields.update(state=None, since=None, step=None, waits=None, helper=None, ended=None)
     standing.update(session_id, **fields)
@@ -599,7 +604,7 @@ def note_start(session_id, cwd, title, source, transcript_path=None):
 
 def note_prompt(session_id, cwd, title, own, transcript_path=None):
     """A prompt starts a turn: the session works. The user's own message starts the clock."""
-    fields = {"state": "working", "step": None, "waits": None, "helper": None, "ended": None}
+    fields = {"state": "working", "step": None, "waits": None, "helper": None, "ended": None, "agent": AGENT}
     record = standing.read(session_id)
     if own or record.get("state") != "working" or not record.get("since"):
         fields["since"] = time.time()
@@ -612,7 +617,7 @@ def note_tool(session_id, cwd, tool_name, tool_input, waits=None, transcript_pat
     """A tool call of the main agent: the session works, with this step; or, for a question or a plan, it waits.
     The turn runs."""
     record = standing.read(session_id)
-    fields = {"helper": None, "ended": None}
+    fields = {"helper": None, "ended": None, "agent": AGENT}
     if not record.get("name"):
         fields["name"] = name(session_id, cwd, transcript_path)
     if waits:
@@ -646,7 +651,7 @@ def note_waiting(session_id, cwd, waits, helper=None, transcript_path=None, aske
     record = standing.read(session_id)
     if not asker_known and not helper and record.get("state") == "waiting":
         helper = record.get("helper") if isinstance(record.get("helper"), str) else None
-    fields = {"state": "waiting", "waits": waits, "helper": helper or None, "ended": None}
+    fields = {"state": "waiting", "waits": waits, "helper": helper or None, "ended": None, "agent": AGENT}
     if not record.get("name"):
         fields["name"] = name(session_id, cwd, transcript_path)
     standing.update(session_id, **fields)

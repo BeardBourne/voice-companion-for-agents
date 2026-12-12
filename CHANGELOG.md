@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The engine copy offers a second Spanish voice
+
+The engine copy is the engine's version that adds Sharvard, a female Spanish Piper
+voice (CC BY 3.0, +3.5 dB measured) beside Davefx; Davefx stays the Spanish
+default. `vc setup piper` adds Sharvard alone, about 77 MB.
+
 ### The engine copy reads round 2
 
 The engine copy is the engine's version that reads seven things better: a tilde

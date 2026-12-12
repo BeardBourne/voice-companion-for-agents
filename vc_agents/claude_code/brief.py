@@ -96,10 +96,10 @@ _ANY_SPEAK = re.compile(r"^mcp__[\w-]*voice[-_]companion[\w-]*__speak$")
 # list: it names the tool the way Claude Code shows it, with Claude Code's tool search, and no theme may
 # change what the agent is asked. The user sees it in the transcript at every turn, so it stays short.
 REQUEST = (
-    "Brief mode: call `{tool}` once with a short spoken version of this reply as `text`: a few conversational "
-    "sentences in the reply's language, no code, paths, links or lists, about 100 words, ending on one clear "
-    "question if the user must decide. Write nothing else. If it isn't loaded, load it with ToolSearch "
-    "`select:{tool}`; if missing, end the turn."
+    "Brief mode: this reply will be heard, not read. Call `{tool}` once with a spoken version as `text`: the "
+    "reply's language, at most six short sentences, outcome first, one idea each; name things by what they do, "
+    "never by path, code or link; if the user must decide, end on that one question. Write nothing else. If it "
+    "isn't loaded, load it with ToolSearch `select:{tool}`. If missing, end the turn."
 ).format(tool=SPEAK_TOOL)
 # Added to the request when the turn ends on the question of the desktop app's next-step box with reply buttons: a
 # listener who does not look hears what a click would answer. Said in the spoken version, the choices come in the
@@ -107,8 +107,9 @@ REQUEST = (
 # named (reply_hook._say_choices). A comma inside a choice is said as a pause, as the commas between them are, so
 # "Yes, read them, or not now" would sound like three choices.
 CHOICES = ("This turn ends on the question of your next-step box, with the reply buttons {labels}: end the spoken "
-           "version on that question, then say its choices in the buttons' own words, the last after \"or\", with no "
-           "comma inside a choice, so that the commas between them tell them apart.")
+           "version on that question, then say its choices in the buttons' own words, the last after your language's "
+           "word for \"or\", with no comma inside a choice, since the commas tell them apart. Say nothing after the "
+           "last choice.")
 # Shown to the agent when it calls the speak tool a second time in the turn Brief asked in.
 ONCE = "Voice Companion has the spoken version of this reply already. Write nothing more, and end your turn."
 # Added next to the result of Brief's allowed call (PreToolUse `additionalContext`): the request stays in the

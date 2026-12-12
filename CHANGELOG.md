@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Brief asks for sentences, a reason and one closing question
+
+- The request to the agent said "a few conversational sentences... about 100
+  words" at once, which pulls against itself: 100 words in a few sentences makes
+  sentences of 20 to 33 words, and Japanese and Chinese have no word count. It
+  asks now for the reply's language, at most six short sentences, outcome first,
+  one idea each, things named by what they do, and the one closing question. It
+  is 11 characters longer than before, still under 500 in all.
+- The choices line says the reply language's own word for "or" and to say
+  nothing after the last choice.
+
 ### The engine copy says a bracket with a figure and a word
 
 The engine copy is the engine's version where "(48 of 50)" is said as a comma

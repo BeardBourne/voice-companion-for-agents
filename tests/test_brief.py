@@ -70,10 +70,11 @@ class NamesTest(unittest.TestCase):
     def test_the_request_asks_for_what_the_plan_asks_and_names_the_tool_exactly(self):
         request = brief.REQUEST
         # The tool as the agent sees it, and the query that loads it when Claude Code holds it back.
-        self.assertIn("call `%s` once" % SPEAK, request)
+        self.assertIn("Call `%s` once" % SPEAK, request)
         self.assertIn("load it with ToolSearch `select:%s`" % SPEAK, request)
-        for asked in ("short spoken version", "a few conversational sentences", "no code, paths, links or lists",
-                      "ending on one clear question", "Write nothing else", "if missing, end the turn"):
+        for asked in ("heard, not read", "at most six short sentences", "outcome first, one idea each",
+                      "never by path, code or link", "end on that one question", "Write nothing else",
+                      "If missing, end the turn"):
             self.assertIn(asked, request)
         self.assertNotIn("{", request)
         # The user sees it in the transcript at every turn: it stays short, well inside the 10,000
@@ -87,7 +88,8 @@ class NamesTest(unittest.TestCase):
         self.assertTrue(asked.startswith(brief.REQUEST + " "), asked)
         self.assertIn("the reply buttons \u201cYes, read them\u201d and \u201cNot now\u201d: end the spoken "
                       "version on that question, then say its choices in the buttons' own words, the last after "
-                      "\"or\", with no comma inside a choice", asked)
+                      "your language's word for \"or\", with no comma inside a choice", asked)
+        self.assertIn("Say nothing after the last choice", asked)
         self.assertIn("\u201cA\u201d, \u201cB\u201d and \u201cC\u201d", brief.request(["A", "B", "C"]))
         self.assertLess(len(brief.request(["x" * 60, "y" * 60])), 2000)
         # Only when there is a line of choices to say: two buttons or more, each with something a voice says.

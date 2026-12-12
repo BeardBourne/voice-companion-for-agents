@@ -28,9 +28,10 @@ on|off`), the setting `brief`. It works at every rung above Ping. Nothing is
 asked of the agent during a turn, and the reply on screen stays as it was
 written. At the final reply only, the Stop hook goes on with the turn once: it
 answers Claude Code with `hookSpecificOutput.additionalContext`, a request that
-asks the agent to call the speak tool once with a short, conversational spoken
-version of its reply (plain sentences, no code, paths or lists, ending on one
-clear question when the user must decide something) and to write nothing else.
+asks the agent to call the speak tool once with a spoken version of its reply —
+the reply's language, at most six short sentences, outcome first, one idea each,
+things named by what they do rather than by path, code or link, ending on one
+clear question when the user must decide something — and to write nothing else.
 The request is the plugin's own text (`REQUEST` in
 [`claude_code/brief.py`](../vc_agents/claude_code/brief.py)); it is not said, so
 it is not in the engine's word list. `decision: block` would go on with the turn

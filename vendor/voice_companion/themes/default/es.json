@@ -107,5 +107,6 @@
 
   "confirm.confirm_words": "sí, vale, adelante, hacerlo, continuar, correcto, tienes razón, es correcto",
   "confirm.decline_words": "cancelar, no, da igual, no importa",
-  "confirm.and": "y"
+  "confirm.and": "y",
+  "focus.session": "VC enfocado en {name}."
 }

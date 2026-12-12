@@ -69,6 +69,7 @@ from voice_companion import protocol
 from voice_companion import readers
 from voice_companion import say
 from voice_companion import state
+from voice_companion import words as vc_words
 from voice_companion import voices
 
 POLL_SECONDS = 0.15  # how often the controller is asked where the voice is
@@ -366,8 +367,8 @@ class Bridge:
         a Japanese voice."""
         from voice_companion import prepare
         try:
-            line_language, voice_language = prepare.languages_of(sentence, config)
-            text = prepare.prepare(sentence, line_language, voice_language, config)
+            voice_language = voices.reading_language(config, language)
+            text = prepare.prepare(sentence, language, voice_language, config)
         except Exception:
             return
         self._add(session, [{"text": text, "source": None}], config.get("voice"), rate, voice_language)
@@ -415,8 +416,10 @@ class Bridge:
         before = state.current_session()
         session = override.strip() if isinstance(override, str) else say.target_session()
         if isinstance(override, str) and before and before != session:
-            # The voice moves to this front end: say so, and name the session it moved to.
-            self._announce(session, "VC focused on %s." % self._focus_name(session), config, rate, language)
+            # The voice moves to this front end: say so in the reading's language, naming the session
+            # it moved to (a Japanese selection hears it in Japanese, not English through a Japanese voice).
+            line = vc_words.say("focus.session", language=language, name=self._focus_name(session))
+            self._announce(session, line, config, rate, language)
         self.voice, self.rate, self.language, self.voice_language = (
             config.get("voice"), rate, language, voice_language)
         identifier, why = self._add(session, segments, self.voice, self.rate, voice_language)

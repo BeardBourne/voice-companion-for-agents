@@ -429,6 +429,9 @@ def _pronounce(text):
     # A tilde right before a figure says "about" (the word list's, as with "this" below):
     # ~3s, ~50%. One between two figures is a range and stays.
     text = _about_other(text, _english_words())
+    # A minus right before a figure is said: "-6.4%" is "minus 6.4 percent". A hyphen after a
+    # letter or a figure (GPT-4, 10-12) is no sign, and a spaced dash is the pause rule's.
+    text = _minus_other(text, {"minus": "minus", "comma": ", "})
     # A slash before a time unit is a rate: "5 MB/s", "requests/min".
     text = _RATE_RE.sub(lambda m: " per " + _PER_UNITS[m.group(1)], text)
     text = _expand_units(text)

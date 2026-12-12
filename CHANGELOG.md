@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The engine copy says "minus" in English, and its checks run
+
+The engine copy is the engine's version where English prose says "minus" before
+a negative figure ("minus 6.4 percent"), as the other languages already did;
+its invariants run in its own tests on every push.
+
 ### The plugin's own words follow the session's language
 
 - Every fixed line Voice Companion says — "Approval needed:", "Question:",

@@ -1,5 +1,11 @@
 # Changelog
 
+### The engine copy keeps Japanese on the basic Kyoko
+
+The engine pinned at 652a8da puts the basic Kyoko ahead of the Siri and
+Enhanced voices for Japanese, chosen by the owner's ear: by ear they say
+English words less clearly, and agent replies are full of them.
+
 ## Unreleased
 
 ### The engine copy reads plain literals as they stand in every language

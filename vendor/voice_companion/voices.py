@@ -24,6 +24,14 @@ import sys
 AUTO = "auto"
 FALLBACK_VOICE = "Samantha (English (US))"  # ships with macOS
 PREFERRED_SIRI_NAME = "Voice 3"
+# The voice an ear chose for a language, ahead of the ladder's own ranking: a
+# (name, quality) pair. Japanese Siri and Enhanced voices rate higher on paper,
+# but say English words — "install", "issue" — far less clearly than the basic
+# Kyoko, and agent replies are full of them. Measured by the owner's ear,
+# 2026-12-12: compact Kyoko best, Enhanced Kyoko and Siri Sakura worse.
+EARS_CHOICE = {
+    "ja": ("Kyoko", 1),
+}
 SAY = os.environ.get("VC_SAY") or "/usr/bin/say"
 # A stand-in for `say`, as the tests use. Every system voice then goes to it,
 # whatever voices this Mac has, so a test can never speak out loud.
@@ -170,7 +178,9 @@ def ladder(language):
     default = _system_default(regions[0] if regions else base)
 
     def rank(voice):
+        favourite = EARS_CHOICE.get(base)
         return (
+            0 if favourite == (voice.name, voice.quality) else 1,
             0 if voice.siri else 1,
             0 if voice.siri and voice.name == PREFERRED_SIRI_NAME else 1,
             -voice.quality,
@@ -238,8 +248,10 @@ def fallback_voice(language="en"):
         return _engine_default(language) or _engine_fallback(language)
     if _base(language) == "en":
         return FALLBACK_VOICE
+    favourite = EARS_CHOICE.get(_base(language))
     for voice in ladder(language):
-        if not voice.siri:
+        # Not the voice that failed: a fallback is a different voice.
+        if not voice.siri and (voice.name, voice.quality) != favourite:
             return _target(voice)
     return _basic_say_voice(language) or FALLBACK_VOICE
 
@@ -420,7 +432,8 @@ def describe(language):
         return "Siri %s (%s)" % (voice.name, voice.language), ""
     word = QUALITY_WORDS.get(voice.quality, "basic")
     label = "%s (%s, %s)" % (voice.name, word, voice.language)
-    hint = "" if voice.quality >= 3 else "a Siri or Premium voice for this language would sound better"
+    chosen = EARS_CHOICE.get(_base(language)) == (voice.name, voice.quality)
+    hint = "" if voice.quality >= 3 or chosen else "a Siri or Premium voice for this language would sound better"
     return label, hint
 
 

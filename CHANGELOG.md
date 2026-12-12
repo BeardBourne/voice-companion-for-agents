@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The keys move by a paragraph with two presses
+
+The engine copy is the engine's version where Previous is always the sentence
+before this one, and two quick presses of Previous or Next move by a paragraph
+(from its start, across replies). Only the 0.25 s double press is timing.
+
 ### Walking back with the Previous key is a sentence at a time again
 
 The engine copy is the engine's version where two presses within 0.25 s (was 0.45)

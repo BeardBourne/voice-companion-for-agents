@@ -78,6 +78,9 @@ RESTART_THRESHOLD = float(os.environ.get("VC_RESTART_THRESHOLD") or "2.0")
 # 0.45 s, which a normal walking rhythm of taps collided with: walking back a sentence at a
 # time turned every second tap into a reply jump. 0.25 s still takes a deliberate double tap.
 DOUBLE_PRESS = float(os.environ.get("VC_DOUBLE_PRESS") or "0.25")
+# The pause the renderer writes between two paragraphs (700 ms; 900 before a heading). A chunk
+# that begins with one of these opens a paragraph, for the two presses that move by a paragraph.
+PARAGRAPH_MS = 700
 PAUSE_SETTLE = float(os.environ.get("VC_PAUSE_SETTLE") or "0.2")
 RESUME_MODE = os.environ.get("VC_RESUME_MODE") or "restart"
 # A controller with nothing to play for this long exits; the next reading
@@ -570,6 +573,20 @@ class Reading:
     def start_of(self, number):
         """The chunk where sentence `number` begins, without any cue before it."""
         return self.stops[max(0, min(len(self.stops) - 1, number))]
+
+    def paragraph_starts(self):
+        """The numbers of the sentences that begin a paragraph: the first, and each one a long
+        pause stands before (the renderer writes 700 ms between paragraphs, 900 before a heading,
+        at the start of the chunk that opens the paragraph)."""
+        starts = [0]
+        for chunk, text in enumerate(self.chunks):
+            if chunk in self.cues:
+                continue
+            match = re.match(r"\s*\[\[slnc (\d+)\]\]", text)
+            number = self.numbers[chunk]
+            if match and int(match.group(1)) >= PARAGRAPH_MS and number > starts[-1]:
+                starts.append(number)
+        return starts
 
     def brief(self, index):
         return {
@@ -2176,21 +2193,21 @@ class Controller:
         return self._start_replay(self._history_index(reading), chunk)
 
     def sentence_back(self, origin=None, within=None):
-        """Say this sentence again; just after its start, the one before it.
+        """One press of Previous: the sentence before this one, wherever in this one the listener is.
+
+        The owner's rule of 2026-12-12: one tap is always the previous sentence, never "this one
+        again", so that a listener walking back needs no timing. To hear the sentence again from
+        its start, press Previous once and then Next once.
 
         `within`, when given, lists the readings the step may go to (a front end's own, see
-        _within): at the first sentence of the first of them, the step says that sentence again
-        rather than going into the reading before it.
+        _within): at the first sentence of the first of them, the step stays there rather than
+        going into the reading before it.
         """
         reading, chunk, heard, active = origin or self._position()
         if reading is None:
             return {"ok": False, "error": "no history"}
-        # A cue is not a sentence: heard in one, the sentence it follows is the one to say again.
+        # A cue is not a sentence: heard in one, the sentence it follows is where the listener is.
         number = reading.sentence_of(chunk)
-        if not active or heard >= RESTART_THRESHOLD:
-            # Nothing is playing: the last sentence again. Or well into a
-            # sentence: that sentence from its start.
-            return self._goto(reading, reading.start_of(number))
         if number > 0:
             return self._goto(reading, reading.start_of(number - 1))
         index = self._history_index(reading)
@@ -2199,6 +2216,46 @@ class Controller:
             before = self.history[index - 1]
             return self._goto(before, before.start_of(len(before.stops) - 1))
         return self._goto(reading, 0)
+
+    def paragraph_back(self, origin=None, within=None):
+        """Two presses of Previous: the paragraph before this one, from its start.
+
+        A paragraph begins at the first sentence of a reading and after the renderer's long pause
+        (see PARAGRAPH_MS). From anywhere in the current paragraph, past its start, this goes to
+        the start of the paragraph before; at the first paragraph of a reply, back into the last
+        paragraph of the one before.
+        """
+        reading, chunk, _heard, _active = origin or self._position()
+        if reading is None:
+            return {"ok": False, "error": "no history"}
+        number = reading.sentence_of(chunk)
+        starts = reading.paragraph_starts()
+        here = max([start for start in starts if start <= number] or [0])
+        before = [start for start in starts if start < here]
+        if before:
+            return self._goto(reading, reading.start_of(before[-1]))
+        index = self._history_index(reading)
+        if index > 0 and (within is None or self.history[index - 1].id in within):
+            earlier = self.history[index - 1]
+            return self._goto(earlier, earlier.start_of(earlier.paragraph_starts()[-1]))
+        return self._goto(reading, 0)
+
+    def paragraph_forward(self):
+        """Two presses of Next: the paragraph after this one, from its start. Return (result, moved by a reply).
+
+        A move by a reply is all that a second quick press would do (see press), as it is for the
+        sentence step.
+        """
+        if self.current is not None and self.current.kind in LIVE_ONLY:
+            return self.reply_forward(), True
+        reading, chunk, _heard, _active = self._position()
+        if reading is None:
+            return self.reply_forward(), True
+        number = reading.sentence_of(chunk)
+        later = [start for start in reading.paragraph_starts() if start > number]
+        if later:
+            return self._goto(reading, reading.start_of(later[0])), False
+        return self.reply_forward(), True
 
     def sentence_forward(self, origin=None, within=None):
         """Go on to the next sentence. Return (result, True if it moved by a reply).
@@ -2342,10 +2399,13 @@ class Controller:
         first, self.gesture = self.gesture, None
         if first and first["key"] == key and 0 <= at - first["at"] <= DOUBLE_PRESS:
             if key == "previous":
-                return self._moved(self.reply_back(first["origin"]))
+                # Two presses: a paragraph, not a reply (the owner, 2026-12-12).
+                return self._moved(self.paragraph_back(first["origin"]))
             if first["reply"]:
                 return self.status()  # the first press already moved by a reply
-            return self._moved(self.reply_forward())
+            result, reply = self.paragraph_forward()
+            self.gesture = {"key": key, "at": at, "origin": first["origin"], "reply": reply}
+            return self._moved(result)
         origin = self._position()
         if key == "previous":
             result, reply = self.sentence_back(origin), False

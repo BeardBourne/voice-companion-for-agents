@@ -36,7 +36,7 @@ import string
 
 THEMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "themes")
 DEFAULT = "default"
-LANGUAGE = "en"  # the language a front end asks for; the other lists are not asked for yet
+LANGUAGE = "en"  # the language asked for when the caller names none
 THEME = DEFAULT  # the theme in use
 _ENDS = ".!?…。！？"  # marks that end a sentence: a full stop after one is dropped
 _FORMATTER = string.Formatter()
@@ -69,6 +69,17 @@ def _read(theme, language):
             found = {}
         _files[(theme, language)] = found
     return _files[(theme, language)]
+
+
+def _spoken(language):
+    """The language asked for when its list is there; None when it is not (English is then said)."""
+    if not language or language == LANGUAGE:
+        return language or None
+    try:
+        _read(DEFAULT, language)
+    except (OSError, ValueError):
+        return None
+    return language
 
 
 def lines(theme=None, language=LANGUAGE):
@@ -114,10 +125,15 @@ def _fill(line, given):
     return text
 
 
-def say(key, **given):
-    """The line `key` of the theme in use, with its fields filled from `given`. An unknown key is a KeyError."""
-    default = _read(DEFAULT, LANGUAGE)[key]
-    line = lines()[key]
+def say(key, language=None, **given):
+    """The line `key` of the theme in use, with its fields filled from `given`. An unknown key is a KeyError.
+
+    `language` asks for another language's list (the front end passes the session's). A
+    language without a file falls back to English rather than crash, as the old behaviour did.
+    """
+    language = _spoken(language) or LANGUAGE
+    default = _read(DEFAULT, language)[key]
+    line = lines(language=language)[key]
     if line != default:
         try:
             return _fill(line, given)
@@ -126,9 +142,9 @@ def say(key, **given):
     return _fill(default, given)
 
 
-def number(count):
+def number(count, language=None):
     """A count in words of the list ("two"), or in figures where the list has no word for it ("12")."""
     try:
-        return say("number.%d" % count)
+        return say("number.%d" % count, language=language)
     except KeyError:
         return "%d" % count

@@ -774,6 +774,7 @@ class Controller:
                     "title": title,
                     "session": self.session,
                     "updated": time.time(),
+                    "waiting": len(self.queue),
                 },
             )
         except OSError:
@@ -1822,6 +1823,7 @@ class Controller:
             while index < len(self.queue) and self._follows_on(index):
                 index += 1  # after what follows that reading already
         self.queue.insert(index, reading)
+        self._sync_media()                     # the record says how many replies wait behind a reading
 
     def _after(self, reading_id):
         """Where a reading that follows `reading_id` goes: right after it when it waits, first in line when it plays
@@ -1932,6 +1934,7 @@ class Controller:
         if why is None:
             self._drop(DROPS["step"])
             self.queue.append(reading)
+            self._sync_media()                 # the record says how many replies wait behind a reading
             if self._cut_due() or self._replay_yields():
                 self._stop_after_sentence()
             self._start_next()

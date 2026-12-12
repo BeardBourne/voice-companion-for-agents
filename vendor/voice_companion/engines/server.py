@@ -40,9 +40,16 @@ from voice_companion import state  # noqa: E402
 
 PAUSE = re.compile(r"\[\[slnc (\d+)\]\]")
 # The renderer marks short pauses around inline code for the system voices,
-# which read flatly without them. A neural voice phrases a sentence by itself
-# and sounds chopped when it is cut there, so only real breaks are kept.
+# which read flatly without them. A neural voice phrases a sentence by itself,
+# and cutting the phrase there sounds chopped. So a short pause never cuts the
+# phrase: where no mark stands next to it, a comma takes its place, and the
+# voice's own break at the comma is the pause (about a fifth of a second; where
+# it already pauses the silence is not lengthened). The placeholder's pause,
+# the only audible mark of what was left out, is kept this way too.
 MIN_PAUSE_MS = 400
+# Marks that already give a voice its own break: a comma standing next to the
+# pause needs no second one.
+_ALREADY = ",;:.!?\u2026、，；：。！？"
 MAX_PAUSE_MS = 5000  # whatever the text says, never stay silent longer than this
 # A neural voice hurries over a dash: it leaves next to no gap where a reader
 # expects a clear break, and the Mac's own voices make one. So a dash between
@@ -163,6 +170,13 @@ def plan(text):
                 steps[-1] = ("pause", max(steps[-1][1], length))
             else:
                 steps.append(("pause", length))
+        elif "".join(words).strip() and "".join(words).rstrip()[-1:] not in _ALREADY:
+            # A short pause with no mark next to it: a comma stands for it, and the voice
+            # breaks at the comma of its own accord.
+            if words:
+                words[-1] = words[-1].rstrip() + ","
+            else:
+                words.append(",")
     words.append((text or "")[position:])
     flush()
     while steps and steps[-1][0] == "pause":

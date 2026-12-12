@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The engine copy keeps the short pauses as commas
+
+The engine copy is the engine's version where a pause under 400 ms with no mark
+beside it becomes a comma for Piper and Kokoro, so the pause after a left-out
+piece is heard on every engine; 400 ms and up stays inserted silence.
+
 ### The engine copy says "minus" in English, and its checks run
 
 The engine copy is the engine's version where English prose says "minus" before

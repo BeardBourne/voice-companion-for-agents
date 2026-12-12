@@ -445,6 +445,8 @@ def print_config(profile):
     print(f"rate={config.get('rate')}")
     for language, chosen in sorted((config.get("voices") or {}).items()):
         print(f"voice.{language}={chosen}")
+    for language, speed in sorted((config.get("rates") or {}).items()):
+        print(f"rate.{language}={speed}")
     print(f"{OTHERS_VOICE}={config.get(OTHERS_VOICE) or voices.AUTO}")
     for key in BOOL_SETTINGS:
         print(f"{key}={'on' if config.get(key) else 'off'}")
@@ -513,6 +515,27 @@ def set_config(args, profile):
         if value is None:
             print("rate must be " + _speed_range())
             return 1
+    elif key.startswith("rate."):
+        # A speed for one language: `vc config rate.es 140`.
+        language = _language_tag(args.key.split(".", 1)[1])
+        if not language:
+            print("Name a language by its code, for example rate.ja, rate.es or rate.zh-Hant.")
+            return 1
+        speeds = dict(config.get("rates") or {})
+        if args.value is None:
+            print(f"rate.{language}={speeds.get(language, config.get('rate'))}")
+            return 0
+        value = _parse_speed(args.value)
+        if value is None:
+            print("rate must be " + _speed_range())
+            return 1
+        if value == config.get("rate"):
+            speeds.pop(language, None)  # the setting's own speed: no line of its own
+        else:
+            speeds[language] = value
+        vc_state.save_config({"rates": speeds})
+        print(f"rate.{language}={value}")
+        return 0
     elif key.startswith("voice."):
         # A voice for one language: `vc config voice.ja Kyoko`.
         language = _language_tag(args.key.split(".", 1)[1])

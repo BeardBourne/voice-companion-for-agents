@@ -308,6 +308,18 @@ def reading_language(config, language):
     return _base(spoken) if spoken else "en"
 
 
+def reading_rate(config, language):
+    """The speed a reading is said at: its language's own setting, or `rate`.
+
+    `vc config rate.es 140` gives Spanish readings 140 words a minute while every
+    other language keeps the setting; a language without one gets `rate`. A
+    reading a front end gives a speed of its own keeps it (see Controller.enqueue).
+    """
+    speeds = config.get("rates") or {}
+    base = _base(language or "en")
+    return speeds.get(base) or speeds.get(language or "") or config.get("rate")
+
+
 def _usable(voice):
     """False for an engine voice whose engine is gone; such a setting is skipped."""
     engines = _engines(voice)

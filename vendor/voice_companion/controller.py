@@ -1660,6 +1660,10 @@ class Controller:
         except (TypeError, ValueError):
             rate = self.rate
         config = state.load_config()
+        # A reading said at the setting takes its language's own speed, if one is set
+        # (`vc config rate.es 140`); a speed a front end gave of its own is kept.
+        if rate == config.get("rate"):
+            rate = voices.reading_rate(config, payload.get("language")) or rate
         reading = Reading(
             reading_id, text, voice, rate, kind,
             payload.get("language"), config.get("voices"),

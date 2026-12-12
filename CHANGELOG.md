@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### A speed for one language
+
+The engine copy is the engine's version with `rate.LANG`: `vc config rate.es 140`
+says Spanish readings (and their labels) at 140 words a minute while every other
+language keeps `rate`. For a listener learning a language. A reading a front end
+gives a speed of its own keeps it.
+
 ### The engine copy offers a second Spanish voice
 
 The engine copy is the engine's version that adds Sharvard, a female Spanish Piper

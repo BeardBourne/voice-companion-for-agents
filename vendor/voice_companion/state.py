@@ -409,6 +409,16 @@ def _checked(data):
         if isinstance(per_language, dict)
         else {}
     )
+    # A speed for one language (see `vc config rate.es 140`): a whole number in the range of
+    # the setting; one that is not reads as no speed for that language.
+    per_language = data.get("rates")
+    result["rates"] = {}
+    if isinstance(per_language, dict):
+        for language, speed in per_language.items():
+            try:
+                result["rates"][str(language)] = min(MAX_RATE, max(MIN_RATE, int(speed)))
+            except (TypeError, ValueError, OverflowError):
+                continue
     for key, (default, kind) in EXTRA_SETTINGS.items():
         if kind == "switch":
             result[key] = as_bool(data.get(key), default)

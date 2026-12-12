@@ -25,13 +25,12 @@ AUTO = "auto"
 FALLBACK_VOICE = "Samantha (English (US))"  # ships with macOS
 PREFERRED_SIRI_NAME = "Voice 3"
 # The voice an ear chose for a language, ahead of the ladder's own ranking: a
-# (name, quality) pair. Japanese Siri and Enhanced voices rate higher on paper,
-# but say English words — "install", "issue" — far less clearly than the basic
-# Kyoko, and agent replies are full of them. Measured by the owner's ear,
-# 2026-12-12: compact Kyoko best, Enhanced Kyoko and Siri Sakura worse.
-EARS_CHOICE = {
-    "ja": ("Kyoko", 1),
-}
+# (name, quality) pair. The old Kyoko was chosen on 2026-12-12 morning for its English
+# words; that evening the owner found it primitive and asked for the better voices
+# instead (Siri Sakura Premium, Enhanced Kyoko), accepting their reading of English
+# terms — so Japanese now follows the ladder's own ranking. Kokoro's Japanese, when
+# its pronunciation data is installed, still wins (ENGINE_EAR).
+EARS_CHOICE = {}
 # A voice of an installed engine that is better than anything the Mac ranks: Kokoro's Japanese
 # (jf_alpha) is natural speech, not the old Kyoko's; the owner heard Kyoko as primitive on
 # 2026-12-12 (and the better Mac voices' English words are worse, see EARS_CHOICE).

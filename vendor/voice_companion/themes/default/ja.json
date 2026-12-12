@@ -107,6 +107,5 @@
 
   "confirm.confirm_words": "はい, いいよ, 進めて, 実行して, 続けて, 正しい, その通り, 合っています",
   "confirm.decline_words": "キャンセル, いいえ, やめて, やっぱりやめる",
-  "confirm.and": "そして",
-  "focus.session": "VC のフォーカスが{name}に移りました。"
+  "confirm.and": "そして"
 }

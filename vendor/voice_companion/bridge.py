@@ -69,7 +69,6 @@ from voice_companion import protocol
 from voice_companion import readers
 from voice_companion import say
 from voice_companion import state
-from voice_companion import words as vc_words
 from voice_companion import voices
 
 POLL_SECONDS = 0.15  # how often the controller is asked where the voice is
@@ -351,28 +350,6 @@ class Bridge:
             return None, say.NOT_TAKEN.get(result.get("why"), result.get("why") or "it was not taken")
         return identifier, ""
 
-    def _focus_name(self, session):
-        """The name a session is said by: "VC app" for a front end's own, else its record's name."""
-        if session in ("vc-say", "vc-linux"):
-            return "VC app"
-        record = state.read_json(os.path.join(state.VC_HOME, "status", session + ".json"))
-        name = record.get("name")
-        return name.strip() if isinstance(name, str) and name.strip() else session
-
-    def _announce(self, session, sentence, config, rate, language):
-        """Say one short line in that session before its reading: the voice moves, and that is heard.
-
-        The line is ours and English ("VC focused on VC app."), so its language is taken from the
-        line itself, never from the selection: a Japanese selection must not hand this sentence to
-        a Japanese voice."""
-        from voice_companion import prepare
-        try:
-            voice_language = voices.reading_language(config, language)
-            text = prepare.prepare(sentence, language, voice_language, config)
-        except Exception:
-            return
-        self._add(session, [{"text": text, "source": None}], config.get("voice"), rate, voice_language)
-
     def read(self, command):
         """Start a reading, and end the one that was going on. Every read ends with one `finished` or `stopped`."""
         sentences = self._sentences(command)
@@ -409,17 +386,11 @@ class Bridge:
             return
         say.stop()  # the voice is taken as `vc say --now` takes it, before the session to read in is chosen
         # A front end may name its own session (the app's "VC app"), so its readings never land in
-        # an agent's. A takeover from another session is announced in that session's voice.
+        # an agent's. The takeover itself is not announced (owner, 2026-12-12: it felt annoying).
         override = command.get("session")
         if override is not None and (not isinstance(override, str) or not override.strip()):
             raise Problem("session must be null or a session name")
-        before = state.current_session()
         session = override.strip() if isinstance(override, str) else say.target_session()
-        if isinstance(override, str) and before and before != session:
-            # The voice moves to this front end: say so in the reading's language, naming the session
-            # it moved to (a Japanese selection hears it in Japanese, not English through a Japanese voice).
-            line = vc_words.say("focus.session", language=language, name=self._focus_name(session))
-            self._announce(session, line, config, rate, language)
         self.voice, self.rate, self.language, self.voice_language = (
             config.get("voice"), rate, language, voice_language)
         identifier, why = self._add(session, segments, self.voice, self.rate, voice_language)

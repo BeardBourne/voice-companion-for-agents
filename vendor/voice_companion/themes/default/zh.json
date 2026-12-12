@@ -107,6 +107,5 @@
 
   "confirm.confirm_words": "是, 好, 可以, 继续, 做吧, 执行吧, 对, 正确, 没错",
   "confirm.decline_words": "取消, 不, 不用了, 算了",
-  "confirm.and": "和",
-  "focus.session": "VC 已切换到{name}。"
+  "confirm.and": "和"
 }

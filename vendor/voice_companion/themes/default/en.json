@@ -107,6 +107,5 @@
 
   "confirm.confirm_words": "yes, y, go ahead, do it, go on, correct, right, you're right, you are right, you're correct, you are correct",
   "confirm.decline_words": "cancel, no, never mind",
-  "confirm.and": "and",
-  "focus.session": "VC focused on {name}."
+  "confirm.and": "and"
 }

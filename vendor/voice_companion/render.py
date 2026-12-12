@@ -1295,6 +1295,14 @@ def _drop_parentheticals(text, comma, minus, caveat=_CAVEAT_RE):
         figure = _figure_aside(inner, minus, spaced)
         if figure is not None:
             return f"{mark} {figure}{mark}" if spaced else f"{mark}{figure}{mark}"
+        # The renderer's own pause markers carry digits ("slnc 300") and must not count, nor
+        # does a left-out piece: the words of the aside itself decide ("48 of 50" has both).
+        aside_text = re.sub(r"\[\[slnc \d+\]\]", " ", inner)
+        if re.search(r"[0-9０-９]", aside_text) and re.search(r"[^\W\d_]", aside_text):
+            # A figure and a word inside the brackets: "48 de 50", "2 tests, 1 doc" changes what
+            # the sentence says, so it is content, set off by the commas. A bare figure (a
+            # citation, a step number) and a word alone are still left out.
+            return f"{mark} {inner}{mark}" if spaced else f"{mark}{inner}{mark}"
         return " " if spaced else ""
 
     reduced = text
@@ -1646,6 +1654,14 @@ def _asides_other(text, pack):
         figure = _figure_aside(inner, pack["minus"], spaced)
         if figure is not None:
             return f"{mark} {figure}{mark}" if spaced else f"{mark}{figure}{mark}"
+        # The renderer's own pause markers carry digits ("slnc 300") and must not count, nor
+        # does a left-out piece: the words of the aside itself decide ("48 of 50" has both).
+        aside_text = re.sub(r"\[\[slnc \d+\]\]", " ", inner)
+        if re.search(r"[0-9０-９]", aside_text) and re.search(r"[^\W\d_]", aside_text):
+            # A figure and a word inside the brackets: "48 de 50", "2 tests, 1 doc" changes what
+            # the sentence says, so it is content, set off by the commas. A bare figure (a
+            # citation, a step number) and a word alone are still left out.
+            return f"{mark} {inner}{mark}" if spaced else f"{mark}{inner}{mark}"
         if spaced:
             return " "
         after = match.string[match.end():match.end() + 1]

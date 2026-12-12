@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### The engine copy says a bracket with a figure and a word
+
+The engine copy is the engine's version where "(48 of 50)" is said as a comma
+clause instead of being left out; a bare figure or words alone still go.
+
 ### The engine copy says "este archivo" in Spanish
 
 The engine copy is the engine's version where a Spanish article and its noun

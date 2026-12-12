@@ -674,7 +674,10 @@ class Controller:
         # Set after a plugin update: finish what is queued, then exit so the
         # next reading starts a controller from the new code.
         self.retiring = False
-        # The switch said off: the line "Voice off." is said first, and the master switch goes off
+        # A Play the reader front end was asked about (see _play_with_reader): (deadline, command)
+        # until it answers took or pass, or the deadline passes.
+        self.play_ask = None
+        # The switch said off: the line "VC off." is said first, and the master switch goes off
         # when nothing plays any more (see off()).
         self.disable_when_quiet = False
         # A microphone in use stops speech (see microphone.py and _mic_hold). `held` is that state:
@@ -2132,12 +2135,54 @@ class Controller:
             return True
         return self._play_pinged()
 
-    def key_passed(self, key):
-        """A reader front end had nothing selected for the Play it was handed: Play does what it does without one.
+    # The reader front end is asked, with a Play, whether it has a selection to take the voice with
+    # ("a selection + Play is always a user action"): taken means it reads, pass means Play acts here.
+    PLAY_ASK_SECONDS = 0.35
 
-        Only while there is still nothing to take up: what started in the meantime is left as it is.
-        """
-        if key == "play" and self._active_reading() is None and not self.queue:
+    def _play_with_reader(self, command):
+        """A Play or ⌃⌥R press: first ask a listening reader front end, then act here if it passes."""
+        if not state.is_disabled() and readers.ask("play", self.session):
+            self.play_ask = (time.monotonic() + self.PLAY_ASK_SECONDS, command)
+            return self.status()
+        return self._play_default(command)
+
+    def _play_default(self, command):
+        """Play without a reader's answer: pause, continue, or read the reply the last ping announced.
+
+        The reader is not asked again here: it passed already."""
+        reading = self._active_reading()
+        if reading is None:
+            if not self.queue:
+                self._play_pinged()
+            return self.status()
+        if self._active_paused():
+            return self.resume()
+        return self.pause() if command == "toggle" else self.status()
+
+    def _drain_play_ask(self):
+        """A reader that did not answer in time: Play does what it does without one."""
+        ask = self.play_ask
+        if ask is None or time.monotonic() < ask[0]:
+            return
+        self.play_ask = None
+        try:
+            self._play_default(ask[1])
+        except Exception as error:
+            state.log("PLAY default failed: %s: %s" % (type(error).__name__, str(error)[:160]))
+
+    def key_passed(self, key, taken=False):
+        """The reader front end's answer to a Play it was asked about.
+
+        `taken`: it is starting a reading of its own — Play does nothing more. Otherwise Play does
+        what it does without a reader: pause, continue, or the reply the last ping announced."""
+        if key != "play":
+            return self.status()
+        ask, self.play_ask = self.play_ask, None
+        if taken:
+            return self.status()
+        if ask is not None:
+            return self._play_default(ask[1])
+        if self._active_reading() is None and not self.queue:
             self._play_pinged()
         return self.status()
 
@@ -2823,11 +2868,11 @@ class Controller:
         if command == "pause":
             return self.pause()
         if command == "resume":
-            return self.resume()
+            return self._play_with_reader("resume")
         if command == "toggle":
-            return self.toggle()
+            return self._play_with_reader("toggle")
         if command == "passed":
-            return self.key_passed(payload.get("key"))
+            return self.key_passed(payload.get("key"), payload.get("taken") is True)
         if command == "interrupt":
             return self.interrupt(payload.get("keep"), payload.get("hand_over") is True)
         if command == "end":
@@ -2917,6 +2962,7 @@ class Controller:
                     state.set_disabled(True)
                     self.disable_when_quiet = False
                     state.log("SWITCH off, after the line")
+                self._drain_play_ask()
             except Exception as error:  # keep serving; the next reading may be fine
                 state.log("CONTROLLER error while moving on: %s: %s" % (type(error).__name__, str(error)[:160]))
                 self._reset_after_error()

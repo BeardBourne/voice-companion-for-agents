@@ -12,7 +12,7 @@ standard output, each flushed at once. docs/architecture.md tells the whole stor
     {"cmd":"pause"}  {"cmd":"resume"}  {"cmd":"toggle"}    the voice in the reading going on
     {"cmd":"back"}  {"cmd":"forward"}       a sentence back or on, within the readings of this bridge
     {"cmd":"rate","rate":250}               a new speed (words a minute; null for the setting), at once
-    {"cmd":"pass"}                          nothing selected for the Play key: it does what it does without one
+    {"cmd":"pass","taken":true|false}       the Play key's answer: a reading started (true) or nothing selected
     {"cmd":"stop"}   {"cmd":"quit"}
 
     {"event":"hello","engine":"0.1.0","protocol":6,"commands":[...],"rate":204,"rates":[90,400]}
@@ -276,12 +276,16 @@ class Bridge:
                 self.write({"event": "play"})
 
     def pass_key(self, command):
-        """Nothing is selected for the Play the front end was told of: Play does what it does without a reader."""
+        """The front end's answer to a Play it was handed: `taken` when it starts its own reading.
+
+        Without it, nothing is selected and Play does what it does without a reader. A selection
+        read is a user action: the answer comes before the read, so the controller waits for that
+        read to take the voice rather than pausing it."""
         asked, self.asked = self.asked, None
         if asked is None or asked[0] is None or time.monotonic() - asked[1] > PASS_SECONDS:
             return  # nothing to answer, or too late: the press is over
         try:
-            client.command(asked[0], "passed", key="play")
+            client.command(asked[0], "passed", key="play", taken=command.get("taken") is True)
         except (OSError, ValueError):
             pass  # no controller: nothing would play
 
@@ -346,6 +350,16 @@ class Bridge:
             return None, say.NOT_TAKEN.get(result.get("why"), result.get("why") or "it was not taken")
         return identifier, ""
 
+    def _announce(self, session, sentence, config, rate, language):
+        """Say one short line in that session before its reading: the voice moves, and that is heard."""
+        from voice_companion import prepare
+        try:
+            voice_language = voices.reading_language(config, language)
+            text = prepare.prepare(sentence, language, voice_language, config)
+        except Exception:
+            return
+        self._add(session, [{"text": text, "source": None}], config.get("voice"), rate, voice_language)
+
     def read(self, command):
         """Start a reading, and end the one that was going on. Every read ends with one `finished` or `stopped`."""
         sentences = self._sentences(command)
@@ -381,7 +395,15 @@ class Bridge:
             self._finish("finished")  # nothing to say: everything handed over has been spoken
             return
         say.stop()  # the voice is taken as `vc say --now` takes it, before the session to read in is chosen
-        session = say.target_session()
+        # A front end may name its own session (the app's "VC app"), so its readings never land in
+        # an agent's. A takeover from another session is announced in that session's voice.
+        override = command.get("session")
+        if override is not None and (not isinstance(override, str) or not override.strip()):
+            raise Problem("session must be null or a session name")
+        before = state.current_session()
+        session = override.strip() if isinstance(override, str) else say.target_session()
+        if isinstance(override, str) and before and before != session:
+            self._announce(session, "VC on VC app.", config, rate, language)
         self.voice, self.rate, self.language, self.voice_language = (
             config.get("voice"), rate, language, voice_language)
         identifier, why = self._add(session, segments, self.voice, self.rate, voice_language)

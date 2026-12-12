@@ -119,11 +119,17 @@ class MediaHelper:
         if not self.follow_current:
             return bool(self.session)
         pinned = vc_state.keys_pin()
+        audible = vc_state.current_session()
         if pinned:
-            # "vc keys NAME": the user chose the session the keys act on; it wins over the last reading.
-            current = pinned
+            # "vc keys NAME" is the default focus ("the pin is only a default"): whatever sounds in
+            # another session is steered while it sounds — a ping, a reply, or the app reading a
+            # selection — and the keys fall back to the pin once that reading is over.
+            if audible and audible != pinned and self._sounds(audible):
+                current = audible
+            else:
+                current = pinned
         else:
-            current = vc_state.current_session()
+            current = audible
         if current != self.session:
             self.session = current
             self.state_path = vc_state.media_path(current) if current else None
@@ -132,6 +138,11 @@ class MediaHelper:
             _log("SESSION " + (current or "none"))
             _write_ready(self)
         return bool(self.session)
+
+    def _sounds(self, session):
+        """True when that session's controller is playing or paused (its media file says so)."""
+        status = vc_state.read_json(vc_state.media_path(session)).get("state")
+        return status in ("playing", "paused")
 
     def _send(self, command, **extra):
         self._refresh_session()

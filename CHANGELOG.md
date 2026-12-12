@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### A run of literals joins with each language's own words
+
+The engine copy is the engine's version where "Revisa `src/`, `tests/` y `docs/`" is
+heard as "estos" once: the joining words of every language (y, o in Spanish; と, か;
+和, 或; and so on) now join a run of left-out pieces as "and" and "or" do in English.
+
 ### A speed for one language
 
 The engine copy is the engine's version with `rate.LANG`: `vc config rate.es 140`

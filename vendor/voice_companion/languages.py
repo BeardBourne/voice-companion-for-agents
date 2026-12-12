@@ -179,7 +179,7 @@ _NEUTRAL = {
     "done": "", "todo": "",
     "this": "", "these": "",
     "stop": ".", "sentence": ".!?", "comma": ", ", "caveat": None,
-    "warning": "", "numbered": False, "range": None, "about": "", "point": "", "counter": None, "forms": {}, "dated": {},
+    "warning": "", "numbered": False, "range": None, "about": "", "point": "", "joins": (), "counter": None, "forms": {}, "dated": {},
     "signs": (), "words": {},
 }
 _CHINESE_CAVEAT = "不|没|沒|无|無|未|勿|别|別|禁止|注意|警告|小心|危险|危險|仅|僅|只|除|必须|必須|务必|務必"
@@ -203,6 +203,7 @@ PACKS = {
         "numbered": True,
         "range": "から",
         "about": "約",
+        "joins": ("と", "や", "か", "または", "及び", "あるいは"),
         "point": "点",
         "counter": r"[約ほぼ]?\s*[0-9０-９][0-9０-９.,，．]*\s*(?:件|人|名|点|円|個|台|回|本|枚|位|分|秒|時間|週間|日|年|月)",
         "forms": {
@@ -312,6 +313,7 @@ PACKS = {
         "warning": "注意",
         "range": "到",
         "about": "约",
+        "joins": ("和", "与", "或", "或者"),
         "point": "点",
     },
     "zh-Hant": {
@@ -332,6 +334,7 @@ PACKS = {
         "warning": "注意",
         "range": "到",
         "about": "約",
+        "joins": ("和", "與", "或", "或者"),
         "point": "點",
     },
     "ko": {
@@ -344,6 +347,7 @@ PACKS = {
         "done": "완료:",
         "todo": "할 일:",
         "this": "이것",
+        "joins": ("와", "과", "또는", "나", "이나"),
         "these": "이것들",
         "stop": ".",
         "sentence": ".!?",
@@ -366,6 +370,7 @@ PACKS = {
         "caveat": r"\b(?:no|nunca|jamás|ni|tampoco|sin|excepto|salvo|solo|sólo|únicamente|aviso|advertencia|cuidado|atención|deben?)\b",
         "warning": "Atención",
         "about": "aproximadamente",
+        "joins": ("y", "e", "o", "u"),
     },
     "fr": {
         "code": "Voici un bloc de code.",
@@ -377,6 +382,7 @@ PACKS = {
         "done": "Fait :",
         "todo": "À faire :",
         "this": "ceci",
+        "joins": ("et", "ou"),
         "these": "ceux-ci",
         "stop": ".",
         "sentence": ".!?",
@@ -393,6 +399,7 @@ PACKS = {
         "done": "Erledigt:",
         "todo": "Offen:",
         "this": "dies",
+        "joins": ("und", "oder"),
         "these": "diese",
         "stop": ".",
         "sentence": ".!?",
@@ -409,6 +416,7 @@ PACKS = {
         "done": "Feito:",
         "todo": "A fazer:",
         "this": "isto",
+        "joins": ("e", "ou"),
         "these": "estes",
         "stop": ".",
         "sentence": ".!?",
@@ -425,6 +433,7 @@ PACKS = {
         "done": "Fatto:",
         "todo": "Da fare:",
         "this": "questo",
+        "joins": ("e", "o"),
         "these": "questi",
         "stop": ".",
         "sentence": ".!?",

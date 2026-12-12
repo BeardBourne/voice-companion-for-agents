@@ -1978,6 +1978,26 @@ _OMITTED_RE = re.compile(
     + _OMITTED % r"|\b(?:and|or)\b"
 )
 _OMITTED_OTHER_RE = re.compile(_OMITTED % "")
+_OMITTED_JOINED = {}  # a pack's joining words -> the pattern of _OMITTED that also takes them
+
+
+def _omitted_other(joins):
+    """The pattern of _OMITTED for another language, whose words join the pieces as "and" does.
+
+    Spanish "y", "o"; Japanese と, か; and so on, from the pack's `joins`. A word of Latin
+    letters is matched as a whole word (so the y of "playa" joins nothing); a kana or han word
+    as it stands.
+    """
+    key = tuple(joins or ())
+    if key not in _OMITTED_JOINED:
+        if key:
+            branch = "|".join(re.escape(word) for word in key)
+            latin = all(re.fullmatch(r"[A-Za-z]+", word) for word in key)
+            snippet = r"|\b(?:" + branch + r")\b" if latin else r"|(?:" + branch + r")"
+        else:
+            snippet = ""
+        _OMITTED_JOINED[key] = re.compile(_OMITTED % snippet)
+    return _OMITTED_JOINED[key]
 _WIDE_SPACE_CODE_RE = re.compile(r"`[ \t\u3000]*\u3000[ \t\u3000]*`")
 _LINE_END_RE = re.compile(r"[ \t]*(?:\n|\Z)")
 # Square and cubic metric units, read in words with agreement ("1 square meter",
@@ -2087,7 +2107,8 @@ def _leave_out_runs(text, words=None):
     """Say "this" for each piece marked as left out, and "these" for several in a row.
 
     In English the determiner right before it gives way (see _DETERMINERS), with its capital
-    if it had one. `words` is the pack of another language, which has no such list.
+    if it had one. `words` is the pack of another language, which has no such list but has the
+    words that join the pieces there ("y", と; see _omitted_other).
     """
     if _OMIT not in text:
         return text
@@ -2097,7 +2118,8 @@ def _leave_out_runs(text, words=None):
         given = match.groupdict().get("determiner")
         return " " + (said[0].upper() + said[1:] if given and given[0].isupper() else said)
 
-    return (_OMITTED_OTHER_RE if words else _OMITTED_RE).sub(repl, text)
+    pattern = _omitted_other(words.get("joins")) if words else _OMITTED_RE
+    return pattern.sub(repl, text)
 
 
 def _name_articles(text):

@@ -32,6 +32,12 @@ PREFERRED_SIRI_NAME = "Voice 3"
 EARS_CHOICE = {
     "ja": ("Kyoko", 1),
 }
+# A voice of an installed engine that is better than anything the Mac ranks: Kokoro's Japanese
+# (jf_alpha) is natural speech, not the old Kyoko's; the owner heard Kyoko as primitive on
+# 2026-12-12 (and the better Mac voices' English words are worse, see EARS_CHOICE).
+ENGINE_EAR = {
+    "ja": ("kokoro", "kokoro:jf_alpha"),
+}
 SAY = os.environ.get("VC_SAY") or "/usr/bin/say"
 # A stand-in for `say`, as the tests use. Every system voice then goes to it,
 # whatever voices this Mac has, so a test can never speak out loud.
@@ -381,6 +387,14 @@ def resolve_voice(voice, language="en", overrides=None):
     chosen = _named((voice or "").strip(), base)
     if chosen:
         return chosen
+    engine_ear = ENGINE_EAR.get(base)
+    if engine_ear:
+        try:
+            from voice_companion import engines
+            if engines.installed(engine_ear[0]):
+                return engine_ear[1]
+        except Exception:
+            pass                                   # an engine that cannot be asked is no choice
     best = ladder(language)
     if best:
         return _target(best[0])

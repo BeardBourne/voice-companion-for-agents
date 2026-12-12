@@ -36,13 +36,13 @@
       "size": 6175,
       "sha256": "7d82d069eccca0f87963bd23c33166fe1ef6d24a6b231543931bfe692397f256"
     },
-    "es/es_ES/sharvard/medium/es_ES-sharvard-medium.onnx": {
-      "size": 76753841,
-      "sha256": "234dc4cf0fdb53ccb76b9b2c4d7ef1330364762674c1b78c1b62d8608c528a54"
+    "es/es_MX/claude/high/es_MX-claude-high.onnx": {
+      "size": 63122309,
+      "sha256": "3ef40a71ea63852cd8ab7e6fa7d2ecdcfa67a0b47c9c48e3f10e02ee02083ea0"
     },
-    "es/es_ES/sharvard/medium/es_ES-sharvard-medium.onnx.json": {
-      "size": 6160,
-      "sha256": "c3d92a576c2fb5ac5120c9feeb6dd09e6577a564e20c75b91981ee1ceb441a90"
+    "es/es_MX/claude/high/es_MX-claude-high.onnx.json": {
+      "size": 4963,
+      "sha256": "1afc81f703c0e4cb3b4d7c0dca096b8b54a98806807f0170cf5eb5557723c12d"
     }
   }
 }

@@ -9,11 +9,13 @@ says Spanish readings (and their labels) at 140 words a minute while every other
 language keeps `rate`. For a listener learning a language. A reading a front end
 gives a speed of its own keeps it.
 
-### The engine copy offers a second Spanish voice
+### The engine copy offers a high quality Spanish voice
 
-The engine copy is the engine's version that adds Sharvard, a female Spanish Piper
-voice (CC BY 3.0, +3.5 dB measured) beside Davefx; Davefx stays the Spanish
-default. `vc setup piper` adds Sharvard alone, about 77 MB.
+The engine copy is the engine's version where Piper's Spanish voice is Claude
+(es_MX-claude-high, high quality, Apache-2.0, 0 dB measured), the default for
+Spanish texts; Davefx (es-ES, CC0) stays as the second. Sharvard is taken out:
+its dataset mixes a male and a female talker. `vc setup piper` adds Claude alone,
+about 63 MB.
 
 ### The engine copy reads round 2
 

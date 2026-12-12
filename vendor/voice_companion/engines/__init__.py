@@ -67,21 +67,21 @@ KOKORO_WPM = 175.0
 # the ones the installer pins, so a voice costs one download and no surprise.
 # Alba is a Scottish speaker, Cori an English one (Cori Samuel, a LibriVox
 # reader): two British voices that differ a little, for the voice of all and
-# the voice of other sessions. Davefx and Sharvard are the Spanish voices, a
-# male and a female one; Davefx is the default, since his licence (CC0) asks
-# nothing of whoever publishes a recording, and Sharvard's (CC BY 3.0) does.
+# the voice of other sessions. Davefx and Claude are the Spanish voices: Claude
+# (es-MX, Apache-2.0, high quality) reads a Spanish text by default, and Davefx
+# (es-ES, CC0) is the second.
 PIPER_LANGUAGES = {
     "en_US-lessac-medium": "en-US",
     "en_GB-alba-medium": "en-GB",
     "en_GB-cori-medium": "en-GB",
     "es_ES-davefx-medium": "es-ES",
-    "es_ES-sharvard-medium": "es-ES",
+    "es_MX-claude-high": "es-MX",
 }
 PIPER_NAMES = {"en_US-lessac-medium": "Lessac", "en_GB-alba-medium": "Alba", "en_GB-cori-medium": "Cori",
-               "es_ES-davefx-medium": "Davefx", "es_ES-sharvard-medium": "Sharvard"}
+               "es_ES-davefx-medium": "Davefx", "es_MX-claude-high": "Claude"}
 PIPER_VOICES = ("en_US-lessac-medium", "en_GB-alba-medium", "en_GB-cori-medium", "es_ES-davefx-medium",
-                "es_ES-sharvard-medium")
-PIPER_DEFAULTS = {"en": "en_US-lessac-medium", "es": "es_ES-davefx-medium"}
+                "es_MX-claude-high")
+PIPER_DEFAULTS = {"en": "en_US-lessac-medium", "es": "es_MX-claude-high"}
 # Words per minute at length_scale 1.0; the `rate` setting is in words per minute.
 PIPER_WPM = 200.0
 

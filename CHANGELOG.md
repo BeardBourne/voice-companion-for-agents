@@ -8,7 +8,7 @@
   the step words, "Still working.", the ping lines — was English in every
   session. The reply hook remembers the language of what it reads, and each
   hook adopts it at its start, so a Japanese session hears 許可が必要です and a
-  Spanish one Oprobación necesaria... (the word lists of the engine's default
+  Spanish one Aprobación necesaria... (the word lists of the engine's default
   theme, shipped as data earlier and now used). A language without a list
   keeps English, as before.
 - The engine at the new pin checks the module language against the lists, so

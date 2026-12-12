@@ -118,7 +118,12 @@ class MediaHelper:
     def _refresh_session(self):
         if not self.follow_current:
             return bool(self.session)
-        current = vc_state.current_session()
+        pinned = vc_state.keys_pin()
+        if pinned:
+            # "vc keys NAME": the user chose the session the keys act on; it wins over the last reading.
+            current = pinned
+        else:
+            current = vc_state.current_session()
         if current != self.session:
             self.session = current
             self.state_path = vc_state.media_path(current) if current else None
@@ -269,6 +274,12 @@ class MediaHelper:
                         self.dead_checks = 0
                     else:
                         self.dead_checks += 1
+                    if self.dead_checks >= 5 and self.follow_current and vc_state.keys_pin():
+                        # The session the user pinned the keys to is gone: let them follow the last reading.
+                        vc_state.set_keys_pin(None)
+                        _log("PIN cleared: its session is gone")
+                        self.last_signature = None
+                        self.dead_checks = 0
                     if self.dead_checks >= 5 and not self.follow_current:
                         _log("EXIT controller gone")
                         _clear_ready()

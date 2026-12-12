@@ -22,6 +22,9 @@ VENV = os.path.join(VC_HOME, "venv")
 CLI_SHIM = os.path.join(VC_HOME, "bin", "vc")
 DISABLED = os.path.join(VC_HOME, "disabled")
 CURRENT = os.path.join(VC_HOME, "current")
+# The session the user pinned the keys to ("vc keys NAME"): the media keys act on it until it is
+# cleared or that session is gone, whatever played last.
+KEYS_PIN = os.path.join(VC_HOME, "keys-session")
 MEDIA_READY = os.path.join(VC_HOME, "media.ready")
 MEDIA_LOCK = os.path.join(VC_HOME, "media.lock")
 CONFIG = os.environ.get("VC_CONFIG") or os.path.join(VC_HOME, "config.json")
@@ -294,6 +297,36 @@ def set_current(session_id):
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(session_key(session_id))
         os.replace(tmp, CURRENT)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def keys_pin():
+    """The session the keys were pinned to, or None (they follow the last reading)."""
+    try:
+        with open(KEYS_PIN, "r", encoding="utf-8") as handle:
+            return handle.read().strip() or None
+    except OSError:
+        return None
+
+
+def set_keys_pin(session_id):
+    """Pin the keys to a session ("vc keys NAME"); None clears the pin (they follow the last reading)."""
+    if not session_id:
+        try:
+            os.unlink(KEYS_PIN)
+        except FileNotFoundError:
+            pass
+        return
+    ensure_dirs()
+    fd, tmp = private_temp(KEYS_PIN)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(session_key(session_id))
+        os.replace(tmp, KEYS_PIN)
     finally:
         try:
             os.unlink(tmp)

@@ -1090,6 +1090,28 @@ def turn_off():
     return 0
 
 
+def keys_command(args):
+    """Which session the media keys act on: pinned with --session, released with --last, shown alone."""
+    if getattr(args, "last", False):
+        vc_state.set_keys_pin(None)
+        print("The keys follow the last reading.")
+        return 0
+    name = getattr(args, "session", None)
+    if name:
+        vc_state.set_keys_pin(name)
+        print("The keys act on %s." % vc_state.keys_pin())
+        return 0
+    pinned = vc_state.keys_pin()
+    current = vc_state.current_session()
+    if pinned:
+        print("The keys act on %s (pinned)." % pinned)
+    elif current:
+        print("The keys follow the last reading; the last was %s." % current)
+    else:
+        print("The keys follow the last reading.")
+    return 0
+
+
 def turn_on(args):
     """The master switch, on: what comes is read again, and the controller of the session with the
     voice says "Voice on."; one is started when none listens, so the switch is heard."""
@@ -1166,6 +1188,10 @@ def build_parser(profile=None):
     setup_parser.add_argument("--remove", action="store_true", help="delete the private environment")
     setup_parser.add_argument("--force", action="store_true", help="rebuild it even if PyObjC already loads")
     setup_parser.add_argument("--dry-run", action="store_true", help="show what would run")
+
+    keys_parser = sub.add_parser("keys")
+    keys_parser.add_argument("--session", default=None, help="pin the media keys to this session")
+    keys_parser.add_argument("--last", action="store_true", help="let the keys follow the last reading again")
 
     helpers_parser = sub.add_parser("helpers")
     helpers_parser.add_argument("action", choices=("retire", "stop"))
@@ -1330,6 +1356,8 @@ def main(argv=None, profile=None):
         return set_config(args, profile)
     if cmd == "helpers":
         return helpers_command(args)
+    if cmd == "keys":
+        return keys_command(args)
     if cmd == "test":
         return test_voice(args)
     if cmd == "say":

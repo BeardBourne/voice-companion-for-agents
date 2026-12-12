@@ -1,5 +1,11 @@
 # Changelog
 
+### A reply too short to tell is read in the session's language
+
+Engine d5d6199: text with no word or letter of any language — "Listo.",
+"3.5" — is read in the language the session was last in, instead of English.
+A reply that holds any evidence of its own keeps it; English never moves.
+
 ### A hash with one letter-figure change is left out too
 
 The engine pinned at 29a45e1 reads a token of seven or more hex characters

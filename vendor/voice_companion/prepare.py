@@ -30,13 +30,15 @@ from voice_companion import render
 from voice_companion import voices
 
 
-def languages_of(text, config):
+def languages_of(text, config, fallback="en"):
     """(the language the text is written in, the language of the voice that reads it).
 
     With detection off, the configured voice reads every text, and its
     language decides how the text is prepared. See voices.reading_language.
+    `fallback` is the language returned when the text holds no evidence of one
+    (see languages.detect): the language the conversation was last in.
     """
-    language = languages.detect(text) if config.get("languages", True) else languages.DEFAULT
+    language = languages.detect(text, fallback) if config.get("languages", True) else languages.DEFAULT
     return language, voices.reading_language(config, language)
 
 

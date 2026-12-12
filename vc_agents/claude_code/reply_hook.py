@@ -325,10 +325,18 @@ def _take_question(state, session_id, turn=None, said=None):
 
 # --- speaking ------------------------------------------------------------------
 
-def _languages(text, config):
-    """(the language a text is written in, the language of the voice that reads it)."""
+def _languages(text, config, session_id=None):
+    """(the language a text is written in, the language of the voice that reads it).
+
+    A text too short to tell — "Listo." — is read in the language this session
+    was last in, not in English: a bare word holds no evidence of its own.
+    """
     from voice_companion import prepare
-    return prepare.languages_of(text, config)
+    fallback = "en"
+    if session_id:
+        from vc_agents.claude_code import sessions
+        fallback = sessions.session_language(session_id)
+    return prepare.languages_of(text, config, fallback=fallback)
 
 
 def _enqueue_text(session_id, text, reading_id, kind, config, language="en", segments=None, follows=None):
@@ -517,7 +525,7 @@ def _finish_turn(message, session_id, transcript_path=None, turn_key=None, said=
     return None if duplicate else (question, replies, reading_id, after_updates)
 
 
-def _final_reading(reply, question, config, after_updates=False, replies=()):
+def _final_reading(reply, question, config, after_updates=False, replies=(), session_id=None):
     """The final reply as a voice reads it: (text, segments to send, the voice's language, seconds), or None.
 
     The question goes at the end, unless the reply asked it itself, and the choices of its reply
@@ -525,7 +533,7 @@ def _final_reading(reply, question, config, after_updates=False, replies=()):
     judged on what it says, so that labels only a table or a code block holds are said.
     """
     from vc_agents import cues
-    language, voice_language = _languages(reply, config)
+    language, voice_language = _languages(reply, config, session_id)
     heard = hearing(reply, config) if replies else None
     whole = say_commands(_with_question(reply, question, replies, heard))
     text = prepare_text(whole, language, voice_language, config)
@@ -544,7 +552,7 @@ def read_final(message, session_id, transcript_path=None, turn_key=None, config=
     if finished is None or vc_state.is_disabled():
         return
     question, replies, reading_id, after_updates = finished
-    made = _final_reading((message or "").strip(), question, config, after_updates, replies)
+    made = _final_reading((message or "").strip(), question, config, after_updates, replies, session_id)
     if made is None:
         return
     text, segments, voice_language, seconds = made
@@ -572,7 +580,7 @@ def ping_final(message, session_id, target, name, transcript_path=None, turn_key
     question, replies, reading_id, _after_updates = finished
     reply = (message or "").strip()
     line = say_commands(pings.ping_line(name, reply, question))
-    language, voice_language = _languages(line, config)
+    language, voice_language = _languages(line, config, session_id)
     text = prepare_text(line, language, voice_language, config)
     made = _final_reading(reply, question, config, replies=replies) if reply or question else None
     attached = None
@@ -625,7 +633,7 @@ def read_updates(transcript_path, session_id, config=None, updates=True, since=N
                 _count_update(entry)
             save_state(state)
     body = say_commands("\n\n".join(said for _uuid, said in audible))
-    language, voice_language = _languages(body, config)
+    language, voice_language = _languages(body, config, session_id)
     text = prepare_text(body, language, voice_language, config)
     if not text:
         return False
@@ -819,7 +827,7 @@ def _say_choices(session_id, replies, config, turn, since):
     spoken = _spoken_version(session_id, since) if line else None
     if spoken is None:
         return
-    language, voice_language = _languages(line, config)
+    language, voice_language = _languages(line, config, session_id)
     _enqueue_text(session_id, prepare_text(line, language, voice_language, config),
                   "choices-" + _digest("%s\0%s" % (session_id, turn)), kinds.FINAL, config, voice_language,
                   follows=spoken)
@@ -908,7 +916,7 @@ def _brief_missed(reply, data, config, why=True):
     if why:
         from voice_companion import words
         line = words.say("brief.unavailable")
-        language, voice_language = _languages(line, config)
+        language, voice_language = _languages(line, config, session_id)
         _enqueue_text(session_id, prepare_text(line, language, voice_language, config),
                       "brief-off-" + _digest("%s\0%s" % (session_id, data.get("prompt_id"))), kinds.PROMPT, config,
                       voice_language)

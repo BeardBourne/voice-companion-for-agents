@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### The plugin's own words follow the session's language
+
+- Every fixed line Voice Companion says — "Approval needed:", "Question:",
+  the step words, "Still working.", the ping lines — was English in every
+  session. The reply hook remembers the language of what it reads, and each
+  hook adopts it at its start, so a Japanese session hears 許可が必要です and a
+  Spanish one Oprobación necesaria... (the word lists of the engine's default
+  theme, shipped as data earlier and now used). A language without a list
+  keeps English, as before.
+- The engine at the new pin checks the module language against the lists, so
+  an untranslated language never raises.
+
 ### Brief asks for sentences, a reason and one closing question
 
 - The request to the agent said "a few conversational sentences... about 100

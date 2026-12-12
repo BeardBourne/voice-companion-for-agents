@@ -45,6 +45,27 @@ def plain(text):
     return re.sub(r"\s+", " ", re.sub(r"\[\[slnc \d+\]\]", " ", text)).strip()
 
 
+class AnotherLanguageTest(unittest.TestCase):
+    """The plugin's own lines follow the session's language (sessions.use_language sets words.LANGUAGE)."""
+
+    def setUp(self):
+        from voice_companion import words
+        self.addCleanup(setattr, words, "LANGUAGE", words.LANGUAGE)
+
+    def test_the_approval_line_is_in_the_sessions_language(self):
+        from voice_companion import words
+        from vc_agents import prompts
+        words.LANGUAGE = "ja"
+        self.assertTrue(prompts.prompt_line("Bash", {"description": "run the tests"})
+                        .startswith("許可が必要です："))
+        words.LANGUAGE = "es"
+        self.assertTrue(prompts.prompt_line("Bash", {"description": "run the tests"})
+                        .startswith("Aprobación necesaria: "))
+        words.LANGUAGE = "ru"  # no list of its own: English, as before
+        self.assertTrue(prompts.prompt_line("Bash", {"description": "run the tests"})
+                        .startswith("Approval needed: "))
+
+
 class ActionTest(unittest.TestCase):
     """What a call does, in words: the agent's own description of a command, else the kind of work."""
 

@@ -132,6 +132,8 @@ def _peek(session_id):
 # --- saying a step -----------------------------------------------------------------------
 
 def say(session_id, key, fields, reading_id, config):
+    from vc_agents.claude_code import sessions
+    sessions.use_language(session_id)
     """Hand one line of the word list to the engine as a step. Return the engine's answer, or None.
 
     Nothing is said when the voice moved to another session while this was on its way.
@@ -286,6 +288,7 @@ def before_tool(data, config, speak=True):
         try:
             from vc_agents.claude_code import sessions
             from voice_companion import words
+            sessions.use_language(session_id)
             sessions.note_step(session_id, words.say(line[0], **line[1]))
         except Exception:
             pass

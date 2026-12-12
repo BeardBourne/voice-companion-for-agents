@@ -195,6 +195,8 @@ def main():
     if not isinstance(data, dict):
         return 0
     session_id = str(data.get("session_id") or "unknown")
+    from vc_agents.claude_code import sessions
+    sessions.use_language(session_id)  # the lines of this process, in the session's language
     cwd = data.get("cwd")
     # A helper agent's request waits for the user as much as the main agent's does, so it is said too.
     line = line_for(data)

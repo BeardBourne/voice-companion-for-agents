@@ -66,6 +66,7 @@ def main():
     if not isinstance(data, dict) or data.get("agent_id"):
         return 0
     session_id = str(data.get("session_id") or "unknown")
+    sessions.use_language(session_id)  # the lines of this process, in the session's language
     cwd = data.get("cwd")
     event = data.get("hook_event_name")
     if event == "SessionEnd":

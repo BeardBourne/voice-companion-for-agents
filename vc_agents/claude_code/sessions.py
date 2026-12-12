@@ -81,6 +81,10 @@ USER_TAGS = ("pasted_content", "bash-input")
 SCHEDULING_TOOLS = ("CronCreate", "ScheduleWakeup", "mcp__ccd_session__start_session")
 SCHEDULED = os.path.join(vc_state.VC_HOME, "scheduled.json")
 SCHEDULED_LOCK = os.path.join(vc_state.VC_HOME, "scheduled.lock")
+# The language of each session's texts, so that the words said with them are said in it
+# (see use_language). Small on purpose: the latest session id wins, and the file forgets.
+LANGUAGES = os.path.join(vc_state.VC_HOME, "session-languages.json")
+MAX_LANGUAGES = 50
 TIMER_FOR = 30 * 24 * 3600.0
 # How many of a session's latest replies the keys go through once the voice comes to it (see relist).
 REPLAY_REPLIES = 10
@@ -678,6 +682,48 @@ def note_stop(session_id, said_name, waits=None):
     """
     standing.update(session_id, name=said_name, state="waiting" if waits else "done", waits=waits or None, step=None,
                     helper=None, ended=True)
+
+
+def note_language(session_id, language):
+    """Remember the language of a text the session read, for the words said with it."""
+    session_id, language = str(session_id or ""), str(language or "")
+    if not session_id or not language:
+        return
+    try:
+        with open(LANGUAGES, encoding="utf-8") as handle:
+            kept = json.load(handle)
+        if not isinstance(kept, dict):
+            kept = {}
+    except (OSError, ValueError):
+        kept = {}
+    kept.pop(session_id, None)
+    kept[session_id] = language
+    while len(kept) > MAX_LANGUAGES:
+        del kept[next(iter(kept))]
+    try:
+        os.makedirs(os.path.dirname(LANGUAGES), exist_ok=True)
+        with open(LANGUAGES, "w", encoding="utf-8") as handle:
+            json.dump(kept, handle)
+    except OSError:
+        pass
+
+
+def session_language(session_id):
+    """The language the session last read, English until it read another."""
+    try:
+        with open(LANGUAGES, encoding="utf-8") as handle:
+            kept = json.load(handle)
+        language = kept.get(str(session_id or "")) if isinstance(kept, dict) else None
+        return language if isinstance(language, str) and language else "en"
+    except (OSError, ValueError):
+        return "en"
+
+
+def use_language(session_id):
+    """Make the word list of this process speak the session's language (each hook is a process)."""
+    from voice_companion import words
+    words.LANGUAGE = session_language(session_id)
+    return words.LANGUAGE
 
 
 def forget(session_id):

@@ -350,8 +350,12 @@ def _enqueue_text(session_id, text, reading_id, kind, config, language="en", seg
     import subprocess
     from voice_companion import client
     from voice_companion import voices
+    from voice_companion import words
+    from vc_agents.claude_code import sessions
     voice = config.get("voice") or voices.AUTO
     rate = config.get("rate") or vc_state.DEFAULT_CONFIG["rate"]
+    sessions.note_language(session_id, language)
+    words.LANGUAGE = language if isinstance(language, str) and language else "en"
     result = client.enqueue(session_id, text, reading_id, voice, rate, kind=kind, language=language,
                             segments=segments, follows=follows)
     if result.get("ok"):

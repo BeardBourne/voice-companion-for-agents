@@ -330,5 +330,21 @@ class TurnStartTest(StepCase):
         self.assertEqual([p for p in self.recorder.every() if p.get("cmd") == "heartbeat"], [])
 
 
+class SessionLanguageTest(unittest.TestCase):
+    def test_the_language_is_remembered_and_read_back(self):
+        import tempfile
+        from unittest import mock
+        from vc_agents.claude_code import sessions
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(sessions, "LANGUAGES", os.path.join(folder, "session-languages.json")):
+                self.assertEqual(sessions.session_language("s-one"), "en")
+                sessions.note_language("s-one", "ja")
+                self.assertEqual(sessions.session_language("s-one"), "ja")
+                self.assertEqual(sessions.use_language("s-one"), "ja")
+                from voice_companion import words
+                self.assertEqual(words.LANGUAGE, "ja")
+                words.LANGUAGE = "en"
+
+
 if __name__ == "__main__":
     unittest.main()

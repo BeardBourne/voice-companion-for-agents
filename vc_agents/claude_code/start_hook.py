@@ -270,6 +270,7 @@ def main():
     if data.get("agent_id"):
         return 0  # a helper agent's events are not the conversation the user hears
     session_id = str(data.get("session_id") or "unknown")
+    sessions.use_language(session_id)  # the lines of this process, in the session's language
     cwd = data.get("cwd")
     prompt = data.get("prompt") if isinstance(data.get("prompt"), str) else ""
     if not context.attended():

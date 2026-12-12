@@ -283,12 +283,12 @@ With the media keys set up, the keyboard works too.
 |---|---|
 | Play/pause | Pause or play |
 | Play/pause, twice | Stop: end what plays and drop what waits |
-| Previous | Say the sentence again; just after its start, the one before it |
-| Previous, twice | This reply from its start; at its start, the reply before it |
+| Previous | The sentence before this one, wherever in it you are |
+| Previous, twice | The paragraph before this one, from its start; at the first, the reply before |
 | Next | Skip to the next sentence; with nothing newer, say where things stand |
 | Next, twice | Skip to the next reply |
 
-One press moves by a sentence, two quick presses by a reply, and a single press
+One press moves by a sentence, two quick presses by a paragraph, and a single press
 acts at once: it never waits to see whether a second one follows.
 
 Final replies (in Brief, spoken versions) make a list that Previous and Next walk

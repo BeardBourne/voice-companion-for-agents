@@ -14,7 +14,11 @@ Note: MPRemoteCommandCenter delivers discrete commands, not key down/up events.
 A true long press is therefore not available here. Interrupt is a quick double
 Play/Pause; a single Play/Pause pauses or resumes. The previous and next keys
 are passed on with the moment they were pressed: the playback controller makes
-a sentence step of one press and a reply step of two quick ones.
+a sentence step of one press and a paragraph step of two quick ones.
+
+The helper also registers the keyboard shortcuts that do not depend on the Now Playing
+arbitration (hotkeys.py): ⌃⌥R does exactly what Play does, and ⌃⌥V turns the whole engine
+on or off. After music or a video played, macOS gives it the media key; these still come here.
 """
 import argparse
 import fcntl
@@ -25,6 +29,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from voice_companion import client  # noqa: E402
+from voice_companion import hotkeys  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
 
 try:
@@ -101,10 +106,12 @@ class MediaHelper:
         self.info_center = MediaPlayer.MPNowPlayingInfoCenter.defaultCenter()
         self.command_center = MediaPlayer.MPRemoteCommandCenter.sharedCommandCenter()
         self.last_toggle = 0.0
+        self.hotkeys = None
         self.last_signature = None
         self.last_alive_check = 0.0
         self.dead_checks = 0
         self._register()
+        self._register_hotkeys()
         self._refresh_session()
 
     def _refresh_session(self):
@@ -146,6 +153,44 @@ class MediaHelper:
             return self._send("interrupt")
         self.last_toggle = now
         return self._send("toggle")
+
+    def _register_hotkeys(self):
+        """⌃⌥R and ⌃⌥V on the application's event target, whatever owns the media key."""
+        try:
+            self.hotkeys = hotkeys.HotKeys(self._hot_pressed)
+            taken = self.hotkeys.register()
+        except Exception as error:  # a missing framework must not stop the media keys
+            _log("HOTKEYS failed: %s" % type(error).__name__)
+            return
+        for name in taken:
+            _log("HOTKEY %s registered" % hotkeys.SHORTCUTS[name])
+        for name, status in getattr(self.hotkeys, "errors", {}).items():
+            _log("HOTKEY %s refused (%d)" % (hotkeys.SHORTCUTS[name], status))
+
+    def _hot_pressed(self, name):
+        """A shortcut pressed: Play's own logic, or the engine's switch."""
+        _log("HOTKEY " + name)
+        if name == hotkeys.SWITCH:
+            return self._switch()
+        return self._toggle(None)
+
+    def _switch(self):
+        """⌃⌥V: the whole engine off, and on again. Off stops what plays and drops what waits."""
+        self._refresh_session()
+        try:
+            if vc_state.is_disabled():
+                vc_state.set_disabled(False)
+                _log("SWITCH on")
+                if self.session:
+                    client.command(self.session, "on")
+            else:
+                vc_state.set_disabled(True)
+                _log("SWITCH off")
+                if self.session:
+                    client.command(self.session, "off")
+        except Exception:
+            pass
+        return MediaPlayer.MPRemoteCommandHandlerStatusSuccess
 
     def _next(self, _event):
         return self._send("next", at=time.time())

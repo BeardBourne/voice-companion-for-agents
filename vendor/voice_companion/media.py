@@ -23,6 +23,7 @@ on or off. After music or a video played, macOS gives it the media key; these st
 import argparse
 import fcntl
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -180,13 +181,18 @@ class MediaHelper:
         The session's controller says "Voice off." or "Voice on." (its own on() and off()), so the
         switch is heard; with no controller to say it, the switch is written here, silently."""
         self._refresh_session()
+        word = "on" if vc_state.is_disabled() else "off"
+        # Through the `vc` command: it starts a controller if none is running, and the controller
+        # says "Voice on." or "Voice off." (the switch must be heard).
+        shim = vc_state.CLI_SHIM
         try:
-            if self.session:
-                client.command(self.session, "on" if vc_state.is_disabled() else "off")
-                _log("SWITCH " + ("on" if vc_state.is_disabled() else "off") + " asked of the controller")
+            if os.path.isfile(shim):
+                subprocess.Popen([shim, word], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                _log("SWITCH %s through vc" % word)
             else:
-                vc_state.set_disabled(not vc_state.is_disabled())
-                _log("SWITCH %s silently" % ("off" if vc_state.is_disabled() else "on"))
+                vc_state.set_disabled(word == "off")
+                _log("SWITCH %s silently" % word)
         except Exception:
             pass
         return MediaPlayer.MPRemoteCommandHandlerStatusSuccess
@@ -263,10 +269,13 @@ class MediaHelper:
                         self.dead_checks = 0
                     else:
                         self.dead_checks += 1
-                    if self.dead_checks >= 5:
+                    if self.dead_checks >= 5 and not self.follow_current:
                         _log("EXIT controller gone")
                         _clear_ready()
                         os._exit(0)
+                    # The shared helper (no --session) stays: ⌃⌥R and ⌃⌥V must reach Voice
+                    # Companion even before any reading has started a controller. It follows
+                    # the current session whenever one answers.
             except Exception:
                 pass
             time.sleep(POLL_INTERVAL)

@@ -1072,22 +1072,34 @@ def helpers_command(args):
 
 
 def turn_off():
-    """The master switch, off: nothing is read from now on, and every controller is told. A front end may add to this."""
-    vc_state.set_disabled(True)
-    for session in client.live_sessions():
+    """The master switch, off: nothing is read from now on, and every controller is told. A front end may add to this.
+
+    With a controller listening, it says "Voice off." and turns the switch off itself (the switch
+    must be heard); the switch here is the fallback for when nothing can announce it."""
+    live = list(client.live_sessions())
+    announced = False
+    for session in live:
         try:
-            client.command(session, "off")
+            answer = client.command(session, "off")
+            announced = announced or bool(isinstance(answer, dict) and answer.get("ok"))
         except (OSError, ValueError):
             pass
+    if not announced:
+        vc_state.set_disabled(True)
     print("Voice Companion is off.")
     return 0
 
 
 def turn_on(args):
-    """The master switch, on: what comes is read again, and the controller of the session with the voice is told."""
+    """The master switch, on: what comes is read again, and the controller of the session with the
+    voice says "Voice on."; one is started when none listens, so the switch is heard."""
+    session = _session(args) or vc_state.current_session() or "vc-say"
     vc_state.set_disabled(False)
-    session = _session(args)
-    if session and client.is_available(session):
+    try:
+        client.ensure_controller(session)
+    except (OSError, ValueError):
+        pass
+    if client.is_available(session):
         client.command(session, "on")
     print("Voice Companion is on.")
     return 0

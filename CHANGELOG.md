@@ -1,5 +1,10 @@
 # Changelog
 
+### A hash with one letter-figure change is left out too
+
+The engine pinned at 29a45e1 reads a token of seven or more hex characters
+with both a letter and a figure as an address is read: left out, "this".
+
 ### The engine copy keeps Japanese on the basic Kyoko
 
 The engine pinned at 652a8da puts the basic Kyoko ahead of the Siri and

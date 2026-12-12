@@ -933,11 +933,12 @@ def _gap(left, right, written):
 #
 # So is a hash or a long id: a token that stands alone (no letter, figure, "_", "-" or "/"
 # touches it, and no point that joins it to a word) and has one of three shapes. Seven or more
-# hex characters that change between a letter and a figure at least twice: a1b289a, a digest.
-# Once is a word joined to a number, which the rulebook reads (ed25519, like python3), and
-# letters or figures alone are a word or a number (deadbeef, 20261212). A UUID: hex groups of
-# 8, 4, 4, 4 and 12 joined by hyphens. Twenty or more letters, figures, "_" and "-" that change
-# between a letter and a figure at least four times: the id of a call or a key.
+# hex characters with both a letter and a figure: a1b289a, 820878f, a digest. There is no finer
+# line to draw: a short hash and a word joined to a number (ed25519, abc1234) have the same
+# shape, and a hash is what prose has far more of. Letters alone or figures alone are still a
+# word or a number (deadbeef, 20261212). A UUID: hex groups of 8, 4, 4, 4 and 12 joined by
+# hyphens. Twenty or more letters, figures, "_" and "-" that change between a letter and a
+# figure at least four times: the id of a call or a key.
 _BARE_RE = re.compile(
     r"(?P<address><?(?:(?<![\w+.-])[a-z][\w+.-]*://|(?<![\w.-])www\.)[^\s<>\u0080-\U0010ffff]+>?)"
     r"|(?P<slashed>(?<![\w/.~@<>$+-])[\w.@~+$-]*(?:/[\w.@~+$-]*)+)"
@@ -956,7 +957,7 @@ def _is_id(token):
         return True
     changes = len(_LETTER_FIGURE_RE.findall(token))
     if _HEX_RE.fullmatch(token):
-        return changes >= 2
+        return changes >= 1
     return len(token) >= 20 and changes >= 4
 
 

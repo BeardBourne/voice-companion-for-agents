@@ -2143,6 +2143,7 @@ class Controller:
         """A Play or ⌃⌥R press: first ask a listening reader front end, then act here if it passes."""
         if not state.is_disabled() and readers.ask("play", self.session):
             self.play_ask = (time.monotonic() + self.PLAY_ASK_SECONDS, command)
+            state.log("PLAY asked a reader front end (session %s)" % (self.session or "?"))
             return self.status()
         return self._play_default(command)
 
@@ -2178,6 +2179,7 @@ class Controller:
         if key != "play":
             return self.status()
         ask, self.play_ask = self.play_ask, None
+        state.log("PLAY answered: " + ("taken" if taken else "pass"))
         if taken:
             return self.status()
         if ask is not None:

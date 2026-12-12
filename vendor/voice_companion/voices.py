@@ -391,7 +391,7 @@ def resolve_voice(voice, language="en", overrides=None):
     if engine_ear:
         try:
             from voice_companion import engines
-            if engines.installed(engine_ear[0]):
+            if engines.usable(engine_ear[1]):      # installed AND able to speak that language
                 return engine_ear[1]
         except Exception:
             pass                                   # an engine that cannot be asked is no choice

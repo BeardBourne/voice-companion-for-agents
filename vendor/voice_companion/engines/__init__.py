@@ -67,15 +67,17 @@ KOKORO_WPM = 175.0
 # the ones the installer pins, so a voice costs one download and no surprise.
 # Alba is a Scottish speaker, Cori an English one (Cori Samuel, a LibriVox
 # reader): two British voices that differ a little, for the voice of all and
-# the voice of other sessions.
+# the voice of other sessions. Davefx is the Spanish voice, for Spanish texts.
 PIPER_LANGUAGES = {
     "en_US-lessac-medium": "en-US",
     "en_GB-alba-medium": "en-GB",
     "en_GB-cori-medium": "en-GB",
+    "es_ES-davefx-medium": "es-ES",
 }
-PIPER_NAMES = {"en_US-lessac-medium": "Lessac", "en_GB-alba-medium": "Alba", "en_GB-cori-medium": "Cori"}
-PIPER_VOICES = ("en_US-lessac-medium", "en_GB-alba-medium", "en_GB-cori-medium")
-PIPER_DEFAULTS = {"en": "en_US-lessac-medium"}
+PIPER_NAMES = {"en_US-lessac-medium": "Lessac", "en_GB-alba-medium": "Alba", "en_GB-cori-medium": "Cori",
+               "es_ES-davefx-medium": "Davefx"}
+PIPER_VOICES = ("en_US-lessac-medium", "en_GB-alba-medium", "en_GB-cori-medium", "es_ES-davefx-medium")
+PIPER_DEFAULTS = {"en": "en_US-lessac-medium", "es": "es_ES-davefx-medium"}
 # Words per minute at length_scale 1.0; the `rate` setting is in words per minute.
 PIPER_WPM = 200.0
 

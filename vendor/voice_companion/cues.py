@@ -72,6 +72,12 @@ WORDS = {
         "diagram": "屏幕上有图表", "formula": "屏幕上有公式",
         "skip": "按两次“下一个”可以跳过。", "pause": "想看的话请暂停。",
     },
+    "es": {
+        "stop": ".", "comma": ", ", "about": lambda minutes: "un minuto" if minutes == 1 else "unos %d minutos" % minutes,
+        "table": "Tabla en pantalla", "code": "Código en pantalla",
+        "diagram": "Diagrama en pantalla", "formula": "Fórmula en pantalla",
+        "skip": "Pulsa Siguiente dos veces para saltar.", "pause": "Pausa si quieres mirar.",
+    },
 }
 # Simplified Chinese only. Traditional Chinese has no words yet, so it gets no cues.
 _SIMPLIFIED = {"zh", "zh-cn", "zh-hans", "zh-sg"}

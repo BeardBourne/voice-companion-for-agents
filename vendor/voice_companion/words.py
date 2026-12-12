@@ -12,8 +12,11 @@ hold fields in braces that the caller fills:
     -> "Approval needed: stop the old controller."
 
 The lines live in themes/<theme>/<language>.json, one flat JSON object of keys and
-lines. Only the default theme exists, in English. docs/words.md says what every key
-is for. A theme is a file of its own that holds the lines it changes. Every line it
+lines. The default theme has a list for English, Japanese, Simplified Chinese and
+Spanish; every list holds the same keys. A front end does not pass a language yet,
+so the English lines are the ones said, and the other lists are data for it.
+docs/words.md says what every key is for. A theme is a file of its own that holds
+the lines it changes. Every line it
 leaves out, and every line of its own that does not fit (a field the caller does not
 give, a brace out of place), is the default theme's. A theme cannot add keys.
 
@@ -33,7 +36,7 @@ import string
 
 THEMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "themes")
 DEFAULT = "default"
-LANGUAGE = "en"  # the only language with a word list yet
+LANGUAGE = "en"  # the language a front end asks for; the other lists are not asked for yet
 THEME = DEFAULT  # the theme in use
 _ENDS = ".!?…。！？"  # marks that end a sentence: a full stop after one is dropped
 _FORMATTER = string.Formatter()

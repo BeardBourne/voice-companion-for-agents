@@ -426,6 +426,9 @@ def _expand_counts(text):
 def _pronounce(text):
     # First, so that a unit or a word of the table after its last part is read: 10.15.7ms, ios17.1.2.
     text = _say_points(text)
+    # A tilde right before a figure says "about" (the word list's, as with "this" below):
+    # ~3s, ~50%. One between two figures is a range and stays.
+    text = _about_other(text, _english_words())
     # A slash before a time unit is a rate: "5 MB/s", "requests/min".
     text = _RATE_RE.sub(lambda m: " per " + _PER_UNITS[m.group(1)], text)
     text = _expand_units(text)
@@ -1086,6 +1089,159 @@ def _minus_other(text, pack):
     return re.sub("−(?=[0-9０-９])", said, text)
 
 
+_ES_COMMA_RE = re.compile(r"(?<![\d.,])(\d+(?:\.\d+)*),(\d{1,2})(?![\d,])")
+_ES_PERCENT_RE = re.compile(r"(?<=\d)\s*[%％]")
+# Units said in words after a figure, with the singular for 1. A unit alone, or
+# one inside a word, is left to the voice; the figure must not follow a letter
+# (x5s is no 5 s). km/h has no singular, and a degree is a degree Celsius.
+_ES_UNITS = {
+    "km/h": ("kilómetros por hora", "kilómetros por hora"),
+    "°C": ("grado Celsius", "grados Celsius"),
+    "ms": ("milisegundo", "milisegundos"),
+    "min": ("minuto", "minutos"),
+    "MB": ("megabyte", "megabytes"),
+    "GB": ("gigabyte", "gigabytes"),
+    "KB": ("kilobyte", "kilobytes"),
+    "kg": ("kilogramo", "kilogramos"),
+    "km": ("kilómetro", "kilómetros"),
+    "hs": ("hora", "horas"),
+    "s": ("segundo", "segundos"),
+    "h": ("hora", "horas"),
+    "m": ("metro", "metros"),
+}
+_ES_UNIT_RE = re.compile(
+    r"(?<![\w.])(\d+)\s*("
+    + "|".join(re.escape(unit) for unit in sorted(_ES_UNITS, key=len, reverse=True))
+    + r")(?!\w)"
+)
+
+
+def _numbers_es(text):
+    """Spanish figures: the decimal comma, the percent sign and units are said in words.
+
+    3,5 is 3 coma 5, since Spanish writes the decimal with a comma. A comma with a
+    space after it is a list separator and stays, and so does a figure grouped with
+    exactly three digits after the comma (12,500); one written with points before
+    the decimal comma (1.234,56) is left as it is, points and all. 12 % is 12 por
+    ciento. After a figure, the units above are said in Spanish words, with the
+    singular for 1: 1 segundo, 2 segundos, 90 kilómetros por hora. Unknown units
+    stay, and so do versions and the points of thousands (1.234.567).
+    """
+    text = _ES_COMMA_RE.sub(
+        lambda match: match.group(0) if "." in match.group(1)
+        else "%s coma %s" % (match.group(1), match.group(2)),
+        text)
+    text = _ES_PERCENT_RE.sub(" por ciento", text)
+
+    def unit(match):
+        number, unit_word = match.group(1), match.group(2)
+        one, many = _ES_UNITS[unit_word]
+        return "%s %s" % (number, one if number == "1" else many)
+
+    return _ES_UNIT_RE.sub(unit, text)
+
+
+# --- Chinese figures ---------------------------------------------------------
+# A hyphen after a Han character joins a name to its number and is no minus:
+# 苏-27, 行为-3820. It is a minus only where a unit, a percent sign, 万 or 亿,
+# or a decimal follows the figure: 净利润为-3820万美元. The unit letters are the
+# ones Chinese says in words (see _numbers_zh); MB, GB and KB stay as letters.
+_ZH_HAN = "㐀-䶿一-鿿豈-﫿々〆"
+_ZH_MINUS_TAIL = (
+    r"[0-9０-９](?:[0-9０-９,，]*[%％℃万萬亿億兆千百円元圆件名点個个台回次本枚位分秒時时間间週周日年月倍度]"
+    r"|[0-9０-９,，]*[.．][0-9０-９]"
+    r"|[0-9０-９]*(?:ms|kg|km|s|h|min)(?![\w]))"
+)
+# Units said in words after a figure, the ones a Chinese reply writes in Latin
+# letters. No singular or plural: 350ms is 350毫秒. MB, GB and KB stay letters.
+_ZH_UNITS = {"°C": "摄氏度", "ms": "毫秒", "kg": "千克", "km": "千米"}
+_ZH_UNIT_RE = re.compile(
+    r"(?<![0-9A-Za-z.０-９Ａ-Ｚａ-ｚ])([+-]?[0-9０-９]+(?:[.．][0-9０-９]+)?)\s*("
+    + "|".join(re.escape(unit) for unit in sorted(_ZH_UNITS, key=len, reverse=True))
+    + r")(?!\w)"
+)
+# A comma that groups three figures is never said, so the voice does not pause
+# at it: 12,500 is 12500, 1,234,567 is 1234567. A comma with one or two figures
+# after it (3,5) is another shape and stays.
+_ZH_THOUSANDS_RE = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+)(?![\d,])")
+
+
+def _minus_zh(text, word):
+    """Say the minus sign before a figure in Chinese, where there is one.
+
+    A hyphen after a Han character joins a name to its number and is no minus:
+    苏-27, 行为-3820. There it is a minus only where a unit, a percent sign, 万
+    or 亿, or a decimal follows the figure: 净利润为-3820万美元 is 净利润为负3820
+    万美元. Anywhere else, a hyphen right before a figure with no figure, Latin
+    letter or Han character before it is a minus, as in every language; a hyphen
+    after a figure or a Latin letter is a join and stays (GPT-4).
+    """
+    text = re.sub(r"(?<=[%s])[-－−](?=%s)" % (_ZH_HAN, _ZH_MINUS_TAIL), word, text)
+    return re.sub(r"(?<![0-9０-９A-Za-zＡ-Ｚａ-ｚ%s])[-－−](?=[0-9０-９])" % _ZH_HAN, word, text)
+
+
+_ZH_RANGE_RE = re.compile(
+    r"(?<!%s)(?<!%s%s)(%s{1,2})\s*([〜～~–－\-ー])\s*(%s{1,2})(?!%s|%s%s)"
+    % ("[0-9０-９]", "[0-9０-９]", "[-－‐]", "[0-9０-９]", "[0-9０-９]", "[0-9０-９]", "[-－‐]", "[0-9０-９]")
+)
+
+
+def _ranges_zh(text, word):
+    """Between two figures that rise, a range mark is said with 到: 3-5, 3~5, 3〜5.
+
+    The same shapes as the Japanese range rule, so one shape serves both languages:
+    the mark may have spaces around it, and a figure may be one or two digits. A
+    hyphen is a range only where the figures rise: 96-91 is a score or a section
+    and stays. A chain (1-2-3) and a hyphen between a Han character and a figure
+    (苏-27) are no range.
+    """
+    def pair(match):
+        first, mark, second = match.group(1), match.group(2), match.group(3)
+        if re.fullmatch("[-－‐]", mark) and int(second) <= int(first):
+            return match.group(0)  # 96-91 is a score or a section, never a range
+        return first + word + second
+
+    return _ZH_RANGE_RE.sub(pair, text)
+
+
+def _numbers_zh(text, word):
+    """Chinese figures: ranges say the pack's word, thousands join, units are said in words.
+
+    A comma that joins a three-figure group is never said, so the voice does not
+    pause at it: 12,500 is 12500. After a figure, ms, °C, kg and km are said in
+    words, with no letter before the figure's start: 5ms works, x5ms does not.
+    """
+    if word:
+        text = _ranges_zh(text, word)
+    text = _ZH_THOUSANDS_RE.sub(lambda match: match.group(0).replace(",", ""), text)
+    return _ZH_UNIT_RE.sub(lambda match: "%s%s" % (match.group(1), _ZH_UNITS[match.group(2)]), text)
+
+
+def _about_other(text, pack):
+    """A tilde right before a figure says the pack's word for "about": ~3s, ~5秒.
+
+    One between two figures is a range, which the range rule has already said its own
+    way, so a figure right before it is left alone, and so is a Latin letter (a~5 may
+    be a range with a letter end). A Han character right before it stays a word next
+    to the tilde: 需要~30分 is 需要约30分. Where the pack's own word stands right before
+    the tilde it is not said twice. A lone tilde, or one with no figure right after it,
+    stays too. A pack without the word leaves the mark to the voice.
+    """
+    word = pack["about"]
+    if not word:
+        return text
+    said = word + (" " if pack["comma"].endswith(" ") else "")
+    pattern = re.compile(r"(?<![0-9０-９A-Za-z_])[~～](?=[0-9０-９])")
+
+    def repl(match):
+        start = match.start()
+        if match.string[max(0, start - len(word)):start] == word:
+            return match.group(0)  # 約~5: the word is already written
+        return said
+
+    return pattern.sub(repl, text)
+
+
 _CAVEAT_RE = re.compile(
     r"(?i)\b(?:not|never|no|except|unless|only|warning|caution|careful|must|cannot|without)\b|n't\b"
 )
@@ -1643,8 +1799,10 @@ def _render_other(text, language):
         text = _numbered_items_other(text)
     text = _checklists(text, pack)
     text = _strip_markdown(text)
-    if pack["range"]:
-        # Before the brackets are read: a weekday in brackets follows the date.
+    if pack["range"] and base == "ja":
+        # Japanese only: before the brackets are read, a weekday in brackets
+        # follows the date. Chinese says its range between two figures in
+        # _numbers_zh, where a word next to a wave dash is "about", not a range.
         text = _dates_other(text)
     text = _accounting(text, pack["minus"], pack["comma"].endswith(" "))
     if pack["caveat"]:
@@ -1652,19 +1810,32 @@ def _render_other(text, language):
         # that warns could be dropped, so every aside is read.
         text = _asides_other(text, pack)
     # Before the decorations, which would make a pause of a hyphen.
-    text = _minus_other(text, pack)
+    if base == "zh":
+        text = _minus_zh(text, pack["minus"])
+    else:
+        text = _minus_other(text, pack)
     for pattern, words in pack["signs"]:
         # The space after a sign is layout: "5㎏ で" is "5キログラムで".
         text = re.sub("(?:%s)\\s*" % pattern, words, text)
-    if pack["range"]:
+    if pack["range"] and base == "ja":
         text = _ranges_other(text, pack["range"])
     if pack["point"]:
         # The wide point of a decimal was measured on the Japanese voices only.
         text = _decimals_other(text, pack["point"], narrow=base == "ja")
+    # After the ranges, so a tilde with a figure on each side, or one between a
+    # word and a figure (令和～5年), is already said as a range; a tilde right
+    # before a figure is "about".
+    text = _about_other(text, pack)
+    if base == "es":
+        text = _numbers_es(text)
+    if base == "zh":
+        text = _numbers_zh(text, pack["range"])
     text = re.sub("・{2,}", "…", text)  # Siri says the dots of "・・・", Kyoko skips them
     text = _decorations(text, pack["comma"])
     if base in ("ja", "zh"):
         text = _separator_spaces(text, pack["comma"])
+    if base == "ja":
+        text = _prose_words(text, pack)
     text = _drop_symbol_lines(text)
     text = _tidy_marks(text, pack["comma"])
     text = _leave_out_runs(text, pack)
@@ -1973,6 +2144,35 @@ def _pack_words(text, pack):
     return " ".join(pack["words"].get(word, word) for word in text.split())
 
 
+def _prose_words(text, pack):
+    """The IT words of the Japanese pack, said in katakana, in the prose too.
+
+    A plain literal in code marks says them already (_pack_words); in the prose a
+    whole Latin word of the list says its katakana as well, so "エヌピーエム test
+    を実行" is heard as エヌピーエム テスト を実行. A lowercase entry matches its
+    word in any case, one with capitals (JSON) as written. A word that is part of
+    another token stays: a path or an address is left out before this runs, and a
+    word that touches a letter, a figure, a point or a hyphen (test.py, test-run,
+    sha256) is no word of the list. The pass runs after the breaks of
+    _separator_spaces, so a word made katakana keeps its written spaces.
+    """
+    words = pack["words"]
+    if not words:
+        return text
+    boundary = r"(?<![A-Za-z0-9_.-])"
+    lower = sorted((word for word in words if word.islower()), key=len, reverse=True)
+    capitals = sorted((word for word in words if not word.islower()), key=len, reverse=True)
+    if capitals:
+        text = re.sub(
+            boundary + "(" + "|".join(re.escape(word) for word in capitals) + r")(?![A-Za-z0-9_.-])",
+            lambda match: words[match.group(1)], text)
+    if lower:
+        text = re.sub(
+            boundary + "(" + "|".join(re.escape(word) for word in lower) + r")(?![A-Za-z0-9_.-])",
+            lambda match: words[match.group(1).lower()], text, flags=re.I)
+    return text
+
+
 def _say_code(code, named=True, pack=None):
     """What a literal in code marks is said as: its words if it is plain, else _OMIT.
 
@@ -1992,7 +2192,7 @@ def _say_code(code, named=True, pack=None):
 # What the renderer says itself in English: the `rulebook.` lines of the word list
 # (words.py, docs/words.md), with the marks English writes. Another language has the
 # same words in its pack (languages.py); one that has no pack says nothing of its own.
-_RULEBOOK_WORDS = ("code", "table", "diagram", "formula_block", "formula", "minus", "negative", "warning",
+_RULEBOOK_WORDS = ("code", "table", "diagram", "formula_block", "formula", "minus", "negative", "about", "warning",
                    "done", "todo", "this", "these")
 _LONE_BLOCK = {"table": "table", "code": "code", "diagram": "diagram", "formula": "formula_block"}
 

@@ -362,9 +362,9 @@ not read: the ladder is about what the agent writes and the steps it takes.
 ## Labels
 
 A listener cannot see where one reading ends and the next begins, so a short
-label is said where it helps. The words are this plugin's, in English, Japanese
-and Simplified Chinese; a reply in another language gets none. They are always
-said: no setting turns them off.
+label is said where it helps. The words are this plugin's, in English, Japanese,
+Simplified Chinese and Spanish; a reply in another language gets none. They are
+always said: no setting turns them off.
 
 | Label | Said |
 |---|---|

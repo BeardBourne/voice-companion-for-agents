@@ -32,6 +32,7 @@ WORDS = {
     "en": {"update": "Update", "final": "Final reply", "stop": "."},
     "ja": {"update": "アップデート", "final": "最終回答", "stop": "。"},
     "zh": {"update": "进展", "final": "最终回复", "stop": "。"},
+    "es": {"update": "Actualización", "final": "Respuesta final", "stop": "."},
 }
 # Simplified Chinese only. Traditional Chinese has no words yet, so it gets no labels.
 _SIMPLIFIED = {"zh", "zh-cn", "zh-hans", "zh-sg"}

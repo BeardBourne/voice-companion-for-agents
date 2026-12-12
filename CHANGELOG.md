@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### The engine copy reads round 2
+
+The engine copy is the engine's version that reads seven things better: a tilde
+right before a figure says the language's word for "about" (about, 約, 约,
+aproximadamente); Spanish numbers and units are said in words (3,5 is "3 coma 5",
+12 % is "12 por ciento", 3,5 s is "3 coma 5 segundos"); Chinese figures say their
+ranges with 到, join thousands and say their units; the Japanese pack's IT words
+are said in katakana in the prose ("deploy します" is デプロイ します); Spanish gets
+the reader's block labels and hints ("Tabla en pantalla."); Piper learns a Spanish
+voice, Davefx (es_ES-davefx-medium, CC0, -3 dB measured); and the default theme
+carries Japanese, Simplified Chinese and Spanish word lists as data, for a later
+plugin change to pass a language. The Japanese, Chinese and Spanish words are
+pending a native listener. This plugin now says its reading labels in Spanish too.
+
 ### The engine copy follows the Mac's default output in the middle of a reading
 
 The engine copy now checks the Mac's default sound output between two pieces of a

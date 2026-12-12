@@ -23,10 +23,13 @@ _VOICE = re.compile(r"^[A-Za-z0-9_.-]+$")
 # gain for the voice keeps one level through a reading and leaves headroom.
 # Measured on the voices this copy offers, in dB, with scripts/dev/piper_level.py:
 # the level of the frames that carry speech, over a dozen sentences, without the
-# normalization, is Lessac -19.8 dBFS, Alba -25.1 and Cori -22.8. Each is brought
-# near Lessac's; Cori lands between Lessac and Alba as they are heard, with its
-# peak at -1.3 dBFS, since she often follows Alba as the voice of other sessions.
-VOICE_GAIN_DB = {"en_GB-alba-medium": 6.0, "en_US-lessac-medium": 0.0, "en_GB-cori-medium": 3.5}
+# normalization, is Lessac -19.8 dBFS, Alba -25.1, Cori -22.8 and Davefx -16.8.
+# Each is brought near Lessac's; Cori lands between Lessac and Alba as they are
+# heard, with its peak at -1.3 dBFS, since she often follows Alba as the voice
+# of other sessions. Davefx starts 3.0 dB above Lessac and keeps its peak below
+# full scale.
+VOICE_GAIN_DB = {"en_GB-alba-medium": 6.0, "en_US-lessac-medium": 0.0, "en_GB-cori-medium": 3.5,
+                 "es_ES-davefx-medium": -3.0}
 
 
 class Piper:

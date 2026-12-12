@@ -27,6 +27,14 @@
     "en/en_GB/cori/medium/en_GB-cori-medium.onnx.json": {
       "size": 6354,
       "sha256": "7204f5ead17759278419129290e51ebb414f09f7ac6cd0e567532592956bbbac"
+    },
+    "es/es_ES/davefx/medium/es_ES-davefx-medium.onnx": {
+      "size": 63221984,
+      "sha256": "d2c9224e122321aac3c33343957fff4d0f465226cb74c66b0f520ca3f8c0dd07"
+    },
+    "es/es_ES/davefx/medium/es_ES-davefx-medium.onnx.json": {
+      "size": 6175,
+      "sha256": "7d82d069eccca0f87963bd23c33166fe1ef6d24a6b231543931bfe692397f256"
     }
   }
 }

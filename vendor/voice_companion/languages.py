@@ -160,20 +160,26 @@ def is_english(language):
 #           that an aside is read. Without one, no aside is dropped at all.
 # warning   the word said for a warning sign, ⚠; empty where a pause will do
 # numbered  a numbered item is said as its number, and a pause follows it
-# range     the word said between two figures or two words: 3〜5, 東京〜大阪
+# range     the word said between two figures or two words: 3〜5, 東京〜大阪. In
+#           Chinese it is said between two figures only: 3〜5 is 3到5.
+# about     the word said for a tilde right before a figure: ~3, ~5秒; empty
+#           where the language has none, and the tilde is left to the voice
 # point     the word said between the parts of a number with two or more points: v2点4点1.
 #           Empty where a number may be written with points (Spanish 1.234.567).
 # counter   a count in brackets after a number, which is content: 4.2（123件）
 # forms     short forms in brackets that are content, said as their words
 # dated     short forms that are content only right after a date: 11/19(木)
 # signs     (pattern, words) pairs for signs a voice skips, names, or misreads
-# words     IT words in a plain literal in code marks, said in the language's script
+# words     IT words said in the language's script, in a plain literal in code
+#           marks and, for Japanese, in the prose too: npm install, `npm test`
+#           を実行. A lowercase entry matches its word in any case; one with
+#           capitals, such as JSON, matches as written.
 _NEUTRAL = {
     "code": "", "table": "", "diagram": "", "formula_block": "", "formula": "", "minus": "",
     "done": "", "todo": "",
     "this": "", "these": "",
     "stop": ".", "sentence": ".!?", "comma": ", ", "caveat": None,
-    "warning": "", "numbered": False, "range": None, "point": "", "counter": None, "forms": {}, "dated": {},
+    "warning": "", "numbered": False, "range": None, "about": "", "point": "", "counter": None, "forms": {}, "dated": {},
     "signs": (), "words": {},
 }
 _CHINESE_CAVEAT = "不|没|沒|无|無|未|勿|别|別|禁止|注意|警告|小心|危险|危險|仅|僅|只|除|必须|必須|务必|務必"
@@ -196,6 +202,7 @@ PACKS = {
         "warning": "注意",
         "numbered": True,
         "range": "から",
+        "about": "約",
         "point": "点",
         "counter": r"[約ほぼ]?\s*[0-9０-９][0-9０-９.,，．]*\s*(?:件|人|名|点|円|個|台|回|本|枚|位|分|秒|時間|週間|日|年|月)",
         "forms": {
@@ -224,7 +231,68 @@ PACKS = {
             ("㎏", "キログラム"), ("㎎", "ミリグラム"), ("㎖", "ミリリットル"),
             ("㎜", "ミリメートル"), ("㎡", "平方メートル"), ("㎥", "立方メートル"),
         ),
-        "words": {"npm": "エヌピーエム", "install": "インストール", "JSON": "ジェイソン"},
+        # The IT words of agent replies, said in katakana where a Japanese
+        # listener would clearly hear the Latin wrong. The lowercase entries
+        # match in any case; the acronyms at the end match as written.
+        "words": {
+            "access": "アクセス",
+            "app": "アプリ",
+            "backup": "バックアップ", "branch": "ブランチ", "browser": "ブラウザー",
+            "bug": "バグ", "build": "ビルド",
+            "cache": "キャッシュ", "check": "チェック", "client": "クライアント",
+            "code": "コード", "column": "カラム", "command": "コマンド",
+            "commit": "コミット", "config": "コンフィグ",
+            "data": "データ", "database": "データベース", "debug": "デバッグ",
+            "default": "デフォルト", "delete": "デリート", "deploy": "デプロイ",
+            "docker": "ドッカー", "download": "ダウンロード",
+            "email": "メール", "error": "エラー",
+            "file": "ファイル", "fix": "フィックス",
+            "framework": "フレームワーク",
+            "git": "ギット", "github": "ギットハブ",
+            "hash": "ハッシュ",
+            "image": "イメージ", "index": "インデックス",
+            "install": "インストール", "issue": "イシュー",
+            "job": "ジョブ",
+            "key": "キー", "kubernetes": "クーバネティス",
+            "library": "ライブラリ", "link": "リンク", "list": "リスト",
+            "load": "ロード", "local": "ローカル", "log": "ログ",
+            "login": "ログイン",
+            "memory": "メモリ", "merge": "マージ",
+            "message": "メッセージ",
+            "network": "ネットワーク", "node": "ノード", "npm": "エヌピーエム",
+            "option": "オプション",
+            "package": "パッケージ", "password": "パスワード", "patch": "パッチ",
+            "path": "パス", "permission": "パーミッション",
+            "plugin": "プラグイン", "port": "ポート",
+            "process": "プロセス", "proxy": "プロキシ", "pull": "プル",
+            "push": "プッシュ",
+            "query": "クエリ", "queue": "キュー",
+            "release": "リリース", "remote": "リモート",
+            "repository": "リポジトリ", "request": "リクエスト",
+            "response": "レスポンス", "retry": "リトライ", "review": "レビュー",
+            "schema": "スキーマ", "script": "スクリプト", "search": "サーチ",
+            "security": "セキュリティ", "server": "サーバー",
+            "service": "サービス", "session": "セッション", "setup": "セットアップ",
+            "shell": "シェル", "status": "ステータス", "storage": "ストレージ",
+            "system": "システム",
+            "table": "テーブル", "task": "タスク",
+            "terminal": "ターミナル", "test": "テスト", "tests": "テスト",
+            "text": "テキスト", "thread": "スレッド", "timeout": "タイムアウト",
+            "token": "トークン",
+            "update": "アップデート", "upload": "アップロード", "user": "ユーザー",
+            "value": "バリュー", "version": "バージョン",
+            "warning": "ワーニング",
+            # The acronyms, said letter by letter in katakana, matched as written.
+            "API": "エーピーアイ", "CPU": "シーピーユー", "CSS": "シーエスエス",
+            "DNS": "ディーエヌエス", "GPU": "ジーピーユー",
+            "HTML": "エイチティーエムエル", "HTTP": "エイチティーピー",
+            "HTTPS": "エイチティーピーエス", "ID": "アイディー", "IP": "アイピー",
+            "JSON": "ジェイソン", "OS": "オーエス", "RAM": "ラム",
+            "SQL": "エスキューエル", "SSH": "エスエスエイチ",
+            "TCP": "ティーシーピー", "UDP": "ユーディーピー", "UI": "ユーアイ",
+            "URL": "ユーアールエル", "UX": "ユーエックス",
+            "XML": "エックスエムエル", "YAML": "ヤムル",
+        },
     },
     "zh": {
         "code": "这里有一段代码。",
@@ -242,6 +310,8 @@ PACKS = {
         "comma": "，",
         "caveat": _CHINESE_CAVEAT,
         "warning": "注意",
+        "range": "到",
+        "about": "约",
         "point": "点",
     },
     "zh-Hant": {
@@ -260,6 +330,8 @@ PACKS = {
         "comma": "，",
         "caveat": _CHINESE_CAVEAT,
         "warning": "注意",
+        "range": "到",
+        "about": "約",
         "point": "點",
     },
     "ko": {
@@ -293,6 +365,7 @@ PACKS = {
         "sentence": ".!?",
         "caveat": r"\b(?:no|nunca|jamás|ni|tampoco|sin|excepto|salvo|solo|sólo|únicamente|aviso|advertencia|cuidado|atención|deben?)\b",
         "warning": "Atención",
+        "about": "aproximadamente",
     },
     "fr": {
         "code": "Voici un bloc de code.",

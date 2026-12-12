@@ -410,7 +410,7 @@ def piper_plan():
     return [
         ("Python %s runtime" % RUNTIME["version"], "github.com", _runtime()["size"]),
         ("speech packages", "pypi.org", PIPER_PACKAGES_BYTES),
-        ("%d English voices" % (len(files["files"]) // 2), "huggingface.co", voices),
+        ("%d voices" % (len(files["files"]) // 2), "huggingface.co", voices),
     ]
 
 

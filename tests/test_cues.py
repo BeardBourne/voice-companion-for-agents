@@ -53,9 +53,11 @@ class LabelTest(unittest.TestCase):
         self.assertEqual([cues.label(kind, "zh")[0]["text"] for kind in ("update", "final")],
                          ["进展。", "最终回复。"])
         self.assertEqual(cues.label("final", "ja", seconds=130)[0]["text"], "最終回答、約2分。")
+        self.assertEqual([cues.label(kind, "es")[0]["text"] for kind in ("update", "final")],
+                         ["Actualización.", "Respuesta final."])
 
     def test_another_language_gets_none(self):
-        for language in ("es", "fr", "de", "pt", "it", "ko", "zh-Hant", "zh-TW"):
+        for language in ("fr", "de", "pt", "it", "ko", "zh-Hant", "zh-TW"):
             for kind in ("update", "final"):
                 self.assertEqual(cues.label(kind, language), [], (language, kind))
 
@@ -81,7 +83,7 @@ class FinalTest(unittest.TestCase):
             self.assertEqual(made[0]["with_hint"], "Final reply, about two minutes. Press next twice to skip.")
 
     def test_without_words_there_is_nothing_to_send_but_the_text(self):
-        made = cues.final(SHORT, "es", "es", CONFIG, after_updates=True, seconds=130)
+        made = cues.final(SHORT, "fr", "fr", CONFIG, after_updates=True, seconds=130)
         self.assertFalse(any(segment.get("cue") for segment in made))
         self.assertIsNone(cues.sent(made))
 
@@ -188,15 +190,15 @@ class HandoverTest(unittest.TestCase):
         # The controller decides when it is due and counts it, in its own file.
         self.assertFalse(os.path.exists(os.path.join(self.dir, "home", "hints.json")))
 
-    def test_a_japanese_reply_has_the_plugins_japanese_label_and_a_spanish_one_none(self):
+    def test_a_japanese_reply_has_the_plugins_japanese_label_and_a_spanish_one_its_own(self):
         base.write_config(self.dir, voices={"ja": "Kyoko (Japanese (Japan))"})
         self.stop("修正は完了しました。" + "詳細は画面に残っています。省略はありません。" * 30 + "以上です。", prompt="j1")
         self.assertEqual(self.cue_texts(self.recorder.readings()[0]), ["最終回答、約2分。"])
         self.stop(" ".join(["El detalle completo sigue en la pantalla y no se acorta nunca."] * 22) + " Eso es todo.",
                   prompt="s1")
         sent = self.recorder.readings(2)[1]
-        self.assertEqual(self.cue_texts(sent), [])
-        self.assertNotIn("segments", sent)
+        self.assertEqual(self.cue_texts(sent), ["Respuesta final, unos 2 minutos."])
+        self.assertIn("segments", sent)
 
     def test_the_final_reply_is_labelled_after_updates_only(self):
         base.write_config(self.dir, ladder="updates")

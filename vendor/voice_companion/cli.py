@@ -1094,13 +1094,15 @@ def turn_on(args):
     """The master switch, on: what comes is read again, and the controller of the session with the
     voice says "Voice on."; one is started when none listens, so the switch is heard."""
     session = _session(args) or vc_state.current_session() or "vc-say"
-    vc_state.set_disabled(False)
     try:
         client.ensure_controller(session)
     except (OSError, ValueError):
         pass
+    # The controller's own on() says "VC on.": the switch must stay off until it can.
     if client.is_available(session):
         client.command(session, "on")
+    else:
+        vc_state.set_disabled(False)
     print("Voice Companion is on.")
     return 0
 

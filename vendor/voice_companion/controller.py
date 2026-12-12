@@ -2454,7 +2454,7 @@ class Controller:
         if state.is_disabled():
             return self.interrupt()
         self.interrupt()
-        if self._announce("Voice off."):
+        if self._announce("VC off."):
             self.disable_when_quiet = True
         else:
             state.set_disabled(True)
@@ -2465,7 +2465,7 @@ class Controller:
             self._start_next()
             return self.status()
         state.set_disabled(False)
-        self._announce("Voice on.")
+        self._announce("VC on.")
         self._start_next()
         return self.status()
 

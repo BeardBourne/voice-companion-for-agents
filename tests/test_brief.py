@@ -157,7 +157,7 @@ class DecisionTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(base.clean_tmp, self.tmp)
         state = os.path.join(self.tmp.name, "brief-state.json")
         for patch in (mock.patch.object(brief, "STATE", state),
                       mock.patch.object(brief, "LOCK", state[:-5] + ".lock"),
@@ -484,16 +484,6 @@ class ServerTest(unittest.TestCase):
         # The unlock tool of Confirm is on the same server: no second one is declared (confirm_hook.py).
         self.assertEqual([tool["name"] for tool in tools], ["speak", "stop_speaking", "unlock"])
         self.assertIn("only when the user or Voice Companion asks you to", tools[0]["description"])
-
-
-def clean_tmp(tmp, tries=100):
-    """Remove a test's folder, waiting out a helper that is still writing into it (a slow CI runner)."""
-    for _ in range(tries):
-        try:
-            tmp.cleanup()
-            return
-        except OSError:
-            time.sleep(0.05)
 
 
 class HookTest(unittest.TestCase):

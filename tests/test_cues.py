@@ -113,7 +113,7 @@ class HandoverTest(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def stop(self, message, prompt="p1"):
         helpers.run(self.dir, "Stop", self.transcript if os.path.exists(self.transcript) else None,
@@ -313,7 +313,7 @@ class HooksSayTheLabelsTest(unittest.TestCase):
 
     def tearDown(self):
         helpers.stop_controllers(self.dir)
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def said(self, last, timeout=20.0):
         """What was said so far, as (a cue, words), once the reading that ends with `last` is over. The log starts afresh."""

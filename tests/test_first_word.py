@@ -48,7 +48,7 @@ class FirstWordTest(unittest.TestCase):
 
     def tearDown(self):
         helpers.stop_controllers(self.dir)
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def claim(self):
         """Let this session take the voice, as its first event does, so that a prompt line is its to say."""

@@ -192,7 +192,7 @@ class WordsTest(unittest.TestCase):
 class TitleTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(base.clean_tmp, self.tmp)
         self.path = os.path.join(self.tmp.name, "t.jsonl")
 
     def write(self, *records, filler=0):
@@ -376,7 +376,7 @@ class HookCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(base.clean_tmp, self.tmp)
         self.dir = self.tmp.name
         self.home = os.path.join(self.dir, "home")
         os.makedirs(self.home)
@@ -1036,7 +1036,7 @@ class MergeThroughTheControllerTest(unittest.TestCase):
 
     def tearDown(self):
         helpers.stop_controllers(self.dir)
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def test_five_sessions_that_finish_are_three_pings_and_one_line(self):
         helpers.run(self.dir, "Stop", last_assistant_message="Mine is done. It has a second sentence.",

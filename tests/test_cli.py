@@ -15,6 +15,7 @@ CLI = os.path.join(ROOT, "vc_agents", "cli.py")
 SESSION_HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "session_hook.py")
 START_HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "start_hook.py")
 sys.path[:0] = [ROOT, ENGINE]
+import test_hook as base  # noqa: E402
 from voice_companion import cli as engine  # noqa: E402
 from vc_agents import cli as agent_cli  # noqa: E402
 
@@ -51,7 +52,7 @@ class CliTest(unittest.TestCase):
             "import sys; sys.path.insert(0, %r)\n"
             "from voice_companion import client; client.shutdown_all()" % ENGINE)],
             env=self.env, capture_output=True, timeout=10)
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def vc(self, *args):
         return subprocess.run([sys.executable, CLI, *args], capture_output=True, text=True,

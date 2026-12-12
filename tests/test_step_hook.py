@@ -50,7 +50,7 @@ class StepCase(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def own(self, session):
         with open(os.path.join(self.dir, "home", "owner.json"), "w", encoding="utf-8") as handle:

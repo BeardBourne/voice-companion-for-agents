@@ -323,7 +323,7 @@ class HookTest(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def claim(self, session=base.SESSION, cwd="/work/alpha"):
         """Let a session take the voice, as its first event does."""
@@ -605,7 +605,7 @@ class DialogTest(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def start(self, ladder="final", said="Let me check with you.", tool="AskUserQuestion"):
         base.write_config(self.dir, ladder=ladder)
@@ -770,7 +770,7 @@ class LeadInTest(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def start(self, ladder, said=None):
         base.write_config(self.dir, ladder=ladder)
@@ -852,7 +852,7 @@ class ConfirmHoldTest(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def confirm(self, prompt):
         payload = {"hook_event_name": "UserPromptSubmit", "session_id": base.SESSION, "prompt": prompt}

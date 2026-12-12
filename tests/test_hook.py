@@ -116,6 +116,16 @@ def read(path):
         return handle.read()
 
 
+def clean_tmp(tmp, tries=100):
+    """Remove a test's temporary folder, waiting out a helper that is still writing into it (a slow CI runner)."""
+    for _ in range(tries):
+        try:
+            tmp.cleanup()
+            return
+        except OSError:
+            time.sleep(0.05)
+
+
 def wait_for(path, needle, timeout=20.0):
     deadline = time.time() + timeout
     while time.time() < deadline:

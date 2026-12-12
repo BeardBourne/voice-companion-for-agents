@@ -19,7 +19,7 @@ from vc_agents.claude_code import transcript  # noqa: E402
 class ReadTurnTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(base.clean_tmp, self.tmp)
         self.path = os.path.join(self.tmp.name, "transcript.jsonl")
 
     def test_a_turn_is_its_messages_with_what_they_wrote_and_ran(self):
@@ -67,7 +67,7 @@ class RungsTest(unittest.TestCase):
 
     def tearDown(self):
         helpers.stop_controllers(self.dir)
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def update(self, ladder, **config):
         base.write_config(self.dir, ladder=ladder, **config)

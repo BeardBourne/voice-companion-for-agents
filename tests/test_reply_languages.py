@@ -40,7 +40,7 @@ class HookLanguageTest(unittest.TestCase):
 
     def tearDown(self):
         helpers.stop_controllers(self.dir)
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def test_reply_is_read_by_a_voice_of_its_language(self):
         # The test names the Japanese voice itself, so it never depends on

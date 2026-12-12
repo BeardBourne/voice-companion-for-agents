@@ -179,7 +179,7 @@ class HookBehaviourTest(unittest.TestCase):
 
     def tearDown(self):
         stop_controllers(self.dir)
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def test_same_words_in_a_later_turn_are_spoken_again(self):
         base.append_turn(self.transcript, "1", "Done.")
@@ -549,7 +549,7 @@ class UnattendedTest(unittest.TestCase):
 
     def tearDown(self):
         stop_controllers(self.dir)
-        self.tmp.cleanup()
+        base.clean_tmp(self.tmp)
 
     def hook(self, script, payload, **extra):
         if not os.path.exists(os.path.join(self.dir, "home", "config.json")):

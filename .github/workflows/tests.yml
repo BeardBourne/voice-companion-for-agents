@@ -26,7 +26,9 @@ jobs:
           /usr/bin/python3 --version
       - name: The pinned engine is what its record says
         run: /usr/bin/python3 scripts/release_engine.py --check
+      # One run, sharded over the runner's cores: the suite takes about twenty
+      # minutes in one process, and running it twice did not fit the job. The
+      # runner sets PYTHONNOUSERSITE and -W error::ResourceWarning itself, so
+      # what stands is the stricter of the two old runs.
       - name: Unit tests
-        run: /usr/bin/python3 -W error::ResourceWarning -m unittest discover -s tests
-      - name: Unit tests without packages of the user
-        run: PYTHONNOUSERSITE=1 /usr/bin/python3 -W error::ResourceWarning -m unittest discover -s tests
+        run: /usr/bin/python3 scripts/dev/run_tests.py --jobs 4

@@ -39,7 +39,7 @@ _TRADITIONAL = set("這們個說國時為對開關後發東車門問間見長書
 # easy to read and correct.
 _FUNCTION_WORDS = {
     "en": "the and is are was were of to that it for with this on be as not you have from by at".split(),
-    "es": "el la los las del de que y o en una un es no por con para se su al lo como más pero está son este esta".split(),
+    "es": "el la los las del de que y o en una un es no por con para se su al lo como más pero está son este esta sin luego cuando donde porque ahora todo todos muy también otro otra haz hacer ver aquí".split(),
     "fr": "le les des et est une que dans pour pas qui sur au avec ce il elle nous vous sont cette aux".split(),
     "de": "der die das und ist nicht ein eine zu den mit von für auf dem sich auch im wird sind".split(),
     "pt": "os uma é para com não por se mais como mas foi são do da dos das ao pelo pela você".split(),

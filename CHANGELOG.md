@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Walking back with the Previous key is a sentence at a time again
+
+The engine copy is the engine's version where two presses within 0.25 s (was 0.45)
+are the double press that moves by a reply; ordinary walking-tempo taps each move
+a sentence, across paragraphs included.
+
 ### The engine copy says Spanish ranges with "a"
 
 The engine copy is the engine's version where "Tarda 3-5 minutos" is heard as

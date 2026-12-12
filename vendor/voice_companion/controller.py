@@ -74,7 +74,10 @@ DEFAULT_RATE = int(os.environ.get("VC_RATE") or "204")
 # "Previous" pressed this long into a sentence says it again; pressed sooner,
 # it goes to the one before. The same holds for a reply and its first sentence.
 RESTART_THRESHOLD = float(os.environ.get("VC_RESTART_THRESHOLD") or "2.0")
-DOUBLE_PRESS = float(os.environ.get("VC_DOUBLE_PRESS") or "0.45")
+# Two presses closer than this are one gesture: Previous and Next move by a reply. It was
+# 0.45 s, which a normal walking rhythm of taps collided with: walking back a sentence at a
+# time turned every second tap into a reply jump. 0.25 s still takes a deliberate double tap.
+DOUBLE_PRESS = float(os.environ.get("VC_DOUBLE_PRESS") or "0.25")
 PAUSE_SETTLE = float(os.environ.get("VC_PAUSE_SETTLE") or "0.2")
 RESUME_MODE = os.environ.get("VC_RESUME_MODE") or "restart"
 # A controller with nothing to play for this long exits; the next reading

@@ -2191,7 +2191,8 @@ def _leave_out_runs(text, words=None):
         return text
 
     def repl(match):
-        said = _left_out(match.group(0).count(_OMIT) > 1, words)
+        several = match.group(0).count(_OMIT) > 1
+        said = _left_out(several, words)
         given = match.groupdict().get("determiner")
         article = match.groupdict().get("article")
         noun = match.groupdict().get("noun")
@@ -2204,7 +2205,7 @@ def _leave_out_runs(text, words=None):
         if given and noun and words is None:
             # English: a determiner and the noun before the pieces give way to the
             # demonstrative and the noun — "the file `x`" is "this file".
-            shown = "these" if said == "these" else "this"
+            shown = "these" if several else "this"
             if given[0].isupper():
                 shown = shown[0].upper() + shown[1:]
             return " " + shown + " " + noun

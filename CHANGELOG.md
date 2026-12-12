@@ -1,5 +1,10 @@
 # Changelog
 
+### The engine copy says "these files", not "this files"
+
+Engine c9b7f4a: a run of literals beside a plural noun — "the files `a`
+and `b`" — is said with "these", as the singular says "this file".
+
 ### The demonstrative takes the noun in every language
 
 Engine a2cb994: "the file `x`" is "this file", ファイル `x` is このファイル,

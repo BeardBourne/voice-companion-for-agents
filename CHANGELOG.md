@@ -1,5 +1,11 @@
 # Changelog
 
+### The demonstrative takes the noun in every language
+
+Engine a2cb994: "the file `x`" is "this file", ファイル `x` is このファイル,
+and Spanish and Chinese keep their este archivo and 这个文件, each language
+with its own word from the rulebook.
+
 ### A reply too short to tell is read in the session's language
 
 Engine d5d6199: text with no word or letter of any language — "Listo.",

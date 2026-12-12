@@ -2021,15 +2021,23 @@ _OMITTED = (
     + r"(?:(?:[ \t,、，]|\[\[slnc \d+\]\]%s)*" + _OMIT + r")*"
     r"(?:[ \t]*\[\[slnc \d+\]\])?"
 )
+_NOUN = r"[^\W\d_]+"
+# A word here is no noun to keep: a copula or a preposition makes "the file is `x`" a
+# sentence, not a noun phrase, and it keeps its words ("the file is this").
+_NOT_A_NOUN = (
+    "is|are|was|were|be|been|am|and|or|of|in|on|at|to|for|with|by|from|as|that|which|who|"
+    "it|we|you|they|i|the|a|an|this|these"
+)
 _OMITTED_RE = re.compile(
-    r"(?i)(?:\b(?P<determiner>" + "|".join(_DETERMINERS) + r")(?:[ \t]|\[\[slnc \d+\]\])+)?"
+    r"(?i)(?:\b(?P<determiner>" + "|".join(_DETERMINERS) + r")(?:[ \t]|\[\[slnc \d+\]\])+"
+    r"(?:(?P<noun>(?!(?i:" + _NOT_A_NOUN + r")\b)" + _NOUN + r")(?:[ \t]|\[\[slnc \d+\]\])+)?)?"
     + _OMITTED % r"|\b(?:and|or)\b"
 )
 _OMITTED_OTHER_RE = re.compile(_OMITTED % "")
 _OMITTED_JOINED = {}  # a pack's joining and article words -> the pattern of _OMITTED that takes them
 
 
-def _omitted_other(joins, articles=None):
+def _omitted_other(joins, articles=None, before_noun=None):
     """The pattern of _OMITTED for another language, whose words join the pieces as "and" does.
 
     Spanish "y", "o"; Japanese と, か; and so on, from the pack's `joins`. A word of Latin
@@ -2037,7 +2045,7 @@ def _omitted_other(joins, articles=None):
     as it stands. A pack with `articles` (Spanish) also takes an article and the noun right
     before the pieces: "el archivo `x`" is "este archivo" (see _leave_out_runs).
     """
-    key = (tuple(joins or ()), tuple(sorted((articles or {}).items())))
+    key = (tuple(joins or ()), tuple(sorted((articles or {}).items())), before_noun or "")
     if key not in _OMITTED_JOINED:
         if key[0]:
             branch = "|".join(re.escape(word) for word in key[0])
@@ -2057,6 +2065,11 @@ def _omitted_other(joins, articles=None):
                 word = r"(?!(?i:" + "|".join(re.escape(piece) for piece in skip) + r")\b)" + word
             prefix = (r"(?:(?P<article>(?i:" + words + r"))\b[ \t]+"
                       r"(?:(?P<noun>" + word + r"(?:[ \t]+" + word + r"){0,2})[ \t]+)?)?")
+        if before_noun:
+            # 「ファイル `x`」 is 「このファイル」: the word right before the pieces, when it
+            # ends in a kanji or a katakana (not a hiragana particle or an inflection), is
+            # the noun the pieces describe.
+            prefix += r"(?:(?P<before_noun>[\u4e00-\u9fff\u30a0-\u30ff][\u4e00-\u9fff\u30a0-\u30ff0-9]{0,3})[ \t]*)?"
         _OMITTED_JOINED[key] = re.compile(prefix + (_OMITTED % snippet))
     return _OMITTED_JOINED[key]
 _WIDE_SPACE_CODE_RE = re.compile(r"`[ \t\u3000]*\u3000[ \t\u3000]*`")
@@ -2182,6 +2195,19 @@ def _leave_out_runs(text, words=None):
         given = match.groupdict().get("determiner")
         article = match.groupdict().get("article")
         noun = match.groupdict().get("noun")
+        before = match.groupdict().get("before_noun")
+        if before and words is not None and words.get("before_noun"):
+            code = ord(before[-1])
+            if 0x30A1 <= code <= 0x30FF or 0x4E00 <= code <= 0x9FFF:
+                return " " + words["before_noun"] + before
+            return " " + before + " " + said
+        if given and noun and words is None:
+            # English: a determiner and the noun before the pieces give way to the
+            # demonstrative and the noun — "the file `x`" is "this file".
+            shown = "these" if said == "these" else "this"
+            if given[0].isupper():
+                shown = shown[0].upper() + shown[1:]
+            return " " + shown + " " + noun
         if article and words is not None:
             shown = words.get("articles", {}).get(article.lower())
             if shown and noun:
@@ -2197,7 +2223,8 @@ def _leave_out_runs(text, words=None):
                 return " " + (kept + " " if kept else "") + first
         return " " + (said[0].upper() + said[1:] if given and given[0].isupper() else said)
 
-    pattern = _omitted_other(words.get("joins"), words.get("articles")) if words else _OMITTED_RE
+    pattern = (_omitted_other(words.get("joins"), words.get("articles"), words.get("before_noun"))
+               if words else _OMITTED_RE)
     return pattern.sub(repl, text)
 
 

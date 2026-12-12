@@ -350,6 +350,14 @@ class Bridge:
             return None, say.NOT_TAKEN.get(result.get("why"), result.get("why") or "it was not taken")
         return identifier, ""
 
+    def _focus_name(self, session):
+        """The name a session is said by: "VC app" for a front end's own, else its record's name."""
+        if session in ("vc-say", "vc-linux"):
+            return "VC app"
+        record = state.read_json(os.path.join(state.VC_HOME, "status", session + ".json"))
+        name = record.get("name")
+        return name.strip() if isinstance(name, str) and name.strip() else session
+
     def _announce(self, session, sentence, config, rate, language):
         """Say one short line in that session before its reading: the voice moves, and that is heard."""
         from voice_companion import prepare
@@ -403,7 +411,8 @@ class Bridge:
         before = state.current_session()
         session = override.strip() if isinstance(override, str) else say.target_session()
         if isinstance(override, str) and before and before != session:
-            self._announce(session, "VC on VC app.", config, rate, language)
+            # The voice moves to this front end: say so, and name the session it moved to.
+            self._announce(session, "VC focused on %s." % self._focus_name(session), config, rate, language)
         self.voice, self.rate, self.language, self.voice_language = (
             config.get("voice"), rate, language, voice_language)
         identifier, why = self._add(session, segments, self.voice, self.rate, voice_language)

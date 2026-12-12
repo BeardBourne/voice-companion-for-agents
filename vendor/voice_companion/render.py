@@ -1700,12 +1700,14 @@ def _dates_other(text):
 _FIGURE_CHAIN_RE = re.compile(r"(?<![0-9０-９])[0-9０-９]+(?:[-－‐–ー][0-9０-９]+)+(?![0-9０-９])")
 
 
-def _ranges_other(text, word):
+def _ranges_other(text, word, width="1,2"):
     """A wave dash, a dash or a hyphen between two figures or two words is a range.
 
     "3〜5人" and "東京〜大阪" are said with the word for a range, which both
     voices read: one of them runs over the mark itself, the other skips it.
-    A figure may be one or two digits, so a phone number keeps its hyphens.
+    A figure may be one or two digits, so a phone number keeps its hyphens;
+    `width` widens both figures of a pair where a language writes years the
+    same way (Spanish 2020-2024, "2020 a 2024").
     A hyphen is a range only where the figures rise: 10-12時, but not 3-2.
     Any other hyphen between figures stays, as a plain hyphen.
     """
@@ -1725,8 +1727,8 @@ def _ranges_other(text, word):
                   lambda match: match.group(1) + word + match.group(2), text)
     # A hyphen between three or more figures makes a chain: an address (1-2-3)
     # or a number in parts. It is left as it is, for the voice.
-    text = re.sub(r"(?<!%s)(?<!%s%s)(%s{1,2})\s*([〜～~–－\-ー])\s*(%s{1,2})(?!%s|%s%s)"
-                  % (figure, figure, hyphen, figure, figure, figure, hyphen, figure), pair, text)
+    text = re.sub(r"(?<!%s)(?<!%s%s)(%s{%s})\s*([〜～~–－\-ー])\s*(%s{%s})(?!%s|%s%s)"
+                  % (figure, figure, hyphen, figure, width, figure, width, figure, hyphen, figure), pair, text)
     # Between a word and a figure, or two words. A hyphen between words is left
     # to the decorations: "ブラウザ-拡張" is a break, not a range.
     kana = "぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ々〆"
@@ -1819,6 +1821,12 @@ def _render_other(text, language):
         text = re.sub("(?:%s)\\s*" % pattern, words, text)
     if pack["range"] and base == "ja":
         text = _ranges_other(text, pack["range"])
+    if base == "es":
+        # Spanish has no word of its own in the pack for it: "3 a 5", with the
+        # figures of a pair up to four digits, since 2020-2024 is a year range.
+        # After "entre" the word is "y": entre 2020 y 2024.
+        text = _ranges_other(text, " a ", width="1,4")
+        text = re.sub(r"(\b[Ee]ntre\s+[0-9][0-9:.,]*)\s+a\s+(?=[0-9])", r"\1 y ", text)
     if pack["point"]:
         # The wide point of a decimal was measured on the Japanese voices only.
         text = _decimals_other(text, pack["point"], narrow=base == "ja")

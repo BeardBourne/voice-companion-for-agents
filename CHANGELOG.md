@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The engine copy says Spanish ranges with "a"
+
+The engine copy is the engine's version where "Tarda 3-5 minutos" is heard as
+"tres a cinco minutos" (the Spanish voice skips a hyphen between figures); a
+falling pair and a phone number keep theirs, and after "entre" the word is "y".
+
 ### A run of literals joins with each language's own words
 
 The engine copy is the engine's version where "Revisa `src/`, `tests/` y `docs/`" is

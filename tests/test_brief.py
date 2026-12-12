@@ -493,7 +493,7 @@ class HookTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
         self.recorder = recorder.Recorder(self.dir, SESSION)
-        self.addCleanup(clean_tmp, self.tmp)
+        self.addCleanup(base.clean_tmp, self.tmp)
         self.addCleanup(self.recorder.stop)
         base.write_config(self.dir, mode="brief", ladder="updates")
         base.own(self.dir, SESSION)  # Brief is the owner's: a session without the voice pings (build item 4)

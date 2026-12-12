@@ -35,6 +35,9 @@ VOICE_GAIN_DB = {"en_GB-alba-medium": 6.0, "en_US-lessac-medium": 0.0, "en_GB-co
 
 class Piper:
     sample_rate = SAMPLE_RATE
+    # It makes speech faster than it plays, so a longer part is still quick: fewer
+    # cuts, fewer audible joins.
+    phrase_chars = 400
 
     def __init__(self, home):
         self.home = home

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The engine copy cuts long sentences the engine's own way
+
+The engine copy is the engine's version where Piper and eSpeak NG make parts
+of 400 characters and Kokoro parts of 220 (was 220 for every engine), and a
+part under 40 rides with its neighbour: fewer audible joins.
+
 ### The engine copy keeps the short pauses as commas
 
 The engine copy is the engine's version where a pause under 400 ms with no mark

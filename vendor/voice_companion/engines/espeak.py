@@ -45,6 +45,8 @@ def _sound(data):
 
 class ESpeak:
     sample_rate = SAMPLE_RATE
+    # The program is near instant, so its parts may be long.
+    phrase_chars = 400
 
     def __init__(self, home):
         self.home = home

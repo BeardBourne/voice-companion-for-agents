@@ -42,6 +42,8 @@ def split_long(text):
 
 class Kokoro:
     sample_rate = SAMPLE_RATE
+    # The heaviest engine: the sentence is cut sooner, so the first words are heard.
+    phrase_chars = 220
 
     def __init__(self, home):
         self.home = home

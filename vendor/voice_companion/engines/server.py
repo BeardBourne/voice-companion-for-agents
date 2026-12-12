@@ -62,8 +62,13 @@ DASH_PAUSE_MS = 220
 FIGURE = re.compile(r"\d")
 # One long sentence would be made in one go: nothing is heard until all of it
 # exists, and nothing newer can be made meanwhile. Past this length a sentence
-# is made part by part, cut where a clause ends.
+# is made part by part, cut where a clause ends. An engine that makes speech
+# faster than it plays says when a longer part is still quick (see the
+# backends' phrase_chars): the fewer cuts, the fewer audible joins.
 LONG_PHRASE = 220
+# A part shorter than this rides with its neighbour rather than being made on
+# its own: a two-word fragment costs a synthesis as much as a full clause.
+MIN_PART = 40
 # A clause ends at a comma, a semicolon or a colon with white space after it, so
 # that 12,500 and 3,5 stay whole, and at a full-width one (、，；：), which
 # Japanese and Chinese write with none.
@@ -102,26 +107,36 @@ def _spoken_length(text):
     return len(text) + 2 * len(WIDE.findall(text))
 
 
-def _parts(phrase):
+def _parts(phrase, limit=LONG_PHRASE):
     """Cut a long phrase where its clauses end into pieces that are quick to make.
 
     Each piece is the phrase as it was written; the white space at a cut is no
-    piece's, and none is added where there was none.
+    piece's, and none is added where there was none. A piece under MIN_PART
+    rides with the one before it (or the one after, when it stands first).
     """
-    if _spoken_length(phrase) <= LONG_PHRASE:
+    if _spoken_length(phrase) <= limit:
         return [phrase]
-    pieces = []
+    spans = []
     start = end = 0  # the piece being made is phrase[start:end]
     clause = 0  # where the next clause starts
     for cut in list(CLAUSE.finditer(phrase)) + [None]:
         stop, after = (cut.start(), cut.end()) if cut else (len(phrase), len(phrase))
-        if end > start and _spoken_length(phrase[start:stop]) > LONG_PHRASE:
-            pieces.append(phrase[start:end])
+        if end > start and _spoken_length(phrase[start:stop]) > limit:
+            spans.append([start, end])
             start = clause
         end, clause = stop, after
     if end > start:
-        pieces.append(phrase[start:end])
-    return pieces
+        spans.append([start, end])
+    merged = []
+    for span in spans:
+        if merged and _spoken_length(phrase[span[0]:span[1]].strip()) < MIN_PART:
+            merged[-1][1] = span[1]
+        else:
+            merged.append(span)
+    while len(merged) > 1 and _spoken_length(phrase[merged[0][0]:merged[0][1]].strip()) < MIN_PART:
+        merged[0][1] = merged[1][1]
+        del merged[1]
+    return [phrase[first:last].strip() for first, last in merged]
 
 
 def _halves(phrase):
@@ -142,7 +157,7 @@ def _halves(phrase):
     return halves
 
 
-def plan(text):
+def plan(text, limit=LONG_PHRASE):
     """Split rendered text into [("say", text), ("pause", milliseconds), ...]."""
     steps = []
     words = []
@@ -157,7 +172,7 @@ def plan(text):
                 steps.append(("pause", DASH_PAUSE_MS))
             if index < len(halves) - 1 and half[-1] not in ",;:.!?\u2026":
                 half += ","  # more is coming: the voice keeps its tone up
-            steps.extend(("say", part) for part in _parts(half))
+            steps.extend(("say", part) for part in _parts(half, limit))
 
     position = 0
     for match in PAUSE.finditer(text or ""):
@@ -724,6 +739,9 @@ class Server:
     def __init__(self, name, backend, sink):
         self.name = name
         self.backend = backend
+        # How long a part may be made in one go: what the engine measured for itself (an
+        # engine that makes speech faster than it plays keeps longer parts, fewer joins).
+        self.phrase_chars = getattr(backend, "phrase_chars", LONG_PHRASE)
         self.sink = sink
         self.sock_path = engines.socket_path(name)
         self.cache = collections.OrderedDict()  # key -> sound
@@ -915,7 +933,7 @@ class Server:
             volume = max(0.0, min(1.0, float(1.0 if payload.get("volume") is None else payload.get("volume"))))
         except (TypeError, ValueError):
             volume = 1.0
-        steps = plan(payload.get("text") or "")
+        steps = plan(payload.get("text") or "", self.phrase_chars)
         with self.lock:
             self.turn += 1
             turn = self.turn
@@ -930,7 +948,8 @@ class Server:
     def _speak(self, conn, turn, steps, upcoming, voice, speed, language, volume=1.0):
         asked = self._ask([value for kind, value in steps if kind == "say"], voice, speed, language, True)
         # Start on the sentence after this one now; it is ready when this ends.
-        ahead = self._ask([value for kind, value in plan(upcoming) if kind == "say"], voice, speed, language, False)
+        ahead = self._ask([value for kind, value in plan(upcoming, self.phrase_chars) if kind == "say"],
+                          voice, speed, language, False)
         cut_short = True
         try:
             answer = self._play(conn, turn, steps, asked, volume)

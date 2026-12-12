@@ -1866,6 +1866,28 @@ def _render_other(text, language):
     text = _drop_symbol_lines(text)
     text = _tidy_marks(text, pack["comma"])
     text = _leave_out_runs(text, pack)
+    if base == "zh":
+        # A placeholder that a "这" phrase follows gives way: "这些，这两个地方" is "这两个地方",
+        # as English's "the" gives way before "this" (the phrase already points).
+        text = re.sub(r"[ \t]*(?:这个|这些|這個|這些|这里|這裡)(?:[ \t]*(?:\[\[slnc \d+\]\]))*[ \t]*(?=[这這])", "", text)
+        # A place after a placeholder is "here": 这个里 / 这个里面 / 这些中 are 这里 / 这里面 / 这里.
+        text = re.sub(r"(?:这个|这些)(?:[ \t]*(?:\[\[slnc \d+\]\])*)[ \t]*"
+                      r"(?=里面|里边|裡邊|裡面)", "这", text)
+        text = re.sub(r"(?:这个|这些)(?:[ \t]*(?:\[\[slnc \d+\]\])*)[ \t]*(?:里|中|内)", "这里", text)
+        text = re.sub(r"(?:這個|這些)(?:[ \t]*(?:\[\[slnc \d+\]\])*)[ \t]*(?:裡|裏|中|內)", "這裡", text)
+        # A number of them: 这些两个目录 is 这两个目录 (said of the two).
+        text = re.sub(r"(?:这个|这些|這個|這些)(?:[ \t]*(?:\[\[slnc \d+\]\])*)[ \t]*"
+                      r"(?=(?:[两兩二三四五六七八九十几\d]+[ \t]*"
+                      r"(?:个|個|条|條|项|項|处|處|种|種|份|台|本|件|名|位)))", "这", text)
+        # The rules of the placeholders leave a space where a Latin literal stood; Chinese
+        # writes none between its characters.
+        text = re.sub(r"(?<=[%s])[ \t]+(?=[%s])" % (_CJK, _CJK), "", text)
+    if base == "ja":
+        # A place after the placeholder is "here": これ内の / これの中の are ここの / この中の.
+        text = re.sub(r"(?:これ|これら)(?:[ \t]*(?:\[\[slnc \d+\]\]))*[ \t]*(?:内|中)(?=[のにでがは])",
+                      "ここ", text)
+        text = re.sub(r"(?:これ|これら)(?:[ \t]*(?:\[\[slnc \d+\]\]))*[ \t]*の"
+                      r"(?:[ \t]*(?:\[\[slnc \d+\]\]))*[ \t]*(?=中)", "この", text)
     text = _repair_seams(text)
     text = add_pauses(text, stop=pack["stop"], ends=languages.narrow_ends(language))
     text = _repair_seams(text)

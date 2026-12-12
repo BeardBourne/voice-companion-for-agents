@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### The engine copy says 这里 and 这两个目录
+
+The engine copy is the engine's version where a place or a number after a
+Chinese placeholder is said naturally (这个里 is 这里, 这些两个目录 is 这两个目录),
+spaces between Chinese characters left by a Latin literal go, and これ内の is
+ここの in Japanese.
+
 ### The engine copy cuts long sentences the engine's own way
 
 The engine copy is the engine's version where Piper and eSpeak NG make parts

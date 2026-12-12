@@ -78,6 +78,9 @@ RESTART_THRESHOLD = float(os.environ.get("VC_RESTART_THRESHOLD") or "2.0")
 # 0.45 s, which a normal walking rhythm of taps collided with: walking back a sentence at a
 # time turned every second tap into a reply jump. 0.25 s still takes a deliberate double tap.
 DOUBLE_PRESS = float(os.environ.get("VC_DOUBLE_PRESS") or "0.25")
+# The pause the renderer writes between two list items, quoted lines or paragraphs (450 ms and
+# up). A sentence begins where such a pause stands, even without a stop before it (see _chunks).
+ITEM_PAUSE_MS = 450
 # The pause the renderer writes between two paragraphs (700 ms; 900 before a heading). A chunk
 # that begins with one of these opens a paragraph, for the two presses that move by a paragraph.
 PARAGRAPH_MS = 700
@@ -227,14 +230,34 @@ def _title(text, language="en"):
 
 
 def _chunks(text, language="en"):
-    """Split rendered text at sentence boundaries for restartable pause."""
+    """Split rendered text at sentence boundaries for restartable pause.
+
+    A long silence the renderer writes marks a new sentence too, whatever the marks
+    before it: 450 ms between list items and quoted lines and after a heading, 700 ms
+    between paragraphs, 900 before a heading. A heading that ends without a stop, or a
+    quoted lead line, is a sentence of its own this way, not glued to what follows.
+    """
     plain = (text or "").strip()
     if not plain:
         return [""]
     narrow, wide = _ends(language)
     # Chinese and Japanese sentences end without a following space.
     parts = re.split(r"(?<=%s)\s+|(?<=%s)\s*" % (narrow, wide), plain)
-    chunks = [part.strip() for part in parts if part.strip()]
+    chunks = []
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        start = 0
+        for match in re.finditer(r"\[\[slnc (\d+)\]\]", part):
+            if int(match.group(1)) >= ITEM_PAUSE_MS and match.start() > start:
+                piece = part[start:match.start()].strip()
+                if piece:
+                    chunks.append(piece)
+                start = match.start()
+        piece = part[start:].strip()
+        if piece:
+            chunks.append(piece)
     return chunks or [plain]
 
 

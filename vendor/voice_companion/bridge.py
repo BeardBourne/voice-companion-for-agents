@@ -359,11 +359,15 @@ class Bridge:
         return name.strip() if isinstance(name, str) and name.strip() else session
 
     def _announce(self, session, sentence, config, rate, language):
-        """Say one short line in that session before its reading: the voice moves, and that is heard."""
+        """Say one short line in that session before its reading: the voice moves, and that is heard.
+
+        The line is ours and English ("VC focused on VC app."), so its language is taken from the
+        line itself, never from the selection: a Japanese selection must not hand this sentence to
+        a Japanese voice."""
         from voice_companion import prepare
         try:
-            voice_language = voices.reading_language(config, language)
-            text = prepare.prepare(sentence, language, voice_language, config)
+            line_language, voice_language = prepare.languages_of(sentence, config)
+            text = prepare.prepare(sentence, line_language, voice_language, config)
         except Exception:
             return
         self._add(session, [{"text": text, "source": None}], config.get("voice"), rate, voice_language)

@@ -1861,8 +1861,6 @@ def _render_other(text, language):
     text = _decorations(text, pack["comma"])
     if base in ("ja", "zh"):
         text = _separator_spaces(text, pack["comma"])
-    if base == "ja":
-        text = _prose_words(text, pack)
     text = _drop_symbol_lines(text)
     text = _tidy_marks(text, pack["comma"])
     text = _leave_out_runs(text, pack)
@@ -2244,35 +2242,6 @@ def _say_points(text):
 def _pack_words(text, pack):
     """The IT words of a language pack, said in its own script, for the words of text."""
     return " ".join(pack["words"].get(word, word) for word in text.split())
-
-
-def _prose_words(text, pack):
-    """The IT words of the Japanese pack, said in katakana, in the prose too.
-
-    A plain literal in code marks says them already (_pack_words); in the prose a
-    whole Latin word of the list says its katakana as well, so "エヌピーエム test
-    を実行" is heard as エヌピーエム テスト を実行. A lowercase entry matches its
-    word in any case, one with capitals (JSON) as written. A word that is part of
-    another token stays: a path or an address is left out before this runs, and a
-    word that touches a letter, a figure, a point or a hyphen (test.py, test-run,
-    sha256) is no word of the list. The pass runs after the breaks of
-    _separator_spaces, so a word made katakana keeps its written spaces.
-    """
-    words = pack["words"]
-    if not words:
-        return text
-    boundary = r"(?<![A-Za-z0-9_.-])"
-    lower = sorted((word for word in words if word.islower()), key=len, reverse=True)
-    capitals = sorted((word for word in words if not word.islower()), key=len, reverse=True)
-    if capitals:
-        text = re.sub(
-            boundary + "(" + "|".join(re.escape(word) for word in capitals) + r")(?![A-Za-z0-9_.-])",
-            lambda match: words[match.group(1)], text)
-    if lower:
-        text = re.sub(
-            boundary + "(" + "|".join(re.escape(word) for word in lower) + r")(?![A-Za-z0-9_.-])",
-            lambda match: words[match.group(1).lower()], text, flags=re.I)
-    return text
 
 
 def _say_code(code, named=True, pack=None):

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### The engine copy reads plain literals as they stand in every language
+
+The engine copy is the engine's version where "make test" is said as it stands in
+a Spanish, Japanese or Chinese reply, the voice lending its accent; only what a
+voice cannot say is "this". The Japanese katakana table left.
+
 ### The engine copy says 这里 and 这两个目录
 
 The engine copy is the engine's version where a place or a number after a

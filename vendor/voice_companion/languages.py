@@ -179,7 +179,7 @@ _NEUTRAL = {
     "done": "", "todo": "",
     "this": "", "these": "",
     "stop": ".", "sentence": ".!?", "comma": ", ", "caveat": None,
-    "warning": "", "numbered": False, "range": None, "about": "", "point": "", "joins": (), "counter": None, "forms": {}, "dated": {},
+    "warning": "", "numbered": False, "range": None, "about": "", "point": "", "joins": (), "articles": {}, "counter": None, "forms": {}, "dated": {},
     "signs": (), "words": {},
 }
 _CHINESE_CAVEAT = "不|没|沒|无|無|未|勿|别|別|禁止|注意|警告|小心|危险|危險|仅|僅|只|除|必须|必須|务必|務必"
@@ -371,6 +371,11 @@ PACKS = {
         "warning": "Atención",
         "about": "aproximadamente",
         "joins": ("y", "e", "o", "u"),
+        # Spanish puts the noun first: "el archivo `x`" is "este archivo", the article's own
+        # form giving the demonstrative's gender and number. Without a noun, the article
+        # gives way and "esto" stands alone.
+        "articles": {"el": "este", "la": "esta", "los": "estos", "las": "estas",
+                     "del": "de este", "al": "a este"},
     },
     "fr": {
         "code": "Voici un bloc de code.",

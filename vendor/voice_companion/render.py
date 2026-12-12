@@ -1986,25 +1986,38 @@ _OMITTED_RE = re.compile(
     + _OMITTED % r"|\b(?:and|or)\b"
 )
 _OMITTED_OTHER_RE = re.compile(_OMITTED % "")
-_OMITTED_JOINED = {}  # a pack's joining words -> the pattern of _OMITTED that also takes them
+_OMITTED_JOINED = {}  # a pack's joining and article words -> the pattern of _OMITTED that takes them
 
 
-def _omitted_other(joins):
+def _omitted_other(joins, articles=None):
     """The pattern of _OMITTED for another language, whose words join the pieces as "and" does.
 
     Spanish "y", "o"; Japanese と, か; and so on, from the pack's `joins`. A word of Latin
     letters is matched as a whole word (so the y of "playa" joins nothing); a kana or han word
-    as it stands.
+    as it stands. A pack with `articles` (Spanish) also takes an article and the noun right
+    before the pieces: "el archivo `x`" is "este archivo" (see _leave_out_runs).
     """
-    key = tuple(joins or ())
+    key = (tuple(joins or ()), tuple(sorted((articles or {}).items())))
     if key not in _OMITTED_JOINED:
-        if key:
-            branch = "|".join(re.escape(word) for word in key)
-            latin = all(re.fullmatch(r"[A-Za-z]+", word) for word in key)
+        if key[0]:
+            branch = "|".join(re.escape(word) for word in key[0])
+            latin = all(re.fullmatch(r"[A-Za-z]+", word) for word in key[0])
             snippet = r"|\b(?:" + branch + r")\b" if latin else r"|(?:" + branch + r")"
         else:
             snippet = ""
-        _OMITTED_JOINED[key] = re.compile(_OMITTED % snippet)
+        prefix = ""
+        if key[1]:
+            words = "|".join(re.escape(word) for word in sorted((articles or {}), key=len, reverse=True))
+            # The noun phrase takes up to three words, but never a joining word or an article:
+            # "la playa y `x/`" keeps its y, and "el archivo de la carpeta `x/`" is not cut
+            # short at "este archivo de la".
+            skip = sorted(set(key[0]) | set(articles or {}), key=len, reverse=True)
+            word = r"[^\W\d_]+"
+            if skip:
+                word = r"(?!(?i:" + "|".join(re.escape(piece) for piece in skip) + r")\b)" + word
+            prefix = (r"(?:(?P<article>(?i:" + words + r"))\b[ \t]+"
+                      r"(?:(?P<noun>" + word + r"(?:[ \t]+" + word + r"){0,2})[ \t]+)?)?")
+        _OMITTED_JOINED[key] = re.compile(prefix + (_OMITTED % snippet))
     return _OMITTED_JOINED[key]
 _WIDE_SPACE_CODE_RE = re.compile(r"`[ \t\u3000]*\u3000[ \t\u3000]*`")
 _LINE_END_RE = re.compile(r"[ \t]*(?:\n|\Z)")
@@ -2116,7 +2129,10 @@ def _leave_out_runs(text, words=None):
 
     In English the determiner right before it gives way (see _DETERMINERS), with its capital
     if it had one. `words` is the pack of another language, which has no such list but has the
-    words that join the pieces there ("y", と; see _omitted_other).
+    words that join the pieces there ("y", と; see _omitted_other), and may have articles: in
+    Spanish "el archivo `x`" is "este archivo", the article's form giving the demonstrative,
+    and the pieces after a noun are left out of the words entirely; an article with no noun
+    before the pieces gives way to "esto" as English's "the" does.
     """
     if _OMIT not in text:
         return text
@@ -2124,9 +2140,24 @@ def _leave_out_runs(text, words=None):
     def repl(match):
         said = _left_out(match.group(0).count(_OMIT) > 1, words)
         given = match.groupdict().get("determiner")
+        article = match.groupdict().get("article")
+        noun = match.groupdict().get("noun")
+        if article and words is not None:
+            shown = words.get("articles", {}).get(article.lower())
+            if shown and noun:
+                if article[0].isupper():
+                    shown = shown[0].upper() + shown[1:]
+                return " " + shown + " " + noun
+            if not noun:
+                # The article stands right before the pieces: it gives way, as English's "the"
+                # does, but a contraction keeps its preposition ("del" is "de esto", "al" "a esto").
+                kept = article.lower()
+                kept = "de" if kept == "del" else "a" if kept == "al" else ""
+                first = said[0].upper() + said[1:] if article[0].isupper() else said
+                return " " + (kept + " " if kept else "") + first
         return " " + (said[0].upper() + said[1:] if given and given[0].isupper() else said)
 
-    pattern = _omitted_other(words.get("joins")) if words else _OMITTED_RE
+    pattern = _omitted_other(words.get("joins"), words.get("articles")) if words else _OMITTED_RE
     return pattern.sub(repl, text)
 
 

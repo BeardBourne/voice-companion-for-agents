@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### The engine copy says "este archivo" in Spanish
+
+The engine copy is the engine's version where a Spanish article and its noun
+before a left-out literal say the demonstrative, with no "esto": «Edita el
+archivo `config.json`» is "Edita este archivo". Without an article nothing
+changes.
+
 ### The keys move by a paragraph with two presses
 
 The engine copy is the engine's version where Previous is always the sentence

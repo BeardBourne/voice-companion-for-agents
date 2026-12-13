@@ -1,5 +1,11 @@
 # Changelog
 
+### The skill and the README list `/vc setup reader`
+
+`/vc setup reader` is in the skill's argument hint and its list of setup commands and in the README's
+table of commands, beside `quick-action`: on a Mac it installs the app that reads what you select,
+from a repository that is private for now, so it needs your own git access.
+
 ### The engine copy plays the end sound when asked, starts the key helper at a hello, and installs the Mac app
 
 Engine 7100682: the reader bridge no longer plays the sound for the end of a text when it

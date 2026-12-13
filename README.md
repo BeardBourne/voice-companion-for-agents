@@ -278,7 +278,7 @@ words it does not take, gets one line that points to `/vc help`.
 | `/vc faster`, `/vc slower` | Step the speed through 0.75, 1, 1.25, 1.5, 1.75 and 2 times the normal speed |
 | `/vc say TEXT` | Read any text aloud |
 | `/vc test` | Speak one test sentence |
-| `/vc setup [kokoro \| quick-action]` | Add Siri voices and the media keys, a neural voice, or the Services entry |
+| `/vc setup [kokoro \| quick-action \| reader]` | Add Siri voices and the media keys, a neural voice, the Services entry, or the Mac app that reads what you select |
 | `/vc doctor` | Check the installation, and list the sessions |
 
 The speed is the speed of everything this plugin reads: replies, updates, steps, pings and

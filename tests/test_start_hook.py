@@ -14,6 +14,7 @@ HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "start_hook.py")
 ENGINE = os.path.join(ROOT, "vendor")
 sys.path[:0] = [ROOT, ENGINE, os.path.dirname(os.path.abspath(__file__))]
 import recorder  # noqa: E402
+import test_reliability as helpers  # noqa: E402
 from vc_agents import kinds  # noqa: E402
 from vc_agents.claude_code import start_hook  # noqa: E402
 
@@ -71,13 +72,13 @@ class NothingForTheAgentTest(unittest.TestCase):
 
     def test_no_event_writes_a_single_byte_once_the_first_run_is_over(self):
         for payload in self.EVENTS:
-            with tempfile.TemporaryDirectory() as tmp:
+            with helpers.temporary_home() as tmp:
                 for _again in range(2):
                     result = run(payload, tmp)
                     self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""), payload)
 
     def test_the_lines_for_the_user_never_reach_the_agent(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             stand_in = recorder.Recorder(tmp, "s1")
             self.addCleanup(stand_in.stop)
             first = output(run(self.EVENTS[0], tmp, first_run=False))
@@ -88,7 +89,7 @@ class NothingForTheAgentTest(unittest.TestCase):
 
     def test_the_mode_and_the_rung_change_nothing_for_the_agent(self):
         for ladder in ("final", "updates", "steps"):
-            with tempfile.TemporaryDirectory() as tmp:
+            with helpers.temporary_home() as tmp:
                 # At the rung of steps a prompt arms the heartbeat in a controller, here a stand-in.
                 stand_in = recorder.Recorder(tmp, "s1")
                 try:
@@ -100,13 +101,13 @@ class NothingForTheAgentTest(unittest.TestCase):
                     stand_in.stop()
 
     def test_a_helper_agent_is_left_alone(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             payload = dict(self.EVENTS[0], agent_id="agent-1")
             self.assertEqual(run(payload, tmp, first_run=False).stdout, "")
             self.assertFalse(os.path.exists(os.path.join(tmp, "home", "owner.json")))
 
     def test_a_scripted_run_is_left_alone(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             for extra in ({"CLAUDE_CODE_SESSION_ATTENDED": "0"}, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, {"VC_OFF": "1"}):
                 result = run(self.EVENTS[0], tmp, first_run=False, extra_env=extra)
                 self.assertEqual((result.returncode, result.stdout), (0, ""), extra)
@@ -152,7 +153,7 @@ class SessionsTest(unittest.TestCase):
         return run(dict({"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": prompt}, **extra), tmp)
 
     def test_the_users_message_moves_the_voice_and_the_keys_silently(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             self.start(tmp, "one")
             self.start(tmp, "two")
             self.assertEqual(owner_of(tmp), "one")  # the first session to start, while nobody had it
@@ -163,7 +164,7 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual((owner_of(tmp), current_of(tmp)), ("one", "one"))
 
     def test_the_session_it_left_stops_reading_and_its_controller_stays(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             stand_in = recorder.Recorder(tmp, "one")
             self.addCleanup(stand_in.stop)
             self.start(tmp, "one")
@@ -172,7 +173,7 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual(sent, ["interrupt"])  # its list stays: the voice may come back to it
 
     def test_prompts_nobody_typed_never_move_the_voice(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             self.start(tmp, "one")
             for prompt, extra in (
                     ("<task-notification><task-id>a1</task-id><status>completed</status></task-notification>", {}),
@@ -192,7 +193,7 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual(owner_of(tmp), "one")
 
     def test_the_users_own_words_move_it_past_what_claude_code_or_an_editor_put_before_them(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             self.start(tmp, "one")
             for session, prompt in (
                     ("two", '<pasted_content id="a1">\nTraceback: boom\n</pasted_content id="a1">\nwhy?'),
@@ -207,7 +208,7 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual(owner_of(tmp), "two")
 
     def test_a_prompt_nobody_typed_takes_no_voice_that_nobody_has(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             self.prompt(tmp, "one", "<task-notification><status>completed</status></task-notification>")
             self.assertIsNone(owner_of(tmp))
             # Nor does a compaction, which Claude Code starts by itself.
@@ -222,7 +223,7 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual(owner_of(tmp), "two")
 
     def test_a_pointer_that_cannot_be_written_still_stops_the_session_it_left(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             stand_in = recorder.Recorder(tmp, "one")
             self.addCleanup(stand_in.stop)
             self.start(tmp, "one")
@@ -233,7 +234,7 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual(sent, ["interrupt"])
 
     def test_the_message_stops_what_the_voice_read_where_the_keys_were(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             keys = recorder.Recorder(tmp, "three")
             self.addCleanup(keys.stop)
             self.start(tmp, "one")
@@ -244,14 +245,14 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual((owner_of(tmp), current_of(tmp)), ("two", "two"))
 
     def test_a_scripted_run_never_moves_the_voice(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             self.start(tmp, "one")
             run({"hook_event_name": "UserPromptSubmit", "session_id": "two", "prompt": "summarize"}, tmp,
                 config={"unattended": True}, extra_env={"CLAUDE_CODE_SESSION_ATTENDED": "0"})
             self.assertEqual(owner_of(tmp), "one")
 
     def test_the_voice_moves_while_it_is_off_and_nothing_is_stopped_or_said(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             stand_in = recorder.Recorder(tmp, "one")
             self.addCleanup(stand_in.stop)
             self.start(tmp, "one")
@@ -262,7 +263,7 @@ class SessionsTest(unittest.TestCase):
 
     def test_the_keys_reach_the_new_session_at_once_when_the_helper_holds_them(self):
         import fcntl
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             home = os.path.join(tmp, "home")
             self.start(tmp, "one")
             # A media-key helper that is alive: its ready file names a live process, which holds its lock.
@@ -284,14 +285,14 @@ class SessionsTest(unittest.TestCase):
             self.assertTrue(started)
 
     def test_no_controller_is_started_when_no_helper_holds_the_keys(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             self.start(tmp, "one")
             self.prompt(tmp, "two")
             time.sleep(0.3)
             self.assertFalse(os.path.exists(os.path.join(tmp, "home", "control", "two.sock")))
 
     def test_each_event_writes_where_the_session_stands(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             self.start(tmp, "one", cwd="/work/voice-companion-engine")
             self.assertEqual(record_of(tmp, "one").get("name"), "voice companion engine")
             self.assertNotIn("state", record_of(tmp, "one"))  # nothing has happened in it yet
@@ -312,7 +313,7 @@ class SessionsTest(unittest.TestCase):
             self.assertNotIn("state", record_of(tmp, "one"))
 
     def test_clear_passes_the_voice_to_the_session_that_continues(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             home = os.path.join(tmp, "home")
             session = os.path.join(ROOT, "vc_agents", "claude_code", "session_hook.py")
             run({"hook_event_name": "SessionStart", "session_id": "one", "source": "startup", "cwd": "/work/app"}, tmp)
@@ -329,7 +330,7 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual(record_of(tmp, "one"), {})
 
     def test_a_message_moves_the_voice_even_while_it_is_on_its_way_after_clear(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             home = os.path.join(tmp, "home")
             session = os.path.join(ROOT, "vc_agents", "claude_code", "session_hook.py")
             self.start(tmp, "one")
@@ -341,7 +342,7 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual(owner_of(tmp), "bystander")
 
     def test_session_start_leaves_a_command_at_a_stable_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             run({"hook_event_name": "SessionStart", "session_id": "s1", "source": "startup"}, tmp)
             shim = os.path.join(tmp, "home", "bin", "vc")
             self.assertTrue(os.access(shim, os.X_OK))
@@ -364,6 +365,7 @@ class FirstRunTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = self.tmp.name
+        self.addCleanup(helpers.stop_controllers, self.dir)  # last in, first out: before the folder goes
         self.stand_in = recorder.Recorder(self.dir, "s1")
         self.addCleanup(self.stand_in.stop)
 
@@ -467,7 +469,7 @@ class FirstRunTest(unittest.TestCase):
 
 class CommandTest(unittest.TestCase):
     def test_typed_command_runs_without_a_model_turn(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one",
                                  "prompt": "/vc config rate 230"}, tmp))
             self.assertEqual(result["decision"], "block")
@@ -482,7 +484,7 @@ class CommandTest(unittest.TestCase):
             self.assertNotIn("decision", plain or {})
 
     def test_help_and_the_voice_and_the_speed_run_at_once(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             said = {}
             for line in ("/vc help", "/vc speed 230", "/vc speed", "/vc speed fast"):
                 result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": line},
@@ -498,7 +500,7 @@ class CommandTest(unittest.TestCase):
                 self.assertEqual(json.load(handle)["rate"], 230)
 
     def test_a_command_that_is_gone_says_it_is_no_command(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             for word in ("status", "sessions", "move 2", "history", "replay 3", "resume", "interrupt", "voices"):
                 result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one",
                                      "prompt": "/vc " + word}, tmp))
@@ -508,7 +510,7 @@ class CommandTest(unittest.TestCase):
 
     def test_capitals_the_marks_of_dictation_and_the_slash_do_not_count(self):
         briefed = "Hear updates: the spoken version of the final reply and the updates between tool calls are read."
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             for line in ("/vc brief on.", "/vc Brief On", "/VC BRIEF ON", "/Vc brief on!", "/voice-companion:VC Brief On."):
                 result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": line}, tmp))
                 self.assertEqual(result["decision"], "block", line)
@@ -555,7 +557,7 @@ class CommandTest(unittest.TestCase):
             self.assertEqual((result["decision"], result["reason"]), ("block", "now_playing_title=off"))
 
     def test_a_line_that_cannot_be_run_gets_one_line_never_the_usage(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             os.makedirs(os.path.join(tmp, "home"))
             with open(os.path.join(tmp, "home", "config.json"), "w", encoding="utf-8") as handle:
                 json.dump({"ladder": "final"}, handle)
@@ -580,7 +582,7 @@ class CommandTest(unittest.TestCase):
                 self.assertEqual(json.load(handle), {"ladder": "final"})  # nothing that was refused was done
 
     def test_inside_a_session_the_help_and_the_messages_name_the_slash_form(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             said = {}
             for line in ("/vc help", "/vc speed", "/vc off", "/vc", "/vc on"):
                 said[line] = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": line},
@@ -594,7 +596,7 @@ class CommandTest(unittest.TestCase):
 
     def test_off_then_less_turns_the_voice_on_and_tells_the_controller(self):
         # The review's case: /vc off suggests Ping, which used to leave the voice off and Ping silent.
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             stand_in = recorder.Recorder(tmp, "one")
             self.addCleanup(stand_in.stop)
             off = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": "/vc off"}, tmp))
@@ -606,7 +608,7 @@ class CommandTest(unittest.TestCase):
             self.assertTrue(stand_in.commands("on"))
 
     def test_vc_alone_shows_the_rung_and_brief(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": "/vc"}, tmp))
             self.assertEqual(result["decision"], "block")
             self.assertIn("hear=updates brief=off", result["reason"])
@@ -614,7 +616,7 @@ class CommandTest(unittest.TestCase):
 
     def test_vc_alone_shows_the_state_and_says_nothing(self):
         # `/vc` is for settings; the spoken state is Next when there is nothing newer (the owner's word).
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             stand_in = recorder.Recorder(tmp, "one")
             self.addCleanup(stand_in.stop)
             # The first session to start has the voice; the first-run line is its one reading.
@@ -628,7 +630,7 @@ class CommandTest(unittest.TestCase):
             self.assertTrue(stand_in.no_more_readings(before, wait=1.0))
 
     def test_more_and_less_run_without_a_model_turn(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             said = {}
             for word in ("less", "more", "more"):
                 result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one",
@@ -642,20 +644,20 @@ class CommandTest(unittest.TestCase):
 
     def test_setup_is_left_to_the_model(self):
         # It downloads packages, which takes longer than a hook may.
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one",
                                  "prompt": "/vc setup"}, tmp))
             self.assertNotIn("decision", result or {})
 
     def test_setup_is_left_to_the_model_however_it_is_typed(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             for line in ("/vc setup", "/vc --session x setup", "/vc --session=x setup --dry-run"):
                 result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one",
                                      "prompt": line}, tmp))
                 self.assertNotIn("decision", result or {}, line)
 
     def test_setup_typed_in_capitals_is_left_to_the_model_and_moves_nothing(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": "/VC Setup."},
                                 tmp))
             self.assertNotIn("decision", result or {})
@@ -686,7 +688,7 @@ class CommandTest(unittest.TestCase):
             self.assertTrue(own(prompt), prompt)
 
     def test_a_typed_line_with_an_apostrophe_still_runs(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             os.makedirs(os.path.join(tmp, "home"), exist_ok=True)
             open(os.path.join(tmp, "home", "disabled"), "w").close()  # nothing is spoken
             result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one",
@@ -696,7 +698,7 @@ class CommandTest(unittest.TestCase):
 
     def test_a_typed_command_always_runs_at_once(self):
         # `instant_commands` was a setting once: a file of an earlier version that turned it off changes nothing.
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one",
                                  "prompt": "/vc"}, tmp, config={"instant_commands": False}))
             self.assertEqual(result["decision"], "block")
@@ -727,6 +729,7 @@ class WarmTest(unittest.TestCase):
         # Cleanups run last in, first out: the engine is stopped while its folder still exists.
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
+        self.addCleanup(helpers.stop_controllers, tmp)  # after the engine is stopped, before the folder goes
         self.addCleanup(self.engine, tmp, "engines.stop_all('shutdown')")
         return tmp
 

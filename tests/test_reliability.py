@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Reply hook behaviour added for reliability: repeats, questions, ownership, a hook that never fails."""
+import contextlib
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -65,21 +67,110 @@ def request(tmp, session, payload):
         sock.close()
 
 
+def _alive(pid):
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0]:
+            return False  # a child of this test that had exited: reaped now
+    except ChildProcessError:
+        pass  # not a child of ours (a controller a hook started leaves its parent at once)
+    except OSError:
+        return False
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _running(pattern, orphans=False):
+    """The pids of the processes whose command line matches `pattern`, ours left out. With `orphans`, only those whose
+    parent is gone: what a hook detaches (a worker) and what it starts (a controller) have lost theirs."""
+    try:
+        done = subprocess.run(["pgrep"] + (["-P", "1"] if orphans else []) + ["-f", pattern],
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [int(word) for word in done.stdout.split() if word.isdigit() and int(word) != os.getpid()]
+
+
+def _sessions_of(home):
+    """The sessions a home has seen: each may have a controller."""
+    found = set()
+    try:
+        with open(os.path.join(home, "owner.json"), encoding="utf-8") as handle:
+            found.add(json.load(handle).get("session"))
+    except (OSError, ValueError, AttributeError):
+        pass
+    for folder in ("status", "control"):
+        try:
+            found.update(name.rsplit(".", 1)[0] for name in os.listdir(os.path.join(home, folder)))
+        except OSError:
+            pass
+    return {name for name in found if isinstance(name, str) and re.fullmatch(r"[\w.-]+", name)}
+
+
 def stop_controllers(tmp):
-    control = os.path.join(tmp, "home", "control")
-    if not os.path.isdir(control):
-        return
-    for name in os.listdir(control):
-        if name.endswith(".sock"):
-            try:
-                request(tmp, name[:-5], {"cmd": "shutdown"})
-            except OSError:
-                pass
-    deadline = time.time() + 3
-    while time.time() < deadline and any(n.endswith(".sock") for n in os.listdir(control)):
-        time.sleep(0.05)
+    """Stop what a test started in its home, and wait until the processes are gone.
+
+    That is every controller (or stand-in for one) of the home `tmp`/home that has a pid file. Each is asked to shut
+    down, and one still there after a few seconds is killed by its pid. A controller can also be about to appear: a
+    hook detaches a worker that starts the controller of its session when it has waited for it, and a hook that has
+    just started one leaves it a moment without a pid file. The test is not over until those are in the list too
+    (a little while only: the worker of another test, run at the same time, would keep this one waiting).
+
+    A test that starts a controller, itself or through a hook or the `vc` command, calls this before it removes its
+    folder, so a full run of the suite leaves none behind.
+    """
+    home = os.path.join(tmp, "home")
+    control = os.path.join(home, "control")
+    hooks = re.escape(os.path.join(ROOT, "vc_agents", "claude_code") + os.sep)
+    patience = time.time() + 2
+    deadline = time.time() + 6
+    while True:
+        try:
+            names = os.listdir(control)
+        except OSError:
+            names = []
+        listed = {}
+        for name in names:
+            if name.endswith(".pid"):
+                try:
+                    with open(os.path.join(control, name), encoding="utf-8") as handle:
+                        listed[name[:-4]] = int(handle.read().strip())
+                except (OSError, ValueError):
+                    pass
+        pids = {pid for pid in listed.values() if _alive(pid)}
+        pending = time.time() < patience and (
+            _running(hooks, orphans=True)
+            or any(_running(r"controller\.py --session %s( |$)" % re.escape(session))
+                   for session in _sessions_of(home) - set(listed)))
+        if not pids and not pending:
+            return
+        if time.time() > deadline:
+            for pid in pids:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            return
+        for name in names:
+            if name.endswith(".sock"):
+                try:
+                    request(tmp, name[:-5], {"cmd": "shutdown"})
+                except (OSError, ValueError):
+                    pass
+        time.sleep(0.1)
 
 
+@contextlib.contextmanager
+def temporary_home():
+    """A temporary folder for one test, with the `home` its hooks run in. What the hooks start there is stopped
+    before the folder goes (see stop_controllers), also when the test fails."""
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            yield tmp
+        finally:
+            stop_controllers(tmp)
 
 
 def spoken(tmp):

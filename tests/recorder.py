@@ -8,6 +8,9 @@ keeps the final replies it took as its list, which `history` answers with, as a 
 does: a hook looks up there the spoken version the speak tool added. A controller also
 flips the master switch itself when it is told `off` or `on` (the command line only does
 it when no controller answers), so the stand-in does the same to the `disabled` file.
+
+It leaves when the process that started it is gone, as a real controller leaves when it is
+idle: a test run that is killed, or a test that forgets to stop it, leaves nothing behind.
 """
 import json
 import os
@@ -38,9 +41,12 @@ with open(state.pid_path(session), "w") as handle:
     handle.write(str(os.getpid()))
 open(log + ".ready", "w").close()
 listed = []
+parent = os.getppid()
 while True:
     ready, _, _ = select.select([server], [], [], 0.05)
     if not ready:
+        if os.getppid() != parent:
+            break  # the test process that started this stand-in is gone
         continue
     conn, _ = server.accept()
     data = b""
@@ -102,6 +108,7 @@ class Recorder:
         while time.time() < deadline and not os.path.exists(self.log + ".ready"):
             time.sleep(0.02)
         if not os.path.exists(self.log + ".ready"):
+            self.stop()  # one that did not come up must not be left running either
             raise AssertionError("the stand-in controller did not start")
 
     def send(self, payload):

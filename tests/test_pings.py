@@ -378,6 +378,8 @@ class HookCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(base.clean_tmp, self.tmp)
         self.dir = self.tmp.name
+        # Cleanups run last in, first out: what a hook starts in this home is stopped while its folder still exists.
+        self.addCleanup(helpers.stop_controllers, self.dir)
         self.home = os.path.join(self.dir, "home")
         os.makedirs(self.home)
         with open(os.path.join(self.home, "config.json"), "w", encoding="utf-8") as handle:

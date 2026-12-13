@@ -344,6 +344,7 @@ class HookTest(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
+        helpers.stop_controllers(self.dir)
         base.clean_tmp(self.tmp)
 
     def claim(self, session=base.SESSION, cwd="/work/alpha"):
@@ -626,6 +627,7 @@ class DialogTest(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
+        helpers.stop_controllers(self.dir)
         base.clean_tmp(self.tmp)
 
     def start(self, ladder="final", said="Let me check with you.", tool="AskUserQuestion"):
@@ -791,6 +793,7 @@ class LeadInTest(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
+        helpers.stop_controllers(self.dir)
         base.clean_tmp(self.tmp)
 
     def start(self, ladder, said=None):
@@ -873,6 +876,7 @@ class ConfirmHoldTest(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
+        helpers.stop_controllers(self.dir)
         base.clean_tmp(self.tmp)
 
     def confirm(self, prompt):

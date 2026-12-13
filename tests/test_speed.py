@@ -24,7 +24,7 @@ NORMAL, MULTIPLE, SPEED = 200, 1.5, 300  # the normal speed of the setting, its 
 
 class FinalReplyTest(unittest.TestCase):
     def test_a_final_reply_is_said_at_the_multiple_of_the_normal_speed(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with helpers.temporary_home() as tmp:
             base.write_config(tmp, rate=NORMAL, speed=MULTIPLE)
             base.write_executable(os.path.join(tmp, "say-stub"), base.STUB_SAY)
             transcript = os.path.join(tmp, "transcript.jsonl")

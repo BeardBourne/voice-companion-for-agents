@@ -113,6 +113,7 @@ class HandoverTest(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
+        helpers.stop_controllers(self.dir)
         base.clean_tmp(self.tmp)
 
     def stop(self, message, prompt="p1"):

@@ -50,6 +50,7 @@ class StepCase(unittest.TestCase):
 
     def tearDown(self):
         self.recorder.stop()
+        helpers.stop_controllers(self.dir)
         base.clean_tmp(self.tmp)
 
     def own(self, session):

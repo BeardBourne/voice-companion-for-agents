@@ -30,6 +30,12 @@ English words less clearly, and agent replies are full of them.
 
 ## Unreleased
 
+### The skill and the README say what the keys do now
+
+One press of Previous or Next moves a sentence, and two quick presses move a paragraph, as the engine says: the
+skill said a reply, and the README's table said the next reply for Next twice. The skill also has a line for
+`vc keys`, which pins the media keys to a session.
+
 ### `vc hear`: what you hear, by name
 
 `vc more` and `vc less` move along four rungs one at a time. `vc hear` says which is set, and

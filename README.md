@@ -271,6 +271,7 @@ words it does not take, gets one line that points to `/vc help`.
 | `/vc follow` | The voice follows you again: a message or an answer in a session brings it there |
 | `/vc play`, `/vc pause`, `/vc stop` | Control the current reading; `stop` ends it and drops what waits, as a double press of the play/pause key does. While the voice is off, these and the two below say so |
 | `/vc previous`, `/vc next` | What the keys below do, for a key of your own |
+| `/vc keys [--session NAME]` | Which session the media keys act on: they follow the last reading; `--session NAME` pins them to a session until it is gone, `--last` lets them follow the last reading again, and alone it says which |
 | `/vc voice [NAME]` | Use a voice; without a name, the voice each language gets |
 | `/vc voice others [NAME]` | A voice of their own for other sessions' pings and lines; `auto` gives them the same voice |
 | `/vc speed [NUMBER]` | How fast it speaks: `/vc speed 1.5x` is a multiple of the normal speed, `/vc speed 204` the normal speed in words a minute |
@@ -290,9 +291,13 @@ With the media keys set up, the keyboard works too.
 | Play/pause | Pause or play |
 | Play/pause, twice | Stop: end what plays and drop what waits |
 | Previous | The sentence before this one, wherever in it you are |
-| Previous, twice | The paragraph before this one, from its start; at the first, the reply before |
+| Previous, twice | Go back to the start of the paragraph before this one; from the first paragraph, to the last paragraph of the reply before it |
 | Next | Skip to the next sentence; with nothing newer, say where things stand |
-| Next, twice | Skip to the next reply |
+| Next, twice | Skip to the start of the next paragraph; from the last paragraph, to the next reply |
+
+One press moves by a sentence, two quick presses by a paragraph, counted from where you were
+before the first press. To hear a sentence again from its start, press Previous once and then
+Next once.
 
 One press moves by a sentence, two quick presses by a paragraph, and a single press
 acts at once: it never waits to see whether a second one follows.

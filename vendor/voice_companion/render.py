@@ -1900,8 +1900,9 @@ def _render_other(text, language):
 _UNSPEAKABLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
 # Private-use characters: an app draws an icon with one (Slack's bullet is U+E506), and no voice has a word for it.
 # The renderer keeps its own anchors in the same range (see _ANCHOR_RE, _OMIT and the line marks), so they are
-# dropped from the source before it puts any in. The object placeholder and the no-break space are plain spaces.
-_PICTURE_OR_SPACE = re.compile("[\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd\ufffc\u00a0]")
+# dropped from the source before it puts any in. The object placeholder and the no-break spaces, the ordinary one
+# and the narrow one (U+202F, which French typesetting puts before a mark such as "!"), are plain spaces.
+_PICTURE_OR_SPACE = re.compile("[\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd\ufffc\u00a0\u202f]")
 # Marks that are never seen or said: the byte order mark, the zero-width space and non-joiner, the word joiner and
 # the soft hyphen. They join the two sides of a word. The zero-width joiner (U+200D) is not among them: an emoji
 # sequence is made with it.

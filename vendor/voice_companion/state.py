@@ -22,8 +22,9 @@ VENV = os.path.join(VC_HOME, "venv")
 CLI_SHIM = os.path.join(VC_HOME, "bin", "vc")
 DISABLED = os.path.join(VC_HOME, "disabled")
 CURRENT = os.path.join(VC_HOME, "current")
-# The session the user pinned the keys to ("vc keys NAME"): the media keys act on it until it is
-# cleared or that session is gone, whatever played last.
+# The session the user pinned the keys to ("vc keys --session NAME"): the media keys act on it whenever nothing
+# else is being read or paused, whatever played last, until the pin is cleared (`vc keys --last`) or the key
+# helper finds that the session has no controller (it ends after an hour with nothing to read).
 KEYS_PIN = os.path.join(VC_HOME, "keys-session")
 MEDIA_READY = os.path.join(VC_HOME, "media.ready")
 MEDIA_LOCK = os.path.join(VC_HOME, "media.lock")
@@ -123,13 +124,15 @@ def ensure_dirs():
 
 
 # --- which copy answers -------------------------------------------------------
-# Two copies of the engine can share one home: the standalone reader, and the
-# copy a plugin carries. The `vc` command at a stable path, the Quick Action
-# and the media-key helper all go through one small script, and the rule is
-# written once, there: the standalone reader answers when it is installed,
-# otherwise the plugin that recorded its folder in plugin-root. A plugin-only
-# Mac keeps its `vc`; installing the reader takes nothing from the plugin, and
-# removing either leaves the other working.
+# Two copies of the engine can share one home: the copy a plugin carries, and
+# the standalone reader's own. The `vc` command at a stable path, the Quick
+# Action and the media-key helper all go through one small script, and the rule
+# is written once, there: the plugin that recorded its folder in plugin-root
+# answers while that folder is there, otherwise the standalone reader. Where
+# both are installed the reader app is the front of the plugin: what it shows of
+# an agent's sessions needs the plugin's commands, and one copy does all the
+# speaking (the owner, 2026-12-14). A Mac with only one of the two keeps its
+# `vc`, and removing either leaves the other working.
 
 def recorded_plugin_root():
     try:
@@ -167,31 +170,32 @@ def answering_root():
 
     The shell script below says the same thing; a test runs both.
     """
-    if os.path.isfile(os.path.join(STANDALONE, "bin", "vc")):
-        return STANDALONE
     root = recorded_plugin_root()
     if root and os.path.isfile(os.path.join(root, "bin", "vc")):
         return root
+    if os.path.isfile(os.path.join(STANDALONE, "bin", "vc")):
+        return STANDALONE
     return None
 
 
 # Raise the number when the script changes. A copy never writes over a script
 # with a higher number than its own, so an older copy cannot undo a newer one.
-SHIM_VERSION = 1
+# Number 2: the plugin's copy answers before the standalone reader's (it was the other way round).
+SHIM_VERSION = 2
 _SHIM = """#!/bin/sh
 # vc-shim %(version)d
-# Voice Companion command line, at a path that stays put. The standalone reader
-# answers when it is installed. Otherwise the plugin that recorded its folder
-# in plugin-root does; that folder moves with every update of the plugin.
+# Voice Companion command line, at a path that stays put. The plugin that
+# recorded its folder in plugin-root answers while that folder is there; the
+# folder moves with every update of the plugin. Otherwise the standalone
+# reader's own copy answers.
 VC_HOME=${VC_HOME:-%(home)s}
 export VC_HOME
-if [ -f "$VC_HOME/engine/bin/vc" ]; then
-    VC_LAUNCH_ROOT="$VC_HOME/engine"
-else
-    VC_LAUNCH_ROOT=$(cat "$VC_HOME/plugin-root" 2>/dev/null)
-fi
+VC_LAUNCH_ROOT=$(cat "$VC_HOME/plugin-root" 2>/dev/null)
 if [ -z "$VC_LAUNCH_ROOT" ] || [ ! -f "$VC_LAUNCH_ROOT/bin/vc" ]; then
-    echo "Voice Companion is not installed here: no standalone reader in $VC_HOME/engine and no plugin recorded in $VC_HOME/plugin-root." >&2
+    VC_LAUNCH_ROOT="$VC_HOME/engine"
+fi
+if [ ! -f "$VC_LAUNCH_ROOT/bin/vc" ]; then
+    echo "Voice Companion is not installed here: no plugin recorded in $VC_HOME/plugin-root and no standalone reader in $VC_HOME/engine." >&2
     exit 1
 fi
 export VC_LAUNCH_ROOT
@@ -440,9 +444,24 @@ def parse_multiple(text):
     if isinstance(text, bool):
         return None
     if isinstance(text, (int, float)):
-        return float(text) if text == text and abs(text) != float("inf") else None
+        try:
+            value = float(text)
+        except OverflowError:  # a whole number too large for a float: JSON may hold one of any length
+            return None
+        return value if value == value and abs(value) != float("inf") else None
     found = _MULTIPLE.match(text.strip()) if isinstance(text, str) else None
     return float(found.group(1) or found.group(2)) if found else None
+
+
+def _setting_multiple(value):
+    """The multiple that the value of the setting `speed` says, or None when it says none.
+
+    That is what parse_multiple finds, except that zero or less is no multiple: a voice cannot speak at none
+    of its normal speed or less. Such a value reads as the default, as a text that is no number does, and not
+    as the slowest speed there is.
+    """
+    multiple = parse_multiple(value)
+    return multiple if multiple is not None and multiple > 0 else None
 
 
 def held_multiple(value):
@@ -472,7 +491,7 @@ def speech_rate(config, rate=None):
     """
     normal = config.get("rate") if rate is None else rate
     try:
-        multiple = parse_multiple(config.get("speed", 1))
+        multiple = _setting_multiple(config.get("speed", 1))
         wanted = float(normal) * (1 if multiple is None else multiple)
         return min(MAX_RATE, max(MIN_RATE, int(round(wanted))))
     except (TypeError, ValueError, OverflowError):
@@ -488,8 +507,9 @@ def _checked(data):
         result["rate"] = min(MAX_RATE, max(MIN_RATE, rate))
     except (TypeError, ValueError, OverflowError):  # 1e999 is a number to JSON
         result["rate"] = DEFAULT_CONFIG["rate"]
-    # The multiple of that speed: a number, or written as one (1.5x); one that is not reads as 1.
-    multiple = parse_multiple(data.get("speed"))
+    # The multiple of that speed: a number, or written as one (1.5x); one that is not, or that is zero or
+    # less, reads as 1.
+    multiple = _setting_multiple(data.get("speed"))
     result["speed"] = DEFAULT_CONFIG["speed"] if multiple is None else held_multiple(multiple)
     for key in ("voice", "others_voice"):
         voice = data.get(key)

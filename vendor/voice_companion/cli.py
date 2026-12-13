@@ -10,7 +10,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 STARTED = time.time()  # as close as this program gets to the moment a key was pressed
@@ -396,6 +395,18 @@ def _chosen_multiple(text):
     return vc_state.held_multiple(multiple)
 
 
+def _typed_multiple(text):
+    """What was typed for a multiple of the normal speed, written so that it reads: 1,5x is 1.5x, and a number alone
+    from MIN_SPEED to MAX_SPEED is a multiple, 2 is 2x, because a number of words a minute is never so small.
+
+    Any other text stays as it was typed: a number of words a minute (see speed_command) or no speed at all.
+    """
+    text = re.sub(r",(?=\d)", ".", text.strip())  # a comma may be the decimal mark
+    if re.fullmatch(r"\d+(?:\.\d+)?|\.\d+", text) and vc_state.MIN_SPEED <= float(text) <= vc_state.MAX_SPEED:
+        return text + "x"
+    return text
+
+
 def voice_command(args):
     """`vc voice` lists the voices. `vc voice NAME` uses that voice.
 
@@ -463,9 +474,10 @@ def speed_command(args):
     """`vc speed` says how fast the voice speaks. `vc speed NUMBER` sets the normal speed, in words a minute.
 
     `vc speed 1.5x` (1.5× and x1.5 as well) sets a multiple of that normal speed, which `vc faster` and `vc slower`
-    step through. The speed a voice is given is the two together (see state.speech_rate). A reading that is
-    going on is not touched: it goes on as it was, and what is read next takes the new speed, which is how
-    `vc speed NUMBER` has always worked.
+    step through. A number alone from 0.5 to 4 is that multiple too (`vc speed 1.5`), since words a minute are never
+    so few, and a comma may be the decimal mark (`vc speed 1,5x`). The speed a voice is given is the two together
+    (see state.speech_rate). A reading that is going on is not touched: it goes on as it was, and what is read next
+    takes the new speed, which is how `vc speed NUMBER` has always worked.
     """
     config = vc_state.load_config()
     if args.number is None:
@@ -475,8 +487,9 @@ def speed_command(args):
               % (as_typed("faster"), as_typed("slower"), as_typed("speed 1.5x"), as_typed("speed NUMBER"),
                  vc_state.MIN_RATE, vc_state.MAX_RATE, vc_state.DEFAULT_CONFIG["rate"]))
         return 0
-    if vc_state.parse_multiple(args.number) is not None:
-        multiple = _chosen_multiple(args.number)
+    typed = _typed_multiple(args.number)
+    if vc_state.parse_multiple(typed) is not None:
+        multiple = _chosen_multiple(typed)
         if multiple is None:
             print("A multiple of the normal speed is from %s." % _multiple_range())
             return 1
@@ -497,11 +510,24 @@ def speed_command(args):
 
 
 def step_speed(by):
-    """`vc faster` (1) and `vc slower` (-1): the next step of the multiple, which stops at the end of the steps."""
+    """`vc faster` (1) and `vc slower` (-1): the next step of the multiple, which stops at the end of the steps.
+
+    A multiple that `vc speed 3x` set beyond the last step is not the fastest there is, so it is not said to be:
+    the stop is the step's, and `vc speed` goes on from there up to the limit.
+    """
     config = vc_state.load_config()
     step = vc_state.next_speed(config["speed"], by)
     if step is None:
-        print("That is already the %s: %s." % ("fastest" if by > 0 else "slowest", _speed_line(config)))
+        last, limit = ((vc_state.SPEED_STEPS[-1], vc_state.MAX_SPEED) if by > 0
+                       else (vc_state.SPEED_STEPS[0], vc_state.MIN_SPEED))
+        beyond = (config["speed"] - last) * by > 1e-9  # past the last step in this direction
+        at_the_limit = (config["speed"] - limit) * by > -1e-9
+        if beyond and not at_the_limit:
+            print("The voice speaks at %s. `%s` stops at %s; `%s` sets a multiple %s %s." % (
+                _speed_line(config), as_typed("faster" if by > 0 else "slower"), _times(last), as_typed("speed Nx"),
+                "up to" if by > 0 else "down to", _times(limit)))
+        else:
+            print("That is already the %s: %s." % ("fastest" if by > 0 else "slowest", _speed_line(config)))
         return 0
     config = vc_state.save_config({"speed": step})
     print("The voice now speaks at %s." % _speed_line(config))
@@ -592,9 +618,7 @@ def set_config(args, profile):
         if args.value is None:
             print(f"speed={config[key]}")
             return 0
-        value = _chosen_multiple(args.value)
-        if value is None and vc_state.parse_multiple(args.value) is None:
-            value = _chosen_multiple(args.value.strip() + "x")  # 1.5 is 1.5x
+        value = _chosen_multiple(_typed_multiple(args.value))
         if value is None:
             print("speed must be a multiple of the normal speed, from %s, written 1.5 or 1.5x." % _multiple_range())
             return 1
@@ -969,9 +993,9 @@ def setup_engine(args):
     from voice_companion.engines import install
     name = args.target
     if name not in engines.ENGINES or name == "fake":
-        print(_spelled("`vc setup %s` is not known. Use `vc setup`, `vc setup quick-action`, `vc setup reader` "
-                       "or `vc setup %s`." % (name, " or `vc setup ".join(sorted(n for n in engines.ENGINES
-                                                                                if n != "fake")))))
+        known = ["setup", "setup quick-action", "setup reader"] + ["setup " + n for n in sorted(engines.ENGINES)
+                                                                   if n != "fake"]
+        print(_spelled("`vc setup %s` is not known. Use %s." % (name, _either(["`vc %s`" % n for n in known]))))
         return 1
     if args.remove:
         if args.dry_run:
@@ -1054,14 +1078,20 @@ def setup_quick_action(args):
 
 READER_URL = "https://github.com/BeardBourne/voice-companion-desktop-app"
 READER_CLONE_SECONDS = 300  # the longest the download of the app's repository may take
+READER_FOLDER = "reader-app"  # under the home folder: where the app's repository is kept (see setup_reader)
 
 
 def setup_reader(args):
-    """Install the Mac app that reads what you select: fetch its repository to a temporary folder and run its install.sh.
+    """Install the Mac app that reads what you select: fetch its repository to a folder of its own, run its install.sh.
 
-    The repository is private for now, so the clone uses the user's own git access and never asks for a
-    password. install.sh gets `--yes` (it asks nothing), and `--app-dir` and `--no-launch` when they were
-    given; VC_HOME is as it is. Its exit status is ours: 0 done, 1 failed, 2 a bad option.
+    The repository is kept in READER_FOLDER under the home folder, and replaced on each run, not fetched to a
+    temporary folder: what install.sh prints afterwards, `git pull` and `./install.sh` to update the app and
+    `./uninstall.sh` to remove it, is about the folder it ran in, and must name one that is still there. A fetch
+    that fails leaves the copy there was. The repository is private for now, so the clone uses the user's own
+    git access and never asks for a password. install.sh gets `--yes` (it asks nothing), and `--app-dir` and
+    `--no-launch` when they were given; VC_HOME is as it is. Its exit status is ours: 0 done, 1 failed.
+    An option the command line does not take is refused before this runs, with status 1, so install.sh
+    never gets one.
     """
     if sys.platform != "darwin":
         print("The reader app is for the Mac, so `%s` does nothing here." % as_typed("setup reader"))
@@ -1075,24 +1105,36 @@ def setup_reader(args):
         options += ["--app-dir", os.path.abspath(os.path.expanduser(args.app_dir))]  # install.sh runs in another folder
     if args.no_launch:
         options.append("--no-launch")
+    folder = os.path.join(vc_state.VC_HOME, READER_FOLDER)
     if args.dry_run:
-        print("Would fetch %s into a temporary folder and run: sh install.sh %s" % (READER_URL, " ".join(options)))
+        print("Would fetch %s into %s and run: sh install.sh %s" % (READER_URL, folder, " ".join(options)))
         return 0
-    with tempfile.TemporaryDirectory(prefix="vc-reader-") as folder:
-        clone = os.path.join(folder, "reader")
-        try:
-            fetched = subprocess.run(
-                ["git", "clone", "--quiet", "--depth", "1", READER_URL, clone], stdin=subprocess.DEVNULL,
-                env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), timeout=READER_CLONE_SECONDS).returncode == 0
-        except OSError:
-            print("Fetching the reader app needs git, which was not found.")
-            return 1
-        except subprocess.TimeoutExpired:
-            fetched = False
-        if not fetched or not os.path.isfile(os.path.join(clone, "install.sh")):
-            print("The reader app could not be fetched: access to its repository, %s, is needed." % READER_URL)
-            return 1
-        status = subprocess.run(["sh", "install.sh"] + options, cwd=clone).returncode
+    fresh = folder + ".new"  # fetched beside the copy there was, which goes only when this one is whole
+    shutil.rmtree(fresh, ignore_errors=True)
+    try:
+        fetched = subprocess.run(
+            ["git", "clone", "--quiet", "--depth", "1", READER_URL, fresh], stdin=subprocess.DEVNULL,
+            env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), timeout=READER_CLONE_SECONDS).returncode == 0
+    except OSError:
+        print("Fetching the reader app needs git, which was not found.")
+        return 1
+    except subprocess.TimeoutExpired:
+        fetched = False
+    if not fetched or not os.path.isfile(os.path.join(fresh, "install.sh")):
+        shutil.rmtree(fresh, ignore_errors=True)
+        print("The reader app could not be fetched: access to its repository, %s, is needed." % READER_URL)
+        return 1
+    try:
+        shutil.rmtree(folder, ignore_errors=True)
+        os.replace(fresh, folder)
+    except OSError as error:
+        shutil.rmtree(fresh, ignore_errors=True)
+        print("The reader app could not be put in %s: %s" % (folder, error.strerror or error))
+        return 1
+    status = subprocess.run(["sh", "install.sh"] + options, cwd=folder).returncode
+    if status == 0:
+        print("The app's repository is kept in %s: update the app with `git pull` and `./install.sh` there, "
+              "remove it with `./uninstall.sh`." % folder)
     return status if status >= 0 else 1  # a script that a signal ended has failed
 
 
@@ -1248,7 +1290,11 @@ def state_command(args):
 
 
 def keys_command(args):
-    """Which session the media keys act on: pinned with --session, released with --last, shown alone."""
+    """Which session the media keys act on: pinned with --session, released with --last, shown alone.
+
+    What it says is what the keys do (sounding.key_session): the session that is read, or whose reading
+    is paused, comes before the session they are pinned to, and that before the session that read last.
+    """
     if getattr(args, "last", False):
         vc_state.set_keys_pin(None)
         print("The keys follow the last reading.")
@@ -1256,14 +1302,18 @@ def keys_command(args):
     name = getattr(args, "session", None)
     if name:
         vc_state.set_keys_pin(name)
-        print("The keys act on %s." % vc_state.keys_pin())
-        return 0
-    pinned = vc_state.keys_pin()
-    current = vc_state.current_session()
-    if pinned:
+    pinned, acting = vc_state.keys_pin(), sounding.key_session()
+    if name:
+        if acting in (None, pinned):
+            print("The keys act on %s." % pinned)
+        else:
+            print("The keys act on %s once %s is no longer read or paused." % (pinned, acting))
+    elif pinned and acting in (None, pinned):
         print("The keys act on %s (pinned)." % pinned)
-    elif current:
-        print("The keys follow the last reading; the last was %s." % current)
+    elif pinned:
+        print("The keys act on %s while it is read or paused, then on %s (pinned)." % (acting, pinned))
+    elif acting:
+        print("The keys follow the last reading; now that is %s." % acting)
     else:
         print("The keys follow the last reading.")
     return 0

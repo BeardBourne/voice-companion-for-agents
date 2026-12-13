@@ -166,8 +166,10 @@ of the engine. The plugin's part of the rules:
 
 - A hook writes `~/.voice-companion/bin/vc`, unless one with a higher number is
   there, and records this plugin's folder in `~/.voice-companion/plugin-root`.
-  That script runs the standalone reader when it is installed, and the plugin
-  otherwise. Inside Claude Code the plugin's own `vc` is always used.
+  That script runs the plugin's copy while its folder is there, and the
+  standalone reader's own copy otherwise (the other way round before 0.2.0), so
+  the reader app talks to the plugin's copy where both are installed. Inside
+  Claude Code the plugin's own `vc` is always used.
 - A hook sends commands only to a playback controller of its own protocol
   number. One of another number is asked to retire. The hook that reads a reply
   runs in the background, so it waits for the controller, up to two minutes,

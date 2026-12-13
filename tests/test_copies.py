@@ -4,8 +4,9 @@
 The reader keeps its copy in VC_HOME/engine; here a copy of this plugin's pinned
 engine stands in for it. The plugin records its own folder in VC_HOME/plugin-root.
 Both share the rest of VC_HOME, and the rules are the engine's: which copy answers
-`vc`, that a copy never sends commands to a controller of another protocol, and
-that what one copy removes or updates, the other keeps working.
+`vc` (the plugin's while it is installed), that a copy never sends commands to a
+controller of another protocol, and that what one copy removes or updates, the
+other keeps working.
 """
 import json
 import os
@@ -166,17 +167,22 @@ class SharedCommandTest(Case):
         self.assertIn("enabled=True owner=s1", status.stdout)  # the plugin's own command answers
         self.assertIn("vc more | less", self.shim("help").stdout)
 
-    def test_the_reader_answers_when_it_is_installed_and_the_plugin_when_it_is_not(self):
+    def test_the_plugin_answers_while_it_is_installed_and_the_reader_when_it_is_not(self):
         self.session_start()
         reader = self.reader()
+        # The reader is installed too: the plugin's own command still answers, so a reader app sees its sessions.
+        out = self.shim().stdout
+        self.assertIn("enabled=True owner=s1", out)
+        self.assertIn("vc more | less", self.shim("help").stdout)
+        # The plugin goes, and its record names a folder that is no longer there: the reader's own copy answers.
+        with open(os.path.join(self.home, "plugin-root"), "w", encoding="utf-8") as handle:
+            handle.write(os.path.join(self.dir, "a-plugin-that-is-gone"))
         out = self.shim().stdout
         self.assertIn("enabled=True", out)
         self.assertNotIn("owner=", out)  # the reader has no sessions of its own
         self.assertNotIn("vc more | less", self.shim("help").stdout)  # nor the ladder
         shutil.rmtree(reader)
-        out = self.shim().stdout
-        self.assertIn("enabled=True owner=s1", out)
-        self.assertIn("vc more | less", self.shim("help").stdout)
+        self.assertEqual(self.shim().returncode, 1)  # neither is there now, and the command says so
 
     def test_a_hook_does_not_write_over_a_newer_shared_command(self):
         os.makedirs(os.path.join(self.home, "bin"))
@@ -243,9 +249,9 @@ class UpdateAndRemovalTest(Case):
     def test_the_plugin_goes_on_when_the_reader_is_removed(self):
         self.session_start()
         reader = self.reader()
-        self.assertNotIn("owner=", self.shim().stdout)
+        self.assertIn("owner=s1", self.shim().stdout)  # the plugin's copy answers beside the reader's
         shutil.rmtree(reader)
-        # The same Quick Action and tool for chat apps call the shared command; it is the plugin's now.
+        # The same Quick Action and tool for chat apps call the shared command; it is the plugin's as before.
         self.assertIn("owner=s1", self.shim().stdout)
         helpers.run(self.dir, "Stop", session="s1", last_assistant_message="Still read after the reader went.",
                     prompt_id="p1")

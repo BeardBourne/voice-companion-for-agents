@@ -600,10 +600,13 @@ The standalone reader,
 the same engine without Claude Code: it reads selected text in any app. It and this
 plugin can be installed on one Mac, possibly at different versions of the engine.
 They share `~/.voice-companion` (the settings, the voices, the private Python
-environment and the Kokoro engine) and each keeps its own code. The reader answers
-`~/.voice-companion/bin/vc`, the Quick Action and the media keys when it is
-installed; inside Claude Code, `/vc`, the `vc` the agent runs and the hooks are
-always the plugin's own. A copy never sends commands to a controller of another
+environment and the Kokoro engine) and each keeps its own code. This plugin's copy
+answers `~/.voice-companion/bin/vc`, the Quick Action and the media keys while the
+plugin is installed, whichever of the two came first, and the reader app then talks
+to it too, so its menu can show what the agent's sessions read. The reader's own
+copy answers on a Mac without the plugin, and again when the plugin is removed.
+Inside Claude Code, `/vc`, the `vc` the agent runs and the hooks are always the
+plugin's own. A copy never sends commands to a controller of another
 version: it asks that one to finish its reading and leave, then starts its own
 (`/vc stop` always works). `/vc doctor` says which copy answers, and removing one
 leaves the other working.

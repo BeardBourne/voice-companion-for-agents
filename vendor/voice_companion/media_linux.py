@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """MPRIS media helper for the voice companion on Linux.
 
-One helper owns the media keys and follows the session the controller marks in
-`~/.voice-companion/current`; when that changes, later commands go to the new
-session and the Now Playing title is republished. A lock makes this a single
-instance even though several controllers may ask for it.
+One helper owns the media keys and follows the session the keys act on, by the one rule
+for it (sounding.key_session): the session whose reading sounds; with nothing sounding, a session
+whose reading is paused; else the session the keys are pinned to with `vc keys --session`; else the
+session that read last. When that changes, later commands go to the new session and the Now Playing
+title is republished. A lock makes this a single instance even though several controllers may ask for it.
 
 The shared helper (started without `--session`) stays, as the macOS one does: the keys must be
 caught before anything has been read, and a reader front end starts the helper at its hello
-(keyhelper.py), when no controller runs. It follows the current session whenever one answers.
+(keyhelper.py), when no controller runs. It follows the session the keys act on whenever one answers.
 When no controller runs for that session, Play is handed to the reader front ends (readers.hand_over):
 the first press after a login reads the user's selection. The other keys have nothing to act on.
+A pin whose session has had no controller for about ten seconds is dropped, as on the Mac, and the
+keys follow the last reading again.
 
 The helper claims `org.mpris.MediaPlayer2.voicecompanion`, which is what the
 desktop's media keys and its Now Playing menu talk to. The commands map to the
@@ -32,6 +35,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from voice_companion import client  # noqa: E402
 from voice_companion import readers  # noqa: E402
+from voice_companion import sounding  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
 
 try:
@@ -117,7 +121,8 @@ class Helper:
     def refresh_session(self):
         if not self.follow_current:
             return bool(self.session)
-        current = vc_state.current_session()
+        # The same rule as the Mac helper, the `vc` command and the reader bridge: sounding.key_session.
+        current = sounding.key_session()
         if current != self.session:
             self.session = current
             self.state_path = vc_state.media_path(current) if current else None
@@ -228,6 +233,14 @@ class Helper:
                 self.last_alive_check = now
                 alive = bool(self.session and client.is_available(self.session))
                 self.dead_checks = 0 if alive else self.dead_checks + 1
+                pinned = vc_state.keys_pin() if self.follow_current and self.dead_checks >= DEAD_CHECKS else None
+                if pinned and pinned == self.session:
+                    # The session the keys are pinned to has no controller (one ends after an hour with nothing
+                    # to read): let them follow the last reading, as the Mac helper does.
+                    vc_state.set_keys_pin(None)
+                    _log("PIN cleared: its session is gone")
+                    self.last_signature = None
+                    self.dead_checks = 0
                 # Only a helper bound to one session leaves with its controller; the shared one stays.
                 if self.dead_checks >= DEAD_CHECKS and not self.follow_current:
                     _log("EXIT controller gone")

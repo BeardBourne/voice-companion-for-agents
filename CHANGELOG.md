@@ -7,6 +7,30 @@ version is the same, so nothing below reached a Mac that had 0.1.0 until this nu
 update: `claude plugin marketplace update voice-companion`, then `claude plugin update
 voice-companion@voice-companion`, and start a new session.
 
+### This plugin's copy of the engine answers beside the standalone reader's
+
+Engine 0bad852. Where the reader app was installed before the plugin, the shared command
+`~/.voice-companion/bin/vc` ran the reader's own copy of the engine, so the app saw none of the
+plugin's commands: no Hear, no Sessions, and two copies doing the speaking. Now the plugin's copy
+answers while the plugin is installed, whichever of the two came first, and the reader's own copy
+only on a Mac without the plugin (the owner's decision, 2026-12-14). The script's number is 2.
+
+### The engine copy: what a review of one voice at a time found
+
+- A paused reading stays within reach of the keys. A pause lets the voice go, and when another
+  session had spoken meanwhile, Play no longer found the paused reading and the state said "Ready."
+  With nothing sounding the keys now act on the reading that was paused last.
+- A reply that waited for the voice no longer starts in the moment in which you take the voice
+  (reading a selection, `vc say --now`), to be cut off after a word and lost. It is said after
+  your reading.
+- The sound for the end of a text is not played over another session's voice.
+- `/vc on` while the voice is on interrupts nothing, and `/vc on` said while "VC off." is still
+  heard leaves the voice on.
+- The state is told to a front end whenever any part of it changes, and a reply that is about to
+  start is no longer shown as waiting for a moment.
+- On Linux the keys follow the same rule as on the Mac. `/vc keys` says what the keys act on.
+- `/vc speed 1.5` and `/vc speed 1,5x` work, and a broken `speed` in the settings file reads as 1.
+
 ### `/vc hear` takes its four words in any case, and says them when it refuses
 
 `/vc hear Pings` works. A word it does not take, such as `final` or `steps` (the names the setting

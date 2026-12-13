@@ -95,6 +95,9 @@ VOICE_POLL = 0.1
 VOICE_BEAT = float(os.environ.get("VC_VOICE_BEAT") or "0.25")
 # How long a controller that acts for the listener waits for the one that has the voice to give way.
 GIVE_WAY_SECONDS = float(os.environ.get("VC_GIVE_WAY") or "1.5")
+# How often a controller that waits for the voice asks the lock whether the holder its record names
+# is still there (see _voice_settled).
+STALE_LOOK_SECONDS = 1.0
 # A reading that reads on (the reader bridge hands a text over in batches) keeps the voice this long
 # after its last sentence: the next batch may be on its way, and the bridge says that the reading is
 # over a moment after its end (bridge.GRACE_SECONDS, and one or two of its looks).
@@ -733,6 +736,8 @@ class Controller:
         self.voice_elsewhere = False  # what was to start last found the voice with another controller
         self.voice_free_since = None  # when a reading that waits first found the voice free (see _voice_settled)
         self.asked = False  # what is being done is the listener's own action: it may take the voice
+        self.paused_since = None  # since when the reading here is paused, as the record says it (see _media)
+        self.stale_looked = 0.0  # when the lock was last asked whether its record names a holder that is gone
         self.keep_voice_until = 0.0  # the voice stays here until then though nothing sounds (see _linger)
 
     # --- setup ---------------------------------------------------------
@@ -806,8 +811,14 @@ class Controller:
         a ping of another session waits here, where the voice is, and speaks for that session.
         `by`, `label` and `sender` say who started the reading that plays or is paused, what its
         front end calls it and which session a line speaks for (see sounding.now). None of them
-        is text of the reading.
+        is text of the reading. `paused_since` says since when the reading is paused: of several
+        paused readings, each in a controller of its own, Play takes up the one paused last (see
+        sounding.key_session).
         """
+        if status != "paused":
+            self.paused_since = None
+        elif self.paused_since is None:
+            self.paused_since = time.time()
         # The title is the reading's first sentence, shown by macOS as a song
         # title would be. It can be turned off; the helper then shows our name.
         title = None
@@ -821,6 +832,7 @@ class Controller:
                     "title": title,
                     "session": self.session,
                     "updated": time.time(),
+                    "paused_since": self.paused_since,
                     "waiting": sum(1 for waiting in self.queue if waiting.continues is None),
                     "waiting_by": self._waits(),
                     "by": reading.by if reading is not None else None,
@@ -1257,17 +1269,19 @@ class Controller:
         command, see handle): a key that starts speech, a reading sent with `take`, the switch.
         Then the controller that has the voice is asked to give way first (see _ask_for_voice).
         A reading that has `waited` for the voice starts a beat after the voice is free, not
-        the instant it is (see _voice_settled). The session is marked current when it takes the
-        voice, so the keys act on what sounds.
+        the instant it is (see _voice_settled). And while the listener's own action is taking the
+        voice somewhere (sounding.take_begins), nothing that comes by itself starts: the voice
+        may be free for a moment in the middle of that take. The session is marked current when
+        it takes the voice, so the keys act on what sounds.
         """
         voice = self.one_voice
         if voice is None or voice.mine:
             return True  # it is here already; or this controller does not serve, and shuts nobody out
         asked = asked or self.asked
-        if waited and not asked and not self._voice_settled():
+        if not asked and (sounding.take_under_way() or (waited and not self._voice_settled())):
             self.voice_elsewhere = True
             return False
-        if not voice.take() and not (asked and self._ask_for_voice()):
+        if not voice.take(asked=asked) and not (asked and self._ask_for_voice()):
             self.voice_elsewhere = True
             return False
         self.voice_free_since = None
@@ -1281,8 +1295,19 @@ class Controller:
         next thing: the reader app ends its reading and reads the new selection, a pause is taken
         back. What waited would slip in between, say a word and be cut off. So it starts when
         nobody has had the voice for a beat. Nothing is locked to find that out (sounding.holder).
+
+        The record may name a controller that died, whose process number another process has
+        now. The lock is asked about that once a second, and a record nobody stands behind is
+        taken out (OneVoice.clear_stale): what waits here does not wait for ever.
         """
         if sounding.holder() is not None:
+            self.voice_free_since = None
+            now = time.monotonic()
+            if now - self.stale_looked >= STALE_LOOK_SECONDS:
+                self.stale_looked = now
+                self.one_voice.clear_stale()
+            return False
+        if sounding.take_under_way():
             self.voice_free_since = None
             return False
         now = time.monotonic()
@@ -1297,24 +1322,32 @@ class Controller:
         that has it is told `interrupt`, which ends what plays there and drops what waits, and
         which a controller of any version obeys. It lets the voice go before it answers. One
         that does not give way in time keeps the voice, and what was to start here waits.
+
+        The take is said to be under way for as long as it lasts (sounding.take_begins): the
+        voice is free for a moment between the other controller letting it go and this one
+        taking it, and nothing that comes by itself, there or anywhere, starts in that moment.
         """
         voice, told = self.one_voice, None
         deadline = time.monotonic() + GIVE_WAY_SECONDS
-        while True:
-            if voice.take():
-                return True
-            other = sounding.holder()
-            if other and other not in (voice.session, told):
-                told = other
-                try:
-                    client.command(other, "interrupt")
-                except (OSError, ValueError):
-                    pass  # it is gone, or slow to answer: the lock says which
-                state.log("VOICE asked of session %s, for the listener" % other)
-                continue
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(0.02)
+        sounding.take_begins()
+        try:
+            while True:
+                if voice.take(asked=True):
+                    return True
+                other = sounding.holder()
+                if other and other not in (voice.session, told):
+                    told = other
+                    try:
+                        client.command(other, "interrupt")
+                    except (OSError, ValueError):
+                        pass  # it is gone, or slow to answer: the lock says which
+                    state.log("VOICE asked of session %s, for the listener" % other)
+                    continue
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.02)
+        finally:
+            sounding.take_ends()
 
     def _sounding(self):
         """True while a speech process of this controller makes sound. One the listener paused makes none."""
@@ -1368,15 +1401,17 @@ class Controller:
         What still waits when the voice has been switched off is dropped: nothing is read from
         then on, and said when the voice comes on again it would be old.
         """
-        if self.queue and self.proc is None and self.replay_reading is None and not self.live_paused:
-            if state.is_disabled():
-                for reading in self.queue:
-                    reading.status = "dropped"
-                self.queue.clear()
-                self._sync_media()
-            else:
-                self._start_next()
-        self._settle_voice()
+        try:
+            if self.queue and self.proc is None and self.replay_reading is None and not self.live_paused:
+                if state.is_disabled():
+                    for reading in self.queue:
+                        reading.status = "dropped"
+                    self.queue.clear()
+                    self._sync_media()
+                else:
+                    self._start_next()
+        finally:
+            self._settle_voice()  # also when a start raised: a voice taken for nothing is not kept
 
     # --- kinds, priorities and cuts --------------------------------------
     def _cut_due(self, reading=None):
@@ -1894,10 +1929,14 @@ class Controller:
             elif kind == "ping" and self._merge_ping(reading):
                 answer["merged"] = True
             else:
-                self._place(reading)
+                # The record is written after the reading has started, or has been found to wait: written
+                # in between, it would say for that instant that a reading waits while nothing plays, and
+                # a front end that looked just then would show "has a reply waiting" for a reply being read.
+                self._place(reading, sync=False)
             if self._cut_due() or self._replay_yields():
                 self._stop_after_sentence()
             self._start_next()
+            self._sync_media()                 # the record says how many replies wait behind a reading
             if self._waits_for_voice():
                 answer["voice"] = "elsewhere"  # it waits for the controller that has the voice
                 if len(self.queue) > waited and not self.asked and self.voice_free_since is None:
@@ -1944,7 +1983,7 @@ class Controller:
             waiting.status = "dropped"
             self.queue.remove(waiting)
 
-    def _place(self, reading):
+    def _place(self, reading, sync=True):
         """Put a reading in line by its RANK: after those that rank as high or higher, before the rest.
 
         A reading that `follows` another goes right after that one: first in line when that one
@@ -1955,6 +1994,9 @@ class Controller:
         A reading the listener asked for now (`takes`) goes first, whatever its rank: what stopped
         the reading before it (say.stop) left in line here only what had waited for the voice of
         another controller, and that is said after it.
+
+        The record is written at once (see _media), unless the caller writes it itself when it has
+        gone on (`sync` false, see enqueue).
         """
         index = None if reading.follows is None else self._after(reading.follows)
         if index is None and reading.takes:
@@ -1969,7 +2011,8 @@ class Controller:
             while index < len(self.queue) and self._follows_on(index):
                 index += 1  # after what follows that reading already
         self.queue.insert(index, reading)
-        self._sync_media()                     # the record says how many replies wait behind a reading
+        if sync:
+            self._sync_media()                 # the record says how many replies wait behind a reading
 
     def _after(self, reading_id):
         """Where a reading that follows `reading_id` goes: right after it when it waits, first in line when it plays
@@ -2688,8 +2731,21 @@ class Controller:
         return self.status()
 
     def on(self):
-        if not state.is_disabled():
+        if self.disable_when_quiet:
+            # `off` was said a moment ago, and "VC off." is still being said: the switch is not off yet.
+            # The listener's last word counts, so it does not go off when that line ends.
+            self.disable_when_quiet = False
+            self._announce("VC on.")
             self._start_next()
+            return self.status()
+        if not state.is_disabled():
+            # The switch was on already, so nothing was switched: what waits here came by itself, and
+            # it does not take the voice from a reading that sounds in another controller.
+            was, self.asked = self.asked, False
+            try:
+                self._start_next()
+            finally:
+                self.asked = was
             return self.status()
         state.set_disabled(False)
         self._announce("VC on.")
@@ -3011,9 +3067,12 @@ class Controller:
 
         A reader front end asks for `end`, through the bridge, when its text has ended, and for
         `nothing` when it found nothing to read. The sound of an end
-        is not played over a reading that has begun here meanwhile. The reading is over, so the
-        voice that was kept for its next batch (see _linger) is kept only until the sound has
-        been heard: what waits in another controller is said after it.
+        is not played over a reading that has begun meanwhile, here or in another controller:
+        it is played with the voice. The reading is over, so the voice that was kept for its
+        next batch (see _linger) is kept only until the sound has been heard, and a voice that
+        was let go already is taken again for that long when it is free. What waits in another
+        controller is said after the sound. When another controller has the voice, the listener
+        is taking it, or a reading waits here and is about to start, the end goes unmarked.
         """
         if not isinstance(name, str) or name not in SOUNDS:
             return {"ok": False, "error": "unknown sound"}
@@ -3021,8 +3080,11 @@ class Controller:
             return {"ok": True, "played": self._sound(name)}
         if self._sounding():
             return {"ok": True, "played": False}
+        voice = self.one_voice
+        if voice is not None and not voice.mine and (self.queue or sounding.take_under_way() or not voice.take()):
+            return {"ok": True, "played": False}
         played = self._sound(name)
-        if self.one_voice is not None and self.one_voice.mine:
+        if voice is not None and voice.mine:
             self.keep_voice_until = time.time() + SOUND_SECONDS if played else 0.0
         return {"ok": True, "played": played}
 

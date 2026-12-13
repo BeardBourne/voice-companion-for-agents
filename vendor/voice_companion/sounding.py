@@ -17,7 +17,8 @@ prompt line, a ping, a step, the heartbeat line. What the listener does takes it
 starts speech (Play on a paused reading, Previous, Next), a `read` of the reader bridge,
 `vc say --now`, the switch. The controller that acts for the listener asks the one that has
 the voice to give way, with `interrupt`, and starts when the voice is free
-(Controller._take_voice).
+(Controller._take_voice). Whoever lets the voice go in order to take it says so first
+(`take_begins`): until that take has come, nothing that comes by itself starts.
 
 The controller that has the voice writes its session and its process number into the lock
 file, and takes them out when it lets go. So anybody can read who has the voice without
@@ -40,6 +41,11 @@ from voice_companion import standing
 from voice_companion import state
 
 LOCK = os.path.join(state.VC_HOME, "voice.lock")
+# The listener's own action is taking the voice: the file is there, and young (see take_begins).
+TAKING = os.path.join(state.VC_HOME, "voice.taking")
+# A take that has not come this long after it was said to be on its way is not coming: whoever said
+# so is gone. A controller that had to be started for it is there well within this time.
+TAKE_SECONDS = float(os.environ.get("VC_TAKE_SECONDS") or "3.0")
 # What a reading is called in the sentence when nothing names it: a reader front end's that came
 # without a title, and an agent's whose session has no name.
 SELECTION = "a selection"
@@ -84,12 +90,13 @@ class OneVoice:
             self.complained = True
             state.log("VOICE lock cannot be used: %s: %s" % (type(error).__name__, str(error)[:120]))
 
-    def take(self):
+    def take(self, asked=False):
         """Take the voice when it is free. True when this controller has it, now or already.
 
         It never waits. Where the lock cannot be used at all (a folder that cannot be written, a
         file system without locks), nothing is shut out and nothing waits: every controller
-        speaks, as before there was a rule.
+        speaks, as before there was a rule. `asked` says that the listener's own action takes
+        it; the record says so, for whoever asks how a reading elsewhere came to its end (took).
         """
         if self.mine:
             return True
@@ -104,8 +111,39 @@ class OneVoice:
             self._complain(error)
             return True
         self.mine = True
-        self._write({"session": self.session, "pid": os.getpid(), "since": time.time()})
+        self._write({"session": self.session, "pid": os.getpid(), "since": time.time(), "asked": bool(asked)})
         return True
+
+    def clear_stale(self):
+        """Take a record out of the lock file that names a holder though nobody has the lock. True when one was taken out.
+
+        A controller that died left its record behind, and whoever reads it (holder) goes by
+        whether its process still runs. Once that process number has gone to another process,
+        the record would name a holder for ever, and what waits for the voice elsewhere would
+        never find it free. The lock itself knows better: when it can be taken, nobody has the
+        voice. It is taken for the moment it takes to empty the record, and let go again; no name
+        is written, so nobody is told to give way to a controller that only looked.
+        """
+        if self.mine:
+            return False
+        handle = self._open()
+        if handle is None:
+            return False
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:  # somebody has it (BlockingIOError), or the lock cannot be used
+            return False
+        try:
+            if not state.read_json(LOCK):
+                return False
+            self._write(None)
+            state.log("VOICE record of a holder that is gone taken out")
+            return True
+        finally:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+            except (OSError, ValueError):
+                pass
 
     def free(self):
         """Let the voice go. The record goes first, so that nobody reads a name that no longer has it."""
@@ -146,11 +184,69 @@ def holder():
     between a controller taking the lock and writing its name. A controller that died left its
     record behind: its process is gone, so the voice is free. Nothing is locked to find this out.
     """
+    return _holding().get("session")
+
+
+def _holding():
+    """The record of the controller that has the voice now, or {} (see holder)."""
     record = state.read_json(LOCK)
     session = record.get("session")
     if not isinstance(session, str) or not session or not state.pid_alive(record.get("pid")):
-        return None
-    return session
+        return {}
+    return record
+
+
+def took(session=None):
+    """True when the listener's own action took the voice for the controller that has it now, of another
+    session than `session`.
+
+    Whoever watches a reading of its own (the reader bridge) asks this when that reading was cut
+    short: another reading took its place then. A reading that had only waited, and started a
+    beat after the voice was let go, took nobody's place.
+    """
+    record = _holding()
+    other = record.get("session")
+    mine = state.session_key(session) if session else None
+    return bool(other and other != mine and record.get("asked") is True)
+
+
+def take_begins():
+    """Say that the listener's own action is taking the voice. Until that take has come, nothing that comes by itself starts.
+
+    The listener's action often lets the voice go before it takes it: a `read` of the reader
+    bridge and `vc say --now` end what sounds first, and only then hand their text to a
+    controller, which may have to be started for it. What waited for the voice elsewhere would
+    start in between, say a word and be cut off, and the take would drop it with everything
+    else that controller had in line. So whoever is about to take the voice says so before it
+    ends anything, with a file whose age counts (TAKING), and says when the take has come
+    (take_ends). A controller that acts for the listener says so too while it asks another one
+    to give way (Controller._ask_for_voice). One that never says the end is forgotten after
+    TAKE_SECONDS.
+    """
+    try:
+        os.makedirs(os.path.dirname(TAKING), mode=0o700, exist_ok=True)
+        with open(TAKING, "a", encoding="utf-8"):
+            pass
+        os.utime(TAKING, None)
+    except OSError:
+        pass  # nothing waits for a take then, as before there was a mark
+
+
+def take_ends():
+    """The take has come, or will not come: what waits for the voice goes by the lock alone again."""
+    try:
+        os.unlink(TAKING)
+    except OSError:
+        pass
+
+
+def take_under_way():
+    """True while the listener's own action is taking the voice (see take_begins)."""
+    try:
+        age = time.time() - os.stat(TAKING).st_mtime
+    except OSError:
+        return False
+    return -TAKE_SECONDS < age < TAKE_SECONDS
 
 
 # --- what the voice is doing now ------------------------------------------------
@@ -174,7 +270,7 @@ def record(session):
     try:
         with open(state.pid_path(session), encoding="utf-8") as handle:
             alive = state.pid_alive(handle.read().strip())
-    except OSError:
+    except (OSError, ValueError):  # no file; or one that is no text
         alive = False
     return state.read_json(state.media_path(session)) if alive else {}
 
@@ -194,23 +290,51 @@ def records():
     return found
 
 
-def key_session():
+def key_session(found=None):
     """The key of the session a key acts on, or None when there is none.
 
     It is the session whose reading sounds, whichever it is. With nothing sounding, it is the
-    session that read last while its reading is paused; else the session the keys are pinned to
-    (`vc keys --session`); else the session that read last. A controller marks its session as
-    the last when it takes the voice, and a front end marks the session the user writes in.
-    The media keys, the keys typed as commands and the keys of the reader bridge all go by
-    this, and so does the sentence of `now`.
+    session whose reading was paused last, in whichever controller that is; else the session
+    the keys are pinned to (`vc keys --session`); else the session that read last. A controller
+    marks its session as the last when it takes the voice, and a front end marks the session
+    the user writes in. The media keys, the keys typed as commands and the keys of the reader
+    bridge all go by this, and so does the sentence of `now`.
+
+    A paused reading lets the voice go, and what waited elsewhere is said meanwhile and makes
+    its own session the last. The paused reading is still the one Play takes up when that is
+    over: the last session alone would leave it paused where no key reaches it. `found` is
+    what `records` gave, for a caller that has it.
     """
+    def said(session):
+        return (record(session) if found is None else found.get(session)) or {}
+
     with_voice = holder()
-    if with_voice and record(with_voice).get("state") == "playing":
+    if with_voice and said(with_voice).get("state") == "playing":
         return with_voice
     last = state.current_session()
-    if last and record(last).get("state") in ("playing", "paused"):
-        return last  # paused; or playing in a controller that could take no lock
+    if last and said(last).get("state") == "playing":
+        return last  # it plays in a controller that could take no lock
+    paused = _paused_last(records() if found is None else found)
+    if paused:
+        return paused
     return state.keys_pin() or last
+
+
+def _paused_last(found):
+    """The key of the session whose reading was paused last, or None when no reading is paused.
+
+    A controller says since when its reading is paused (`paused_since`); one from before that
+    says only when it last wrote its record (`updated`).
+    """
+    def since(key):
+        for name in ("paused_since", "updated"):
+            value = found[key].get(name)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return value
+        return 0.0
+
+    paused = [key for key, said in found.items() if said.get("state") == "paused"]
+    return max(paused, key=lambda key: (since(key), key)) if paused else None
 
 
 def active(found=None):
@@ -220,7 +344,7 @@ def active(found=None):
     meant is the one Play takes up (see key_session). `found` is what `records` gave, for a
     caller that has it.
     """
-    key = key_session()
+    key = key_session(found)
     said = (record(key) if found is None else found.get(key)) if key else None
     if said and said.get("state") in ("playing", "paused"):
         return key, said

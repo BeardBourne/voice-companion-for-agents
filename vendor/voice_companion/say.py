@@ -80,13 +80,23 @@ def read_aloud(source, now=False, kind="final", by="reader", label=None):
     # controller says it while it is due.
     segments = prepare.segments(source, language, voice_language, config, hint="pause")
     labelled = any(segment.get("cue") for segment in segments)
+    slow = False
     if now:
-        stop()  # first: what was going on in a session of our own no longer keeps the text there
-    session = target_session()
-    reading_id = "say-" + hashlib.sha1(("%s|%f" % (text, time.time())).encode("utf-8")).hexdigest()[:12]
-    result = client.enqueue(session, text, reading_id, config.get("voice"), state.speech_rate(config),
-                            kind=kind, language=voice_language, segments=segments if labelled else None, take=now,
-                            by=by, label=label)
+        # The listener takes the voice, and says so before anything is ended: the stop lets the voice
+        # go for a moment, and what waits for it elsewhere does not start in that moment.
+        sounding.take_begins()
+    try:
+        if now:
+            stop()  # first: what was going on in a session of our own no longer keeps the text there
+        session = target_session()
+        reading_id = "say-" + hashlib.sha1(("%s|%f" % (text, time.time())).encode("utf-8")).hexdigest()[:12]
+        result = client.enqueue(session, text, reading_id, config.get("voice"), state.speech_rate(config),
+                                kind=kind, language=voice_language, segments=segments if labelled else None,
+                                take=now, by=by, label=label)
+        slow = bool(result.get("unanswered"))
+    finally:
+        if now and not slow:  # a controller that was slow to answer may still take it: the mark runs out
+            sounding.take_ends()
     # A controller that is alive but slow to answer has the text and will read it. One that
     # answered no (switched off a moment ago, say) did not take it.
     if not result.get("ok") and not (result.get("unanswered") and client.is_available(session)):

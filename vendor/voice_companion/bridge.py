@@ -254,7 +254,8 @@ class Bridge:
         self.asked = None  # (session, when) of the last `play` written, which a `pass` answers
         self.title = None  # what the front end calls what it reads, for the state (see sounding.now)
         self.tells_state = False  # the front end asked for the state: it is told of every change from then on
-        self.state_told = None  # the sentence of the last `state` written
+        self.state_told = None  # the last `state` written, as sounding.now gave it
+        self.unanswered = False  # the controller was slow to answer the last reading handed to it (see _add)
         self.next_state = 0.0  # when the state is looked at next
 
     # --- what is written -------------------------------------------------
@@ -437,6 +438,7 @@ class Bridge:
         result = client.enqueue(session, text, identifier, voice, rate, kind="final", language=voice_language,
                                 segments=segments, continues=continues, take=take, reads_on=True,
                                 by="reader", label=self.title)
+        self.unanswered = bool(result.get("unanswered"))
         # A controller that is alive but slow to answer has the text and will read it. One that
         # answered no did not take it, and neither did one that turned it away (a microphone in use).
         if not result.get("ok") and not (result.get("unanswered") and client.is_available(session)):
@@ -475,12 +477,26 @@ class Bridge:
         language, voice_language = self._languages(sentences, given, config)
         segments = self._segments(sentences, language, voice_language, config)
         rate = self._rate(command.get("rate"), config)
-        # The old reading is over whether or not the new one has anything to say.
-        self._leave("replaced")
-        self.ids, self.session = [], None
         if not segments:
+            # The old reading is over whether or not the new one has anything to say.
+            self._leave("replaced")
+            self.ids, self.session = [], None
             self._finish("finished")  # nothing to say: everything handed over has been spoken
             return
+        # The listener takes the voice, and says so before anything is ended: ending the old reading
+        # lets the voice go for a moment, and what waits for it elsewhere does not start in that moment.
+        self.unanswered = False
+        sounding.take_begins()
+        try:
+            self._take(command, segments, config, rate, language, voice_language)
+        finally:
+            if not self.unanswered:  # a controller that was slow to answer may still take it: the mark runs out
+                sounding.take_ends()
+
+    def _take(self, command, segments, config, rate, language, voice_language):
+        """End the reading going on, and whatever sounds, and start the new one in its place (see _read)."""
+        self._leave("replaced")
+        self.ids, self.session = [], None
         say.stop()  # the voice is taken as `vc say --now` takes it, before the session to read in is chosen
         # A front end may name its own session (the app's "VC app"), so its readings never land in
         # an agent's. The takeover itself is not announced (owner, 2026-12-12: it felt annoying).
@@ -669,15 +685,18 @@ class Bridge:
         self._state(always=True)
 
     def _state(self, always=False):
-        """Write `state` when its sentence is not the one told last; with `always`, whatever it says.
+        """Write `state` when it is not what was told last; with `always`, whatever it says.
 
         The object is that of sounding.now: read from the records the controllers keep, so it
         covers every reading, also those of other front ends, and asks no controller anything.
+        Any part of it that changed is told, not only the sentence: while one reading goes on the
+        sentence stays the same, and the readings that wait behind it, the speed and the session
+        that sounds still change.
         """
         self.next_state = time.monotonic() + STATE_SECONDS
         found = sounding.now()
-        if always or found["sentence"] != self.state_told:
-            self.state_told = found["sentence"]
+        if always or found != self.state_told:
+            self.state_told = found
             self.write(dict({"event": "state"}, **found))
 
     def _state_due(self):
@@ -799,9 +818,10 @@ class Bridge:
             self._finish("finished") if played else self._finish("stopped", "interrupted")
 
     def _voice_elsewhere(self):
-        """True when the controller of another session has the voice (see sounding.py): its reading took it."""
-        other = sounding.holder()
-        return other is not None and other != state.session_key(self.session)
+        """True when the listener's own action took the voice for the controller of another session (see
+        sounding.took): that reading took the place of ours. A reading that had only waited there, and
+        started a beat after ours was stopped, took nobody's place: ours was `interrupted`."""
+        return sounding.took(self.session)
 
     # --- the loop --------------------------------------------------------
     def run(self, lines):

@@ -292,9 +292,14 @@ class CliTest(unittest.TestCase):
             self.assertIn("hear=" + word, self.vc().stdout.splitlines()[0])  # the state says it in the same words
 
     def test_hear_takes_only_the_four_names_and_turns_the_voice_on_when_it_sets_one(self):
-        wrong = self.vc("hear", "most")
-        self.assertEqual((wrong.returncode, "vc help" in wrong.stdout), (1, True), wrong.stdout)
+        for word in ("most", "final", "steps"):  # the last two are names of the setting, not of what is heard
+            wrong = self.vc("hear", word)
+            self.assertEqual((wrong.returncode, wrong.stdout.strip()), (
+                1, "`hear` does not take `%s`. It takes pings, replies, updates or everything." % word))
         self.assertEqual(self.vc("config", "ladder").stdout.strip(), "ladder=updates")  # nothing was set
+        self.assertEqual(self.vc("hear", "PINGS").returncode, 0)  # a capital letter is no other word
+        self.assertEqual(self.vc("config", "ladder").stdout.strip(), "ladder=ping")
+        self.vc("hear", "updates")
         self.vc("off")
         self.assertTrue(os.path.exists(os.path.join(self.home, "disabled")))
         self.assertNotIn("Voice Companion is on.", self.vc("hear").stdout)  # asking says what is heard, and no more

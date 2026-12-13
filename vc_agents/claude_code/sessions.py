@@ -356,8 +356,7 @@ def follow(session_id, config):
     the voice left hand them over (the engine's `interrupt` with `hand_over`), whole, and this
     session's controller says them at once. So one voice speaks, and the keys stay here. When
     the media keys are held by our helper, this session's controller is started, so that the
-    keys reach it before its first reading; the helper leaves when the session it follows has
-    no controller.
+    keys reach it before its first reading. The helper is one for every session, and stays.
     """
     key = vc_state.session_key(session_id)
     current = vc_state.current_session()

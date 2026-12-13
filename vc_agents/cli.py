@@ -245,6 +245,7 @@ def _brief_chosen(args):
 
 # Said by `vc hear` alone, after what is heard.
 HEAR_HINT = "Type {hear} pings, replies, updates or everything to change it, or {more} or {less} to move a step."
+HEAR_REFUSAL = "It takes pings, replies, updates or everything."
 
 
 def hear(args):
@@ -255,7 +256,12 @@ def hear(args):
         print(modes.describe(settings.load()))
         print(_typed(HEAR_HINT))
         return 0
-    return _heard(args, modes.rung_named(word))
+    rung = modes.rung_named(word.strip().lower())  # a capital letter is no other word
+    if rung is None:
+        # The four words are said: `final` and `steps`, the names the setting has, are near enough to try.
+        print(_typed("`hear` does not take `%s`. " % word + HEAR_REFUSAL))
+        return 1
+    return _heard(args, rung)
 
 
 def more(args):
@@ -328,7 +334,7 @@ class AgentProfile(engine.Profile):
     def add_parsers(self, sub):
         for name in ("more", "less", "stay", "follow") + tuple(ALIASES):
             sub.add_parser(name)
-        sub.add_parser("hear").add_argument("what", nargs="?", choices=modes.HEAR, default=None)
+        sub.add_parser("hear").add_argument("what", nargs="?", default=None)  # hear() says which words it takes
         for name in ("brief", "confirm", "attended"):
             sub.add_parser(name).add_argument("state", nargs="?", choices=("on", "off"), default=None)
 

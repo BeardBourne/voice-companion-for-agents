@@ -271,7 +271,7 @@ words it does not take, gets one line that points to `/vc help`.
 | `/vc follow` | The voice follows you again: a message or an answer in a session brings it there |
 | `/vc play`, `/vc pause`, `/vc stop` | Control the current reading; `stop` ends it and drops what waits, as a double press of the play/pause key does. While the voice is off, these and the two below say so |
 | `/vc previous`, `/vc next` | What the keys below do, for a key of your own |
-| `/vc keys [--session NAME]` | Which session the media keys act on: they follow the last reading; `--session NAME` pins them to a session until it is gone, `--last` lets them follow the last reading again, and alone it says which |
+| `/vc keys [--session NAME]` | Which session the media keys act on. They act on the reading that sounds or is paused, and otherwise follow the last reading; `--session NAME` pins them to a session for whenever nothing else is read or paused, until that session has been quiet for an hour, `--last` lets them follow the last reading again, and alone it says which |
 | `/vc voice [NAME]` | Use a voice; without a name, the voice each language gets |
 | `/vc voice others [NAME]` | A voice of their own for other sessions' pings and lines; `auto` gives them the same voice |
 | `/vc speed [NUMBER]` | How fast it speaks: `/vc speed 1.5x` is a multiple of the normal speed, `/vc speed 204` the normal speed in words a minute |
@@ -296,11 +296,8 @@ With the media keys set up, the keyboard works too.
 | Next, twice | Skip to the start of the next paragraph; from the last paragraph, to the next reply |
 
 One press moves by a sentence, two quick presses by a paragraph, counted from where you were
-before the first press. To hear a sentence again from its start, press Previous once and then
-Next once.
-
-One press moves by a sentence, two quick presses by a paragraph, and a single press
-acts at once: it never waits to see whether a second one follows.
+before the first press. A single press acts at once: it never waits to see whether a second
+one follows. To hear a sentence again from its start, press Previous once and then Next once.
 
 Final replies (in Brief, spoken versions) make a list that Previous and Next walk
 through. It is a plain playlist: the reply you go to plays, and the later ones
@@ -507,7 +504,8 @@ a rare need, such as turning the media keys off.
 | `voice` | auto | A voice name, an identifier or an engine voice such as `kokoro:bf_emma`, or `auto` |
 | `voice.LANG` | auto | A voice for one language, for example `voice.ja` |
 | `others-voice` | auto | The voice of other sessions' pings and lines, as `/vc voice others` sets it; `auto` is the same voice |
-| `rate` | 204 | Words per minute, 90 to 400 |
+| `rate` | 204 | The normal speed in words per minute, 90 to 400 |
+| `speed` | 1 | The multiple of the normal speed that the voice speaks at, 0.5 to 4, as `/vc speed 1.5x`, `/vc faster` and `/vc slower` set it. The voice gets the two together: 204 at 1.5 is 306 words per minute |
 | `languages` | on | Read each reply with a voice of its own language |
 | `media-keys` | on | The media keys control playback |
 | `now-playing-title` | on | macOS Now Playing shows the first sentence being read |

@@ -6,6 +6,10 @@ One helper owns the media keys and follows the session the controller marks in
 session and the Now Playing title is republished. A lock makes this a single
 instance even though several controllers may ask for it.
 
+The shared helper (started without `--session`) stays, as the macOS one does: the keys must be
+caught before anything has been read, and a reader front end starts the helper at its hello
+(keyhelper.py), when no controller runs. It follows the current session whenever one answers.
+
 The helper claims `org.mpris.MediaPlayer2.voicecompanion`, which is what the
 desktop's media keys and its Now Playing menu talk to. The commands map to the
 same ones the macOS helper sends, so playback behaves the same: play, pause,
@@ -210,7 +214,8 @@ class Helper:
                 self.last_alive_check = now
                 alive = bool(self.session and client.is_available(self.session))
                 self.dead_checks = 0 if alive else self.dead_checks + 1
-                if self.dead_checks >= DEAD_CHECKS:
+                # Only a helper bound to one session leaves with its controller; the shared one stays.
+                if self.dead_checks >= DEAD_CHECKS and not self.follow_current:
                     _log("EXIT controller gone")
                     _clear_ready()
                     if self.loop is not None:

@@ -78,6 +78,16 @@ three short sounds (arrived, end, nothing); a controller that does not know it r
 paused and whose readings only wait for the controller that has the voice: whoever stops
 what is being read to read something else (say.stop) sends it.
 
+CONTROL is 8 since the sound of the end is asked for. The reader bridge played it by itself when it wrote
+`finished` for a reading that was spoken, and it cannot know that the text of its front end has ended: an
+app sends a new `read` right after `finished` whenever its text goes on, and the sound chimed in the
+middle of it. Now the front end asks for it with `cue` and the name `end`, and the hello of the bridge, which
+gives this number as its `protocol`, lists the names it takes (`cues`). So a front end tells a bridge that
+plays the end by itself from one that waits to be asked. No command, argument or answer of a controller
+changed: `cue` took `end` before, and a controller of number 7 would misread nothing. It is asked to retire at
+the next reading all the same, which is what one number for both conversations costs. No copy with number
+7 was released.
+
 The hold of speech while a microphone is in use needed no number of its own. The
 `held` and `held_by` fields of `status` are answers that a copy which does not know
 them ignores.
@@ -145,7 +155,7 @@ number would make two copies that differ by it do that to each other whenever
 they take turns. A server that nobody uses leaves after fifteen minutes anyway.
 """
 
-CONTROL = 7
+CONTROL = 8
 ENGINE_SERVER = 1
 
 # The kinds of reading `enqueue` takes (see controller.py, where the rules of each are).

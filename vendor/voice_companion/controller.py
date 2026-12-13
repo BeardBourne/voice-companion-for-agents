@@ -34,7 +34,6 @@ import collections
 import fcntl
 import json
 import os
-import plistlib
 import re
 import select
 import shutil
@@ -48,6 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from voice_companion import __version__  # noqa: E402
 from voice_companion import client  # noqa: E402
 from voice_companion import cues as vc_cues  # noqa: E402
+from voice_companion import keyhelper  # noqa: E402
 from voice_companion import languages  # noqa: E402
 from voice_companion import microphone  # noqa: E402
 from voice_companion import ownership  # noqa: E402
@@ -59,22 +59,6 @@ from voice_companion import state  # noqa: E402
 from voice_companion import voices  # noqa: E402
 from voice_companion import words as vc_words  # noqa: E402
 
-MEDIA_HELPER = os.environ.get("VC_MEDIA_HELPER") or os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "media.py"
-)
-MEDIA_LINUX_HELPER = os.environ.get("VC_MEDIA_LINUX_HELPER") or os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "media_linux.py"
-)
-MEDIA_APP_NAME = "VoiceCompanionMedia.app"
-MEDIA_APP = os.environ.get("VC_MEDIA_APP") or os.path.join(state.VC_HOME, MEDIA_APP_NAME)
-MEDIA_APP_SOURCE = os.path.join(state.ENGINE_ROOT, "native", MEDIA_APP_NAME)
-MEDIA_APP_PLIST = os.path.join("Contents", "Info.plist")
-MEDIA_RETRY_SECONDS = 60.0
-MEDIA_CHECK_SECONDS = 15.0  # how long an answer to "is the helper alive" is kept
-LSREGISTER = (
-    "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
-    "LaunchServices.framework/Support/lsregister"
-)
 MAX_HISTORY = 50
 DEFAULT_VOICE = os.environ.get("VC_VOICE") or "Samantha (English (US))"
 DEFAULT_RATE = int(os.environ.get("VC_RATE") or "204")
@@ -188,7 +172,7 @@ else:
 # at a time"). They are files of the package, soft as they are and under a second, made by
 # scripts/make_sounds.py, and SOUND_PLAYER plays them as it plays the chime.
 #   arrived  something came for the listener, and waits because another controller has the voice
-#   end      a reading that a reader front end handed over through the bridge reached its end by itself
+#   end      the text a reader front end handed over through the bridge has ended: the front end asks for it
 #   nothing  Play was pressed, and there is nothing to read
 SOUNDS = ("arrived", "end", "nothing")
 SOUND_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sounds")
@@ -708,11 +692,7 @@ class Controller:
         self.pinged = None  # the reply the last ping said announced: Play, with nothing playing, reads it
         self.cut_pause = False  # the reading that starts next follows a cut: a short pause comes first
         self.gesture = None  # the last press of a key, while a second may follow
-        self.media_proc = None
-        self.media_app = False
-        self.media_tried = 0.0
-        self.media_checked = 0.0
-        self.media_alive = False
+        self.helper = keyhelper.KeyHelper(session)  # the key helper: started with the first sentence (see _spawn_media)
         self.last_error = None
         self.last_active = time.time()
         self.lock_handle = None
@@ -917,125 +897,9 @@ class Controller:
         except ValueError:
             return self.cursor
 
-    def _media_ready(self):
-        # Asked before every sentence, answered from memory most of the time.
-        now = time.time()
-        if now - self.media_checked < MEDIA_CHECK_SECONDS:
-            return self.media_alive
-        self.media_checked = now
-        self.media_alive = False
-        pid = state.media_helper_pid()
-        if pid is None:
-            return False
-        root = state.read_json(state.MEDIA_READY).get("root")
-        if root and not state.same_folder(root, state.answering_root()):
-            # The helper runs a copy that no longer answers: it was updated, or
-            # the standalone reader came or went. Stop it so the next launch
-            # starts the copy that answers now.
-            state.terminate(pid)
-            return False
-        self.media_alive = True
-        return True
-
-    @staticmethod
-    def _bundle_version(app):
-        """The CFBundleVersion of the Now Playing app at `app`, or 0 when it has none."""
-        try:
-            with open(os.path.join(app, MEDIA_APP_PLIST), "rb") as handle:
-                return int(plistlib.load(handle).get("CFBundleVersion"))
-        except Exception:
-            return 0
-
-    def _install_media_app(self):
-        """Keep a copy of the Now Playing app next to our state.
-
-        LaunchServices needs a stable path, and a copy of the engine can move,
-        so the bundle is copied out. The copy is shared by every copy of the
-        engine and only ever replaced by a newer bundle (CFBundleVersion): an
-        older copy must not undo what a newer one put there. Raise the number
-        when the bundle changes.
-        """
-        if os.environ.get("VC_MEDIA_APP") or not os.path.isdir(MEDIA_APP_SOURCE):
-            return
-        parts = (MEDIA_APP_PLIST, os.path.join("Contents", "MacOS", "VoiceCompanionMedia"))
-        whole = all(os.path.isfile(os.path.join(MEDIA_APP, part)) for part in parts)
-        if whole and self._bundle_version(MEDIA_APP) >= self._bundle_version(MEDIA_APP_SOURCE):
-            return
-        try:
-            shutil.rmtree(MEDIA_APP, ignore_errors=True)
-            shutil.copytree(MEDIA_APP_SOURCE, MEDIA_APP)
-            os.chmod(os.path.join(MEDIA_APP, parts[1]), 0o755)
-            if os.access(LSREGISTER, os.X_OK):
-                subprocess.run(
-                    [LSREGISTER, "-f", MEDIA_APP],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=10,
-                )
-        except (OSError, subprocess.SubprocessError, shutil.Error):
-            pass
-
     def _spawn_media(self):
-        if os.environ.get("VC_MEDIA", "1") == "0":
-            return
-        if self._media_ready():
-            return
-        # The helper needs PyObjC (macOS) or dbus and GLib (Linux). Without
-        # them the launch fails at once, so do not relaunch on every sentence.
-        now = time.time()
-        if now - self.media_tried < MEDIA_RETRY_SECONDS:
-            return
-        self.media_tried = now
-        if not state.load_config().get("media_keys", True):
-            return
-        if sys.platform != "darwin":
-            # One MPRIS player follows the session with the voice; the media
-            # keys and the desktop's Now Playing menu talk to it.
-            try:
-                self.media_proc = subprocess.Popen(
-                    [sys.executable, MEDIA_LINUX_HELPER],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
-            except OSError:
-                self.media_proc = None
-            return
-        self._install_media_app()
-        if os.path.isdir(MEDIA_APP):
-            # One Now Playing owner follows the active session. A bare Python
-            # process is not supported, but the app bundle is. The app starts
-            # the helper through the shared `vc` command, so that is kept there.
-            try:
-                state.ensure_cli_shim()
-            except OSError:
-                pass
-            try:
-                self.media_proc = subprocess.Popen(
-                    ["/usr/bin/open", "-g", "-a", MEDIA_APP],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
-                self.media_app = True
-            except OSError:
-                self.media_proc = None
-            return
-        if self.media_proc or not os.path.exists(MEDIA_HELPER):
-            return
-        try:
-            self.media_proc = subprocess.Popen(
-                [sys.executable, MEDIA_HELPER, "--session", self.session],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-        except OSError:
-            self.media_proc = None
+        """Start the key helper unless one runs (see keyhelper.py): with the first sentence of a reading."""
+        self.helper.start()
 
     # --- playback ------------------------------------------------------
     def _error_path(self, stream):
@@ -1490,7 +1354,7 @@ class Controller:
         The reader bridge hands a text over in batches, and says that a reading is over a moment
         after its last sentence (bridge.GRACE_SECONDS): the next batch may be on its way. Without
         this moment, what waits in another controller would start between two batches, or under
-        the sound of the end, which the bridge asks for then (see cue). Only a reading that was
+        the sound of the end, which a front end may ask for then (see cue). Only a reading that was
         said to its end keeps the voice, and only while nothing sounds or waits here.
         """
         voice = self.one_voice
@@ -2936,7 +2800,7 @@ class Controller:
         if now - self.own_known[0] < 5.0:
             return self.own_known[1]
         mine = {os.getpid()}
-        mine.update(proc.pid for proc in (self.proc, self.replay_proc, self.media_proc) if proc is not None)
+        mine.update(proc.pid for proc in (self.proc, self.replay_proc, self.helper.proc) if proc is not None)
         helper = state.media_helper_pid()
         if helper:
             mine.add(helper)
@@ -3145,8 +3009,8 @@ class Controller:
     def cue(self, name):
         """Play one of the short sounds for a front end that asks for it by name. The answer says `played`.
 
-        The reader bridge asks for `end` when a reading it handed over has reached its end by
-        itself, and for `nothing` when its front end found nothing to read. The sound of an end
+        A reader front end asks for `end`, through the bridge, when its text has ended, and for
+        `nothing` when it found nothing to read. The sound of an end
         is not played over a reading that has begun here meanwhile. The reading is over, so the
         voice that was kept for its next batch (see _linger) is kept only until the sound has
         been heard: what waits in another controller is said after it.
@@ -3355,8 +3219,7 @@ class Controller:
                 self._voice_tick()
             except Exception as error:  # a reading that waits a look longer is better than a controller that stops
                 state.log("VOICE error: %s: %s" % (type(error).__name__, str(error)[:160]))
-            if self.media_proc is not None and self.media_app:
-                self.media_proc.poll()  # `open` exits at once; collect it
+            self.helper.collect()  # `open` exits at once
             now = time.time()
             if self._busy():
                 self.last_active = now
@@ -3447,11 +3310,7 @@ class Controller:
                 self._stop_proc(self.proc)
         except Exception:
             pass
-        if self.media_proc and not self.media_app:
-            try:
-                self.media_proc.terminate()
-            except OSError:
-                pass
+        self.helper.release()
         if self.one_voice is not None:
             self.one_voice.close()
         self._media("stopped", None)

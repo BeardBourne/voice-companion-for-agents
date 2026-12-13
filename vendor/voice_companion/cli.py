@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 STARTED = time.time()  # as close as this program gets to the moment a key was pressed
@@ -73,6 +74,7 @@ COMMAND_HELP = (
     ("setup piper", "optional: install Piper, an open neural voice"),
     ("setup espeak", "optional: install eSpeak NG, a robotic voice"),
     ("setup quick-action", "optional: read selected text in any app from the Services menu"),
+    ("setup reader", "optional: install the Mac app that reads what you select"),
     ("doctor", "check the installation, and what is running"),
 )
 
@@ -967,8 +969,9 @@ def setup_engine(args):
     from voice_companion.engines import install
     name = args.target
     if name not in engines.ENGINES or name == "fake":
-        print(_spelled("`vc setup %s` is not known. Use `vc setup`, `vc setup quick-action` or `vc setup %s`." % (
-            name, " or `vc setup ".join(sorted(n for n in engines.ENGINES if n != "fake")))))
+        print(_spelled("`vc setup %s` is not known. Use `vc setup`, `vc setup quick-action`, `vc setup reader` "
+                       "or `vc setup %s`." % (name, " or `vc setup ".join(sorted(n for n in engines.ENGINES
+                                                                                if n != "fake")))))
         return 1
     if args.remove:
         if args.dry_run:
@@ -1049,8 +1052,57 @@ def setup_quick_action(args):
     return 0
 
 
+READER_URL = "https://github.com/BeardBourne/voice-companion-desktop-app"
+READER_CLONE_SECONDS = 300  # the longest the download of the app's repository may take
+
+
+def setup_reader(args):
+    """Install the Mac app that reads what you select: fetch its repository to a temporary folder and run its install.sh.
+
+    The repository is private for now, so the clone uses the user's own git access and never asks for a
+    password. install.sh gets `--yes` (it asks nothing), and `--app-dir` and `--no-launch` when they were
+    given; VC_HOME is as it is. Its exit status is ours: 0 done, 1 failed, 2 a bad option.
+    """
+    if sys.platform != "darwin":
+        print("The reader app is for the Mac, so `%s` does nothing here." % as_typed("setup reader"))
+        return 1
+    if args.remove or args.force:
+        print("`%s` installs the app and takes no `%s`." % (as_typed("setup reader"),
+                                                             "--remove" if args.remove else "--force"))
+        return 1
+    options = ["--yes"]
+    if args.app_dir:
+        options += ["--app-dir", os.path.abspath(os.path.expanduser(args.app_dir))]  # install.sh runs in another folder
+    if args.no_launch:
+        options.append("--no-launch")
+    if args.dry_run:
+        print("Would fetch %s into a temporary folder and run: sh install.sh %s" % (READER_URL, " ".join(options)))
+        return 0
+    with tempfile.TemporaryDirectory(prefix="vc-reader-") as folder:
+        clone = os.path.join(folder, "reader")
+        try:
+            fetched = subprocess.run(
+                ["git", "clone", "--quiet", "--depth", "1", READER_URL, clone], stdin=subprocess.DEVNULL,
+                env=dict(os.environ, GIT_TERMINAL_PROMPT="0"), timeout=READER_CLONE_SECONDS).returncode == 0
+        except OSError:
+            print("Fetching the reader app needs git, which was not found.")
+            return 1
+        except subprocess.TimeoutExpired:
+            fetched = False
+        if not fetched or not os.path.isfile(os.path.join(clone, "install.sh")):
+            print("The reader app could not be fetched: access to its repository, %s, is needed." % READER_URL)
+            return 1
+        status = subprocess.run(["sh", "install.sh"] + options, cwd=clone).returncode
+    return status if status >= 0 else 1  # a script that a signal ended has failed
+
+
 def setup(args):
     target = getattr(args, "target", None)
+    if target == "reader":
+        return setup_reader(args)
+    if getattr(args, "app_dir", None) or getattr(args, "no_launch", False):
+        print("`--app-dir` and `--no-launch` are for `%s`." % as_typed("setup reader"))
+        return 1
     if target in QUICK_ACTION_TARGETS:
         return setup_quick_action(args)
     if target:
@@ -1295,6 +1347,8 @@ def build_parser(profile=None):
     setup_parser.add_argument("--remove", action="store_true", help="delete the private environment")
     setup_parser.add_argument("--force", action="store_true", help="rebuild it even if PyObjC already loads")
     setup_parser.add_argument("--dry-run", action="store_true", help="show what would run")
+    setup_parser.add_argument("--app-dir", default=None, metavar="DIR", help="for `setup reader`: where the app goes")
+    setup_parser.add_argument("--no-launch", action="store_true", help="for `setup reader`: do not start the app")
 
     keys_parser = sub.add_parser("keys")
     keys_parser.add_argument("--session", default=None, help="pin the media keys to this session")

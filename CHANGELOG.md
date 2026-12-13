@@ -1,5 +1,16 @@
 # Changelog
 
+### The engine copy plays the end sound when asked, starts the key helper at a hello, and installs the Mac app
+
+Engine 7100682: the reader bridge no longer plays the sound for the end of a text when it
+writes `finished`, since a front end may send the next `read` at once; the front end asks
+for it with `cue` and the name `end`, and the bridge's `hello` lists the cue names it takes.
+A `hello` that names `keys` starts the key helper, which only the first reading started
+before, so the keys are caught after a login too; on Linux the shared MPRIS player stays
+without a controller. `vc setup reader` installs the Mac app that reads what you select.
+The protocol number is 8, so a controller of the copy before is asked to retire at the
+next reading.
+
 ### The engine copy says "these files", not "this files"
 
 Engine c9b7f4a: a run of literals beside a plural noun — "the files `a`

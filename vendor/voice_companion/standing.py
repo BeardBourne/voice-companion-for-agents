@@ -96,6 +96,11 @@ def update(session_id, **fields):
         return {}
 
 
+def name(session_id):
+    """What a session is called, in words, as its record says it; "" when it has no record or no name."""
+    return _text(read(session_id), "name")
+
+
 def forget(session_id):
     """Remove a session's record: the session has ended."""
     try:

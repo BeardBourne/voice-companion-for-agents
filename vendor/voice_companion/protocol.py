@@ -60,6 +60,24 @@ case that raised the number to 2; with number 6 it is asked to retire at the nex
 `rate`, which gives the readings it lists a new speed at once, is a new command: a
 controller that does not know it refuses it, and nothing is misread.
 
+CONTROL is 7 since one voice at a time (sounding.py). A controller takes the one voice of
+the machine before it starts a speech process, and what it has to say while the controller
+of another session has the voice waits for it. A controller of number 6 knows nothing of
+that: it speaks the moment a reading comes, over the controller that has the voice, and a
+rule between controllers holds only when every controller keeps it. With number 7 it is
+asked to retire at the next reading, and until then it speaks as it always did. The fields
+that came with the rule would have needed no number: `take` in an `enqueue` (the listener
+asked for this reading now, so it takes the voice from another controller) and `reads_on`
+(more of this text may follow, so the voice is kept for a moment after its last sentence),
+`voice` in the answer of an `enqueue` and in `status` ("here", or "elsewhere" while a
+reading waits for the controller that has it), and one more reason why a step is not said,
+"elsewhere". A controller asks the one that has the voice to give way with `interrupt`,
+which a controller of any number obeys. `cue` is a new command, which plays one of the
+three short sounds (arrived, end, nothing); a controller that does not know it refuses it.
+`unless_waiting` in an `interrupt` leaves a controller alone in which nothing plays or is
+paused and whose readings only wait for the controller that has the voice: whoever stops
+what is being read to read something else (say.stop) sends it.
+
 The hold of speech while a microphone is in use needed no number of its own. The
 `held` and `held_by` fields of `status` are answers that a copy which does not know
 them ignores.
@@ -127,7 +145,7 @@ number would make two copies that differ by it do that to each other whenever
 they take turns. A server that nobody uses leaves after fifteen minutes anyway.
 """
 
-CONTROL = 6
+CONTROL = 7
 ENGINE_SERVER = 1
 
 # The kinds of reading `enqueue` takes (see controller.py, where the rules of each are).

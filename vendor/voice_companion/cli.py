@@ -4,6 +4,7 @@ import argparse
 import ast
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
@@ -19,6 +20,7 @@ from voice_companion import client  # noqa: E402
 from voice_companion import ownership  # noqa: E402
 from voice_companion import prepare  # noqa: E402
 from voice_companion import protocol  # noqa: E402
+from voice_companion import sounding  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
 from voice_companion import voices  # noqa: E402
 from voice_companion import words  # noqa: E402
@@ -39,8 +41,9 @@ OTHERS_VOICE = "others_voice"
 # command say what to type there.
 TYPED = "vc"
 # Commands that work but are not in `vc help`: the settings file for the few switches that need an
-# escape hatch, and what programs and installers start.
-HIDDEN = ("config", "mcp", "bridge", "helpers")
+# escape hatch, and what programs and installers start. `vc state` is for a program that shows what the
+# voice is doing: `vc` alone shows a person the same sentence, with more.
+HIDDEN = ("config", "mcp", "bridge", "helpers", "state")
 KEYS_HELP = """\
 The play/pause media key. Pause or play.
 Double-press that key. Stop: end what plays, and drop what waits.
@@ -150,7 +153,14 @@ def _start_for_next(args):
 
 
 def _need_session(args):
-    session = _session(args)
+    """The session a key typed as a command acts on, or None with a line that says why there is none.
+
+    It is the session whose reading sounds, whichever that is (one voice at a time, see
+    sounding.py), or with nothing sounding the one whose reading is paused where the keys act:
+    `vc pause`, `vc play` and `vc stop` act on what the state names. With neither it is the
+    session with the voice, as ever."""
+    reading = sounding.active()
+    session = reading[0] if reading else _session(args)
     if not session:
         print("No session is active.")
         return None
@@ -197,6 +207,7 @@ def show_state(args, profile):
     print(f"enabled={not vc_state.is_disabled()}{head}")
     for note in notes:
         print(note)
+    print(sounding.now()["sentence"])  # what the voice is doing now, in the one sentence every front end shows
     session = _session(args)
     if session and client.is_available(session):
         result = client.command(session, "status")
@@ -745,6 +756,14 @@ def test_voice(args):
     if not result.get("ok"):
         print("Could not start playback: %s" % result.get("error", "unknown error"))
         return 1
+    if result.get("voice") == "elsewhere":
+        # One voice at a time: the sentence waits for the reading that sounds, and is said after it.
+        try:
+            client.command(session, "retire")
+        except (OSError, ValueError):
+            pass
+        print("Another reading has the voice. The test sentence is said when that reading ends or is paused.")
+        return 0
     outcome, problem = "unknown", None
     # A front-end that someone waits for sets client.PATIENCE: it cannot wait a minute.
     quick = client.PATIENCE is not None
@@ -1146,18 +1165,33 @@ def turn_off():
 
     With a controller listening, it says "VC off." and turns the switch off itself (the switch
     must be heard); the switch here is the fallback for when nothing can announce it. A controller
-    of another version is only ended, so its answer does not count as an announcement."""
+    of another version is only ended, so its answer does not count as an announcement.
+
+    One controller says the line, the one that is sounding first: it takes the voice for it. The
+    others are only told to stop, so the line is heard once and nothing waits behind it."""
     live = list(client.live_sessions())
+    sounds = sounding.holder()
+    live.sort(key=lambda session: session != sounds)  # the one that sounds says it
     announced = False
     for session in live:
         try:
-            answer = client.command(session, "off")
+            answer = client.command(session, "interrupt" if announced else "off")
             announced = announced or bool(isinstance(answer, dict) and answer.get("ok") and not answer.get("foreign"))
         except (OSError, ValueError):
             pass
     if not announced:
         vc_state.set_disabled(True)
     print("Voice Companion is off.")
+    return 0
+
+
+def state_command(args):
+    """`vc state`: what the voice is doing now, in one sentence; with --json, as one object.
+
+    For a program that shows it, such as a menu: the object is that of sounding.now, and the
+    sentence is the one in it. Nothing is said aloud, and no controller is started or asked."""
+    found = sounding.now()
+    print(json.dumps(found) if args.json else found["sentence"])
     return 0
 
 
@@ -1265,6 +1299,9 @@ def build_parser(profile=None):
     keys_parser = sub.add_parser("keys")
     keys_parser.add_argument("--session", default=None, help="pin the media keys to this session")
     keys_parser.add_argument("--last", action="store_true", help="let the keys follow the last reading again")
+
+    state_parser = sub.add_parser("state")
+    state_parser.add_argument("--json", action="store_true", help="the whole state as one JSON object")
 
     helpers_parser = sub.add_parser("helpers")
     helpers_parser.add_argument("action", choices=("retire", "stop"))
@@ -1433,6 +1470,8 @@ def main(argv=None, profile=None):
         return helpers_command(args)
     if cmd == "keys":
         return keys_command(args)
+    if cmd == "state":
+        return state_command(args)
     if cmd == "test":
         return test_voice(args)
     if cmd == "say":

@@ -11,6 +11,7 @@ import time
 from voice_companion import client
 from voice_companion import ownership
 from voice_companion import prepare
+from voice_companion import sounding
 from voice_companion import state
 from voice_companion import voices
 
@@ -51,13 +52,19 @@ def _going_on(session):
     return bool(status.get("current") or status.get("queue"))
 
 
-def read_aloud(source, now=False, kind="final"):
+def read_aloud(source, now=False, kind="final", by="reader", label=None):
     """Speak `source`. Return (ok, a line for the user).
 
     The user asked for this reading, and it is read as a final reply unless the caller
     says otherwise (see controller.KINDS): it is in the list that Previous and Next go
     through, and it cuts an update or a step that plays and drops the ones that wait.
-    `now` stops what is being read first.
+    `now` stops what is being read first, wherever it sounds, and the reading takes the
+    voice (see sounding.py). Without it the reading waits its turn: behind what waits in its
+    session, and for the voice while the controller of another session has it.
+
+    `by` says who started the reading, for the state every front end shows (sounding.now): a
+    reader front end, as the command and the Quick Action are, unless the caller says "agent",
+    as the speak tool does. `label` is what a reader front end calls what it reads.
     """
     if state.is_disabled():
         return False, "Voice Companion is off. Run `vc on` first."
@@ -78,7 +85,8 @@ def read_aloud(source, now=False, kind="final"):
     session = target_session()
     reading_id = "say-" + hashlib.sha1(("%s|%f" % (text, time.time())).encode("utf-8")).hexdigest()[:12]
     result = client.enqueue(session, text, reading_id, config.get("voice"), state.speech_rate(config),
-                            kind=kind, language=voice_language, segments=segments if labelled else None)
+                            kind=kind, language=voice_language, segments=segments if labelled else None, take=now,
+                            by=by, label=label)
     # A controller that is alive but slow to answer has the text and will read it. One that
     # answered no (switched off a moment ago, say) did not take it.
     if not result.get("ok") and not (result.get("unanswered") and client.is_available(session)):
@@ -91,6 +99,10 @@ def read_aloud(source, now=False, kind="final"):
     if result.get("ok") and not result.get("added") and not result.get("duplicate"):
         return False, "Not read: %s." % why
     voice = voices.label(voices.resolve_voice(config.get("voice"), voice_language, config.get("voices")), voice_language)
+    if result.get("voice") == "elsewhere":
+        # One voice at a time: it was taken, and is read when the reading that sounds ends or is paused.
+        return True, "Waiting for the voice: another reading has it. %d characters with %s." % (
+            len(source.strip()), voice)
     return True, "Reading %d characters with %s." % (len(source.strip()), voice)
 
 
@@ -100,13 +112,18 @@ def stop(session=None):
     In `session`, or the session that has the voice, and in our own as well: a
     reading begun there while nobody had the voice goes on after a session takes
     it, and nothing else would end it (`vc say --now`, the reader bridge and the
-    speak tool's stop_speaking all stop here).
+    speak tool's stop_speaking all stop here). And in the session whose controller
+    is sounding now, whichever it is (sounding.holder): Stop ends what is heard.
+
+    What only waits for the voice in one of those sessions is left there
+    (`unless_waiting`): a ping that came while another controller was sounding was
+    not being read, and it is said when the voice is free again.
     """
     stopped = False
-    for name in dict.fromkeys((session or ownership.owner() or SESSION, SESSION)):
+    for name in dict.fromkeys(filter(None, (session or ownership.owner() or SESSION, SESSION, sounding.holder()))):
         try:
             if client.is_available(name):
-                client.command(name, "interrupt")
+                client.command(name, "interrupt", unless_waiting=True)
                 stopped = True
         except (OSError, ValueError):
             pass

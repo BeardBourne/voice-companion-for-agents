@@ -9,7 +9,9 @@ started or when the owner ended, a session that starts may take it with
 has something to say asks with `claim=False` and takes nothing. Every other
 session only pings, through the owner's voice. This keeps two sessions from
 talking over each other. `vc say` joins the session that owns the voice, so the
-text it reads never talks over it either.
+text it reads never talks over it either. Owning the voice is about whose replies
+are read. That no two controllers sound at once, whatever they read, is another
+rule: see sounding.py.
 
 Files, all in VC_HOME and all free of the text that is read:
   owner.json     the owning session, or a short hand-off note after /clear

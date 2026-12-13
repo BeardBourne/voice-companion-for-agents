@@ -112,7 +112,8 @@ def call_tool(name, arguments):
         text = arguments.get("text")
         if not isinstance(text, str) or not text.strip():
             return _result("Give the text to say in `text`.", error=True)
-        ok, message = say.read_aloud(text[:MAX_TEXT], now=bool(arguments.get("interrupt")), kind="final")
+        # An agent called the tool: the state names the reading by its session, as it names a reply.
+        ok, message = say.read_aloud(text[:MAX_TEXT], now=bool(arguments.get("interrupt")), kind="final", by="agent")
         return _result(DONE if ok else message, error=not ok)
     if name == "stop_speaking":
         return _result("Stopped." if say.stop() else "Nothing was being read.")

@@ -390,7 +390,7 @@ def follow(session_id, config):
     if vc_state.media_helper_pid():
         from voice_companion import voices
         client.start(session_id, config.get("voice") or voices.AUTO,
-                     config.get("rate") or vc_state.DEFAULT_CONFIG["rate"])
+                     vc_state.speech_rate(config))
     return previous
 
 
@@ -410,7 +410,7 @@ def _take_over(session_id, line, config):
     sender = line.get("sender")
     try:
         client.enqueue(session_id, text, reading_id, line.get("voice") or config.get("voice") or voices.AUTO,
-                       line.get("rate") or config.get("rate") or vc_state.DEFAULT_CONFIG["rate"],
+                       line.get("rate") or vc_state.speech_rate(config),
                        kind=line.get("kind") or kinds.PROMPT, language=line.get("language") or "en",
                        reply=line.get("reply"), sender=sender if isinstance(sender, str) and sender else None)
     except Exception:
@@ -819,7 +819,7 @@ def relist(session_id, transcript_path, config):
             readings.append(reading)
         if readings:
             client.relist(session_id, readings, config.get("voice") or voices.AUTO,
-                          config.get("rate") or vc_state.DEFAULT_CONFIG["rate"])
+                          vc_state.speech_rate(config))
     except Exception:
         pass  # a list that cannot be made stays as it was
     finally:
@@ -842,7 +842,7 @@ def deliver(owner, text, reading_id, kind, config, language="en", reply=None, se
     from voice_companion import voices
     try:
         answer = client.enqueue(owner, text, reading_id, config.get("voice") or voices.AUTO,
-                                config.get("rate") or vc_state.DEFAULT_CONFIG["rate"], kind=kind,
+                                vc_state.speech_rate(config), kind=kind,
                                 language=language, reply=reply, sender=sender)
     except (OSError, ValueError):
         return False

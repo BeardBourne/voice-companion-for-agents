@@ -567,4 +567,4 @@ def ready(session_id, config, patience=None):
     if client.is_available(session_id):
         return True
     return client.ensure_controller(session_id, config.get("voice") or voices.AUTO,
-                                    config.get("rate") or vc_state.DEFAULT_CONFIG["rate"])
+                                    vc_state.speech_rate(config))

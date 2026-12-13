@@ -21,6 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 from voice_companion import defects  # noqa: E402
 from voice_companion import prepare  # noqa: E402
+from voice_companion import state  # noqa: E402
 from voice_companion import voices  # noqa: E402
 from vc_agents import settings  # noqa: E402
 
@@ -93,7 +94,7 @@ def main():
     print("\nSPOKEN\n" + defects.plain(spoken))
     print("\nWITH PAUSES\n" + spoken)
     if args.speak:
-        command = voices.speech_command(config.get("voice"), config.get("rate"), voice_language, config.get("voices"))
+        command = voices.speech_command(config.get("voice"), state.speech_rate(config), voice_language, config.get("voices"))
         return subprocess.run(command, input=spoken.encode("utf-8")).returncode
     return 0
 

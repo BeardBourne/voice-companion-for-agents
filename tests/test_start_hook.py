@@ -492,7 +492,7 @@ class CommandTest(unittest.TestCase):
             self.assertIn("vc more | less ", said["/vc help"])
             self.assertIn("Double-press that key. Stop: end what plays, and drop what waits.", said["/vc help"])
             self.assertEqual(said["/vc speed 230"], "The voice now speaks 230 words a minute.")
-            self.assertIn("The voice speaks 230 words a minute.", said["/vc speed"])
+            self.assertIn("1\u00d7 (230 words a minute; normal speed 230)", said["/vc speed"])
             self.assertIn("Speed is a number of words a minute from 90 to 400.", said["/vc speed fast"])
             with open(os.path.join(tmp, "home", "config.json"), encoding="utf-8") as handle:
                 self.assertEqual(json.load(handle)["rate"], 230)
@@ -587,7 +587,8 @@ class CommandTest(unittest.TestCase):
                                         tmp))["reason"]
             commands = [row for row in said["/vc help"].splitlines() if "vc " in row]
             self.assertEqual([row for row in commands if not row.startswith("/vc ")], [])
-            self.assertIn("with `/vc speed NUMBER`", said["/vc speed"])
+            self.assertIn("Type `/vc faster` or `/vc slower` to step it, `/vc speed 1.5x` for a multiple of the normal "
+                          "speed, or `/vc speed NUMBER` for the normal speed", said["/vc speed"])
             self.assertIn("type /vc less instead", said["/vc off"])
             self.assertIn("The voice is off. Type /vc on to turn it on.", said["/vc"])
 

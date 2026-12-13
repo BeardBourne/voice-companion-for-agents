@@ -152,7 +152,7 @@ def say(session_id, key, fields, reading_id, config):
         return None
     try:
         return client.enqueue(session_id, text, reading_id, config.get("voice") or voices.AUTO,
-                              config.get("rate") or vc_state.DEFAULT_CONFIG["rate"], kind=kinds.STEP,
+                              vc_state.speech_rate(config), kind=kinds.STEP,
                               language=voice_language)
     except (OSError, ValueError):
         return None
@@ -169,7 +169,7 @@ def _reading_id(*parts):
 
 def _voice(config):
     from voice_companion import voices
-    return config.get("voice") or voices.AUTO, config.get("rate") or vc_state.DEFAULT_CONFIG["rate"]
+    return config.get("voice") or voices.AUTO, vc_state.speech_rate(config)
 
 
 def arm(session_id, turn, config, start=False, transcript=None, chime=False):

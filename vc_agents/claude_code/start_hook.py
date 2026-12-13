@@ -134,7 +134,7 @@ def _say(session_id, line, reading_id, config):
         text = prepare.prepare(line, language, voice_language, config)
         client.PATIENCE = PATIENCE
         answer = client.enqueue(session_id, text, reading_id, config.get("voice") or voices.AUTO,
-                                config.get("rate") or vc_state.DEFAULT_CONFIG["rate"], kind=kinds.PROMPT,
+                                vc_state.speech_rate(config), kind=kinds.PROMPT,
                                 language=voice_language)
     except (OSError, ValueError):
         return False

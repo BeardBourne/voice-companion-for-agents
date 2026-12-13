@@ -30,6 +30,15 @@ English words less clearly, and agent replies are full of them.
 
 ## Unreleased
 
+### Faster and slower reach the agent's replies
+
+The hooks gave every voice the plain setting `rate`, so `vc speed 1.5x`, `vc faster` and `vc slower` changed
+what `vc say` reads and nothing an agent says. Every place that chooses the speed of something spoken takes it
+from the engine's `state.speech_rate(config)` now, the normal speed times the multiple: the final replies,
+updates, steps, pings and prompt lines, the heartbeat, the controller a hook starts, the line handed over when
+the voice moves, the list of a session's replies, the preview script, and the estimate of how long a reply
+takes that its label says. A language's own speed (`rate.es`) still applies on top of it.
+
 ### The engine copy reads plain literals as they stand in every language
 
 The engine copy is the engine's version where "make test" is said as it stands in

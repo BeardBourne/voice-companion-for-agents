@@ -361,7 +361,7 @@ def _enqueue_text(session_id, text, reading_id, kind, config, language="en", seg
     from voice_companion import words
     from vc_agents.claude_code import sessions
     voice = config.get("voice") or voices.AUTO
-    rate = config.get("rate") or vc_state.DEFAULT_CONFIG["rate"]
+    rate = vc_state.speech_rate(config)
     sessions.note_language(session_id, language)
     words.LANGUAGE = language if isinstance(language, str) and language else "en"
     result = client.enqueue(session_id, text, reading_id, voice, rate, kind=kind, language=language,
@@ -539,7 +539,7 @@ def _final_reading(reply, question, config, after_updates=False, replies=(), ses
     text = prepare_text(whole, language, voice_language, config)
     if not text.strip():
         return None
-    seconds = cues.speaking_seconds(text, config.get("rate"), voice_language)
+    seconds = cues.speaking_seconds(text, vc_state.speech_rate(config), voice_language)
     segments = cues.final(whole, language, voice_language, config, after_updates=after_updates, seconds=seconds)
     return text, cues.sent(segments), voice_language, seconds
 
@@ -642,7 +642,7 @@ def read_updates(transcript_path, session_id, config=None, updates=True, since=N
     reading_id = _digest(",".join(uuid for uuid, _said in audible))
     if _enqueue_text(session_id, text, reading_id, kinds.UPDATE, config, voice_language,
                      segments=cues.sent(segments)):
-        _spoke(session_id, cues.speaking_seconds(text, config.get("rate"), voice_language))
+        _spoke(session_id, cues.speaking_seconds(text, vc_state.speech_rate(config), voice_language))
     return True
 
 

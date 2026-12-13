@@ -15,7 +15,7 @@ standard output, each flushed at once. docs/architecture.md tells the whole stor
     {"cmd":"pass","taken":true|false}       the Play key's answer: a reading started (true) or nothing selected
     {"cmd":"stop"}   {"cmd":"quit"}
 
-    {"event":"hello","engine":"0.1.0","protocol":6,"commands":[...],"rate":204,"rates":[90,400]}
+    {"event":"hello","engine":"0.1.0","protocol":6,"commands":[...],"rate":204,"speed":1,"rates":[90,400]}
     {"event":"sentence","id":2}     the voice has started sentence 2, also after a key moved it there
     {"event":"paused"}  {"event":"resumed"}
     {"event":"rate","rate":250}     the speed of this bridge's readings from now on
@@ -26,9 +26,12 @@ standard output, each flushed at once. docs/architecture.md tells the whole stor
 
 `commands` in the hello lists the commands this bridge takes, so that a front end shows only
 the controls it can use; an older bridge sends none and takes hello, read, append, stop and quit.
-`rate` is the speed of the setting, and `rates` the lowest and the highest a voice is given.
-`rate` in a `read` is the speed of that reading and of what is appended to it; null or none is
-the speed of the setting. `back` and `forward` move as the keys do, but never out of the
+`rate` is the normal speed of the setting, in words a minute, and `speed` the multiple of it that
+`vc speed 1.5x`, `vc faster` and `vc slower` set (1 is the normal speed); an older bridge sends no `speed`.
+`rates` is the lowest and the highest a voice is given. The speed a voice is given is `rate` times
+`speed`, held to `rates`. `rate` in a `read` is the speed of that reading and of what is appended to it,
+in words a minute as given, held to `rates`; null or none is the speed of the setting, `rate` times
+`speed`. `back` and `forward` move as the keys do, but never out of the
 readings of this bridge: back at the first sentence says it again, and forward at the last
 sentence handed over goes nowhere. They and `pause`, `resume`, `toggle` and `rate` need a
 reading going on; without one they are an `error`.
@@ -248,7 +251,8 @@ class Bridge:
         config = state.load_config()
         self._listen(readers.wanted(command.get("keys")), command.get("client"))
         self.write({"event": "hello", "engine": __version__, "protocol": protocol.CONTROL,
-                    "commands": list(COMMANDS), "rate": config.get("rate"), "rates": [state.MIN_RATE, state.MAX_RATE]})
+                    "commands": list(COMMANDS), "rate": config.get("rate"), "speed": config.get("speed"),
+                    "rates": [state.MIN_RATE, state.MAX_RATE]})
 
     # --- keys pressed with nothing to read (readers.py) -------------------
     def _listen(self, keys, client_name):
@@ -423,9 +427,10 @@ class Bridge:
 
     # --- steering the reading going on ----------------------------------
     def _rate(self, given, config):
-        """The speed a front end asked for, held to the range a voice is given; the setting's for null."""
+        """The speed a front end asked for, held to the range a voice is given; the setting's for null: the
+        normal speed times the multiple."""
         if given is None:
-            return config.get("rate")
+            return state.speech_rate(config)
         if isinstance(given, bool) or not isinstance(given, (int, float)) or given != given or abs(given) == float("inf"):
             raise Problem("rate must be null or a number of words a minute")
         return min(state.MAX_RATE, max(state.MIN_RATE, int(round(given))))

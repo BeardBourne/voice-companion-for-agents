@@ -1898,6 +1898,14 @@ def _render_other(text, language):
 
 # Control characters, and halves of a character that lost their other half.
 _UNSPEAKABLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
+# Private-use characters: an app draws an icon with one (Slack's bullet is U+E506), and no voice has a word for it.
+# The renderer keeps its own anchors in the same range (see _ANCHOR_RE, _OMIT and the line marks), so they are
+# dropped from the source before it puts any in. The object placeholder and the no-break space are plain spaces.
+_PICTURE_OR_SPACE = re.compile("[\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd\ufffc\u00a0]")
+# Marks that are never seen or said: the byte order mark, the zero-width space and non-joiner, the word joiner and
+# the soft hyphen. They join the two sides of a word. The zero-width joiner (U+200D) is not among them: an emoji
+# sequence is made with it.
+_INVISIBLE = re.compile("[\ufeff\u200b\u200c\u2060\u00ad]")
 _OWN_PAUSE = re.compile(r"\[\[slnc (\d+)\]\]")
 _OPEN_PAIR = re.compile(r"\[(?=\[)")
 
@@ -1908,9 +1916,12 @@ def _guard_source(text):
     A system voice takes `[[...]]` as a command: silence, volume, speed. So a
     pair written in the source is opened up before the renderer adds its own
     pause markers. Characters no voice can say are dropped: they would also
-    end up in the Now Playing title and in the list of readings.
+    end up in the Now Playing title and in the list of readings. That is done
+    first, for every language, and before the renderer puts in its own
+    anchors, which are private-use characters too.
     """
-    return _OPEN_PAIR.sub("[ ", _ANCHOR_RE.sub(" ", _UNSPEAKABLE.sub(" ", text))).replace(_OMIT, " ")
+    text = _PICTURE_OR_SPACE.sub(" ", _UNSPEAKABLE.sub(" ", _INVISIBLE.sub("", text)))
+    return _OPEN_PAIR.sub("[ ", text)
 
 
 def _guard_spoken(text):
@@ -2320,10 +2331,7 @@ def _anchored(text, language, voice_language):
     """The spoken text, with an anchor (see above) wherever a block stood."""
     if not text:
         return ""
-    text = _guard_source(str(text))
-    # An embedded object's placeholder (U+FFFC) and a zero-width space are never said: no voice
-    # knows a word for them, and some say a noise. Slack puts one before each list item it draws.
-    text = text.replace("\uFFFC", " ").replace("\u200B", "")
+    text = _guard_source(str(text))  # first: nothing that follows may meet a character no voice should be given
     if not languages.is_english(language):
         return _guard_spoken(_clause_marks(_render_other(text, language), languages.pack(language)["stop"]))
     named = languages.is_english((voice_language or language).replace("_", "-"))

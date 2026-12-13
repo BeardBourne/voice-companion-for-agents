@@ -326,15 +326,17 @@ def reading_language(config, language):
 
 
 def reading_rate(config, language):
-    """The speed a reading is said at: its language's own setting, or `rate`.
+    """The speed a reading is said at: its language's own normal speed, or `rate`, times the multiple `speed`.
 
     `vc config rate.es 140` gives Spanish readings 140 words a minute while every
-    other language keeps the setting; a language without one gets `rate`. A
+    other language keeps the setting; a language without one gets `rate`. Both are
+    normal speeds: `vc speed 1.5x` and `vc faster` apply to either (see state.speech_rate). A
     reading a front end gives a speed of its own keeps it (see Controller.enqueue).
     """
+    from voice_companion import state
     speeds = config.get("rates") or {}
     base = _base(language or "en")
-    return speeds.get(base) or speeds.get(language or "") or config.get("rate")
+    return state.speech_rate(config, speeds.get(base) or speeds.get(language or "") or config.get("rate"))
 
 
 def _usable(voice):

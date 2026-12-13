@@ -44,10 +44,10 @@ HIDDEN = ("config", "mcp", "bridge", "helpers")
 KEYS_HELP = """\
 The play/pause media key. Pause or play.
 Double-press that key. Stop: end what plays, and drop what waits.
-The previous media key. Say the sentence again, or the one before it.
-Double-press that key. This reading from its start, or the reading before it.
+The previous media key. Go back to the sentence before this one, wherever in it you are.
+Double-press that key. Go back to the start of the paragraph before this one; from the first paragraph, to the last paragraph of the reading before it (in the first reading, to its start).
 The next media key. Skip to the next sentence; with nothing newer, say where things stand.
-Double-press that key. Skip to the next reading."""
+Double-press that key. Skip to the start of the next paragraph; from the last paragraph, to the next reading."""
 # The commands, as (what to type, what it does). `vc help` prints them in this order, and a
 # front-end's own lines (Profile.help_lines) come after the first two.
 STATE_HELP = (
@@ -57,10 +57,12 @@ STATE_HELP = (
 COMMAND_HELP = (
     ("on | off", "the voice on or off"),
     ("play | pause | stop", "pause and play what is read; stop ends it and drops what waits"),
-    ("previous | next", "what the keys do: once a sentence, twice quickly a reading"),
+    ("previous | next", "what the keys do: once a sentence, twice quickly a paragraph"),
+    ("keys [--session NAME]", "pin the media keys to a session; --last lets them follow the last reading"),
     ("voice [NAME]", "the voice: with a name, use it; without one, the voice each language gets"),
     ("voice others [NAME]", "the voice of other sessions' pings and lines; auto is the same voice"),
-    ("speed [NUMBER]", "how fast it speaks, in words a minute"),
+    ("speed [NUMBER]", "how fast it speaks: NUMBER words a minute, or a multiple of the normal speed such as 1.5x"),
+    ("faster | slower", "step the speed: 0.75x, 1x, 1.25x, 1.5x, 1.75x, 2x the normal speed"),
     ("say [TEXT]", "read any text aloud; --clipboard, --selection, --now, or pipe it in"),
     ("test", "speak one test sentence"),
     ("setup", "one-time: add Siri voices and the media keys"),
@@ -144,7 +146,7 @@ def _start_for_next(args):
     session = _session(args)
     if session and not vc_state.is_disabled() and not client.is_available(session):
         config = vc_state.load_config()
-        client.ensure_controller(session, config.get("voice"), config.get("rate"))
+        client.ensure_controller(session, config.get("voice"), vc_state.speech_rate(config))
 
 
 def _need_session(args):
@@ -357,6 +359,30 @@ def _speed_range():
         vc_state.MIN_RATE, vc_state.MAX_RATE, vc_state.DEFAULT_CONFIG["rate"])
 
 
+def _times(multiple):
+    """A multiple as it is written and said: 1.25×, and 1×."""
+    return "%g×" % multiple
+
+
+def _multiple_range():
+    return "%s to %s" % (_times(vc_state.MIN_SPEED), _times(vc_state.MAX_SPEED))
+
+
+def _speed_line(config):
+    """The speed in one line: the multiple, the words a minute a voice is given, and the normal speed."""
+    return "%s (%d words a minute; normal speed %d)" % (
+        _times(config["speed"]), vc_state.speech_rate(config), config["rate"])
+
+
+def _chosen_multiple(text):
+    """The multiple written in `text` (1.5x, 1.5×, x1.5), held to two decimals, or None when it is none or out of
+    the range there is."""
+    multiple = vc_state.parse_multiple(text)
+    if multiple is None or not vc_state.MIN_SPEED <= multiple <= vc_state.MAX_SPEED:
+        return None
+    return vc_state.held_multiple(multiple)
+
+
 def voice_command(args):
     """`vc voice` lists the voices. `vc voice NAME` uses that voice.
 
@@ -421,19 +447,51 @@ def _no_voice_named(name, problem, typed):
 
 
 def speed_command(args):
-    """`vc speed` says how fast the voice speaks. `vc speed NUMBER` sets it, in words a minute."""
+    """`vc speed` says how fast the voice speaks. `vc speed NUMBER` sets the normal speed, in words a minute.
+
+    `vc speed 1.5x` (1.5× and x1.5 as well) sets a multiple of that normal speed, which `vc faster` and `vc slower`
+    step through. The speed a voice is given is the two together (see state.speech_rate). A reading that is
+    going on is not touched: it goes on as it was, and what is read next takes the new speed, which is how
+    `vc speed NUMBER` has always worked.
+    """
     config = vc_state.load_config()
     if args.number is None:
-        print("The voice speaks %d words a minute. Set it from %d to %d with `%s`; the default is %d."
-              % (config["rate"], vc_state.MIN_RATE, vc_state.MAX_RATE, as_typed("speed NUMBER"),
-                 vc_state.DEFAULT_CONFIG["rate"]))
+        print(_speed_line(config))
+        print("Type `%s` or `%s` to step it, `%s` for a multiple of the normal speed, or `%s` for the normal speed, "
+              "from %d to %d words a minute. The default is %d."
+              % (as_typed("faster"), as_typed("slower"), as_typed("speed 1.5x"), as_typed("speed NUMBER"),
+                 vc_state.MIN_RATE, vc_state.MAX_RATE, vc_state.DEFAULT_CONFIG["rate"]))
+        return 0
+    if vc_state.parse_multiple(args.number) is not None:
+        multiple = _chosen_multiple(args.number)
+        if multiple is None:
+            print("A multiple of the normal speed is from %s." % _multiple_range())
+            return 1
+        config = vc_state.save_config({"speed": multiple})
+        print("The voice now speaks at %s." % _speed_line(config))
         return 0
     value = _parse_speed(args.number)
     if value is None:
-        print("Speed is " + _speed_range())
+        print("Speed is %s A multiple of it is written 1.5x, from %s." % (_speed_range(), _multiple_range()))
         return 1
-    vc_state.save_config({"rate": value})
-    print("The voice now speaks %d words a minute." % value)
+    config = vc_state.save_config({"rate": value})
+    if config["speed"] == 1:
+        print("The voice now speaks %d words a minute." % value)
+    else:
+        print("The normal speed is now %d words a minute; at %s the voice speaks %d."
+              % (value, _times(config["speed"]), vc_state.speech_rate(config)))
+    return 0
+
+
+def step_speed(by):
+    """`vc faster` (1) and `vc slower` (-1): the next step of the multiple, which stops at the end of the steps."""
+    config = vc_state.load_config()
+    step = vc_state.next_speed(config["speed"], by)
+    if step is None:
+        print("That is already the %s: %s." % ("fastest" if by > 0 else "slowest", _speed_line(config)))
+        return 0
+    config = vc_state.save_config({"speed": step})
+    print("The voice now speaks at %s." % _speed_line(config))
     return 0
 
 
@@ -443,6 +501,7 @@ def print_config(profile):
     config = vc_state.load_config()
     print(f"voice={voices.label(config.get('voice'))}")
     print(f"rate={config.get('rate')}")
+    print("speed=%g" % config.get("speed", 1))
     for language, chosen in sorted((config.get("voices") or {}).items()):
         print(f"voice.{language}={chosen}")
     for language, speed in sorted((config.get("rates") or {}).items()):
@@ -515,6 +574,17 @@ def set_config(args, profile):
         if value is None:
             print("rate must be " + _speed_range())
             return 1
+    elif key == "speed":
+        # The multiple of the normal speed, written as `vc speed` takes it; a number alone is a multiple here.
+        if args.value is None:
+            print(f"speed={config[key]}")
+            return 0
+        value = _chosen_multiple(args.value)
+        if value is None and vc_state.parse_multiple(args.value) is None:
+            value = _chosen_multiple(args.value.strip() + "x")  # 1.5 is 1.5x
+        if value is None:
+            print("speed must be a multiple of the normal speed, from %s, written 1.5 or 1.5x." % _multiple_range())
+            return 1
     elif key.startswith("rate."):
         # A speed for one language: `vc config rate.es 140`.
         language = _language_tag(args.key.split(".", 1)[1])
@@ -582,7 +652,7 @@ def set_config(args, profile):
         value = word in ON_WORDS
     else:
         names = ", ".join(sorted(k.replace("_", "-") for k in list(BOOL_SETTINGS) + list(profile.settings)
-                                 + ["voice", OTHERS_VOICE, "rate"]))
+                                 + ["voice", OTHERS_VOICE, "rate", "speed"]))
         print(f"Unknown setting {args.key!r}. Settings: {names}.")
         return 1
     saved = vc_state.save_config({key: value})
@@ -671,7 +741,7 @@ def test_voice(args):
     language, voice_language = prepare.languages_of(source, config)
     text = prepare.prepare(source, language, voice_language, config)
     result = client.enqueue(session, text, "test-%d" % int(time.time()), config.get("voice"),
-                            config.get("rate"), language=voice_language)
+                            vc_state.speech_rate(config), language=voice_language)
     if not result.get("ok"):
         print("Could not start playback: %s" % result.get("error", "unknown error"))
         return 1
@@ -1074,14 +1144,15 @@ def helpers_command(args):
 def turn_off():
     """The master switch, off: nothing is read from now on, and every controller is told. A front end may add to this.
 
-    With a controller listening, it says "Voice off." and turns the switch off itself (the switch
-    must be heard); the switch here is the fallback for when nothing can announce it."""
+    With a controller listening, it says "VC off." and turns the switch off itself (the switch
+    must be heard); the switch here is the fallback for when nothing can announce it. A controller
+    of another version is only ended, so its answer does not count as an announcement."""
     live = list(client.live_sessions())
     announced = False
     for session in live:
         try:
             answer = client.command(session, "off")
-            announced = announced or bool(isinstance(answer, dict) and answer.get("ok"))
+            announced = announced or bool(isinstance(answer, dict) and answer.get("ok") and not answer.get("foreign"))
         except (OSError, ValueError):
             pass
     if not announced:
@@ -1162,6 +1233,8 @@ def build_parser(profile=None):
 
     for name in ("on", "off", "help", "doctor", "mcp", "bridge") + tuple(CONTROLS):
         sub.add_parser(name)
+    for name in ("faster", "slower"):
+        sub.add_parser(name)
 
     config = sub.add_parser("config")
     config.add_argument("key", nargs="?")
@@ -1171,7 +1244,7 @@ def build_parser(profile=None):
     voice_parser.add_argument("name", nargs="*", help="the voice to use; the voices are listed when left out")
 
     speed_parser = sub.add_parser("speed")
-    speed_parser.add_argument("number", nargs="?", help="words a minute")
+    speed_parser.add_argument("number", nargs="?", help="words a minute, or a multiple of that such as 1.5x")
 
     test_parser = sub.add_parser("test")
     test_parser.add_argument("text", nargs="*")
@@ -1284,7 +1357,7 @@ def _control(args, cmd):
         return 1
     if cmd in ("previous", "next"):
         # Bound to a key, this runs once per press; the controller makes a
-        # reading step of two quick presses, so it needs the moment of each.
+        # paragraph step of two quick presses, so it needs the moment of each.
         result = client.command(session, CONTROLS[cmd], at=STARTED)
     else:
         result = client.command(session, CONTROLS[cmd])
@@ -1352,6 +1425,8 @@ def main(argv=None, profile=None):
         return voice_command(args)
     if cmd == "speed":
         return speed_command(args)
+    if cmd in ("faster", "slower"):
+        return step_speed(1 if cmd == "faster" else -1)
     if cmd == "config":
         return set_config(args, profile)
     if cmd == "helpers":

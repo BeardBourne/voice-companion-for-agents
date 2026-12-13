@@ -9,9 +9,9 @@ playlist: a key that moves to one of them plays it, and the ones after it follow
 in order to the end of the list. What played before the key ends and is not
 taken up again, and a replay gives way to anything new.
 
-The previous and next keys move by a sentence when pressed once and by a reply
+The previous and next keys move by a sentence when pressed once and by a paragraph
 when pressed twice quickly. The first press acts at once; a second one within
-DOUBLE_PRESS seconds turns the step into a reply step, counted from where the
+DOUBLE_PRESS seconds turns the step into a paragraph step, counted from where the
 listener was before the first. A cue (see cues.py) is played like a sentence but
 is not one: the keys step over it.
 
@@ -71,12 +71,12 @@ LSREGISTER = (
 MAX_HISTORY = 50
 DEFAULT_VOICE = os.environ.get("VC_VOICE") or "Samantha (English (US))"
 DEFAULT_RATE = int(os.environ.get("VC_RATE") or "204")
-# "Previous" pressed this long into a sentence says it again; pressed sooner,
-# it goes to the one before. The same holds for a reply and its first sentence.
+# Only the explicit `reply_back` step has this rule now, and the keys have none: pressed this long into the
+# first sentence of a reply it reads the reply from its start; pressed sooner, it goes to the reply before.
 RESTART_THRESHOLD = float(os.environ.get("VC_RESTART_THRESHOLD") or "2.0")
-# Two presses closer than this are one gesture: Previous and Next move by a reply. It was
+# Two presses closer than this are one gesture: Previous and Next move by a paragraph. It was
 # 0.45 s, which a normal walking rhythm of taps collided with: walking back a sentence at a
-# time turned every second tap into a reply jump. 0.25 s still takes a deliberate double tap.
+# time turned every second tap into a paragraph jump. 0.25 s still takes a deliberate double tap.
 DOUBLE_PRESS = float(os.environ.get("VC_DOUBLE_PRESS") or "0.25")
 # The pause the renderer writes between two list items, quoted lines or paragraphs (450 ms and
 # up). A sentence begins where such a pause stands, even without a stop before it (see _chunks).
@@ -1710,9 +1710,9 @@ class Controller:
         except (TypeError, ValueError):
             rate = self.rate
         config = state.load_config()
-        # A reading said at the setting takes its language's own speed, if one is set
-        # (`vc config rate.es 140`); a speed a front end gave of its own is kept.
-        if rate == config.get("rate"):
+        # A reading said at the setting (its normal speed times the multiple) takes its language's own
+        # speed, if one is set (`vc config rate.es 140`); a speed a front end gave of its own is kept.
+        if rate == state.speech_rate(config):
             rate = voices.reading_rate(config, payload.get("language")) or rate
         reading = Reading(
             reading_id, text, voice, rate, kind,
@@ -2226,7 +2226,7 @@ class Controller:
         if not text.strip():
             return self.status()
         try:
-            rate = int(config.get("rate") or self.rate)
+            rate = int(state.speech_rate(config) or self.rate)
         except (TypeError, ValueError):
             rate = self.rate
         reading = Reading("standing-%d" % int(time.time() * 1000), text, config.get("voice") or self.voice,
@@ -2316,15 +2316,20 @@ class Controller:
             return self._goto(earlier, earlier.start_of(earlier.paragraph_starts()[-1]))
         return self._goto(reading, 0)
 
-    def paragraph_forward(self):
+    def paragraph_forward(self, origin=None):
         """Two presses of Next: the paragraph after this one, from its start. Return (result, moved by a reply).
+
+        "This one" is where the listener was before the first press, as it is for Previous: that
+        press has already moved on by a sentence, and from the last sentence of a paragraph that
+        sentence begins the next paragraph, which a count from there would skip. `origin` is that
+        place (see press).
 
         A move by a reply is all that a second quick press would do (see press), as it is for the
         sentence step.
         """
         if self.current is not None and self.current.kind in LIVE_ONLY:
             return self.reply_forward(), True
-        reading, chunk, _heard, _active = self._position()
+        reading, chunk, _heard, _active = origin or self._position()
         if reading is None:
             return self.reply_forward(), True
         number = reading.sentence_of(chunk)
@@ -2398,7 +2403,10 @@ class Controller:
         return {"ok": True, "rate": value, "readings": len(seen)}
 
     def reply_back(self, origin=None):
-        """Read this reply from its start; at its start, the reply before it."""
+        """Read this reply from its start; just after its start, the reply before it.
+
+        The keys do not send this (see press): it is for a front end that steps by a reply.
+        """
         reading, chunk, heard, active = origin or self._position()
         if reading is None:
             return {"ok": False, "error": "no history"}
@@ -2456,9 +2464,9 @@ class Controller:
     def press(self, key, at=None):
         """A press of the previous or the next key.
 
-        Once: a sentence. Twice quickly: a reply. The first press acts at
+        Once: a sentence. Twice quickly: a paragraph. The first press acts at
         once, so a single press never waits to find out whether a second one
-        follows; the second one then moves by a reply from where the listener
+        follows; the second one then moves by a paragraph from where the listener
         was before the first. `at` is when the key was pressed, if the sender
         knows better than the moment its message arrived here.
         """
@@ -2479,8 +2487,10 @@ class Controller:
                 return self._moved(self.paragraph_back(first["origin"]))
             if first["reply"]:
                 return self.status()  # the first press already moved by a reply
-            result, reply = self.paragraph_forward()
-            self.gesture = {"key": key, "at": at, "origin": first["origin"], "reply": reply}
+            result, reply = self.paragraph_forward(first["origin"])
+            # A third quick press goes a paragraph further, from where this one landed.
+            self.gesture = {"key": key, "at": at, "origin": first["origin"] if reply else self._position(),
+                            "reply": reply}
             return self._moved(result)
         origin = self._position()
         if key == "previous":
@@ -2533,7 +2543,7 @@ class Controller:
         if not text.strip():
             return False
         try:
-            rate = int(config.get("rate") or self.rate)
+            rate = int(state.speech_rate(config) or self.rate)
         except (TypeError, ValueError):
             rate = self.rate
         answer = self.enqueue({"cmd": "enqueue", "kind": "final", "text": text,

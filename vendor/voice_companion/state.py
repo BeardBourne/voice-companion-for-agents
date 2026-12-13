@@ -35,12 +35,17 @@ KEYS_USED = os.path.join(VC_HOME, "keys-used")
 LOG = os.path.join(VC_HOME, "voice-companion.log")
 MAX_LOG_BYTES = 256 * 1024
 MIN_RATE, MAX_RATE = 90, 400
+# The speed is the normal speed `rate`, in words a minute, times a multiple, `speed`. `vc faster` and `vc slower`
+# step through SPEED_STEPS; `vc speed 1.3x` may set another multiple, from MIN_SPEED to MAX_SPEED.
+SPEED_STEPS = (0.75, 1, 1.25, 1.5, 1.75, 2)
+MIN_SPEED, MAX_SPEED = 0.5, 4
 DEFAULT_CONFIG = {
     "voice": "auto",
     # The voice of the lines of other sessions: their pings, what waits in them, and the replies
     # Play reads after a ping. "auto" is the voice every other line has.
     "others_voice": "auto",
     "rate": 204,
+    "speed": 1,
     "media_keys": True,
     "languages": True,
     "now_playing_title": True,
@@ -55,6 +60,8 @@ PHRASES = "phrases"
 # What separates the phrases of a list typed as one text: the comma, and the commas a Japanese, Chinese or Arabic
 # keyboard or dictation writes (、，､﹐،), so that "はい、うん" is two phrases.
 _COMMAS = re.compile("[,、，､﹐،]")
+# A multiple written as 1.5x, 1.5× or x1.5 (see parse_multiple).
+_MULTIPLE = re.compile(r"^(?:(\d+(?:\.\d+)?|\.\d+)[ \t]*[x\u00d7]|[x\u00d7][ \t]*(\d+(?:\.\d+)?|\.\d+))$", re.IGNORECASE)
 
 
 def is_choice(kind):
@@ -423,6 +430,55 @@ def default_config():
     return _checked({})
 
 
+def parse_multiple(text):
+    """The multiple of the normal speed written in `text`, or None when it is not written as one.
+
+    A multiple is a number with an x before or after it: 1.5x, 1.5×, x1.5 (a capital X will do). Written
+    as a text, a number alone is words a minute (see `vc speed`) and no multiple; a number that is one already,
+    as a settings file may hold it, is a multiple. The range is not checked here: see held_multiple.
+    """
+    if isinstance(text, bool):
+        return None
+    if isinstance(text, (int, float)):
+        return float(text) if text == text and abs(text) != float("inf") else None
+    found = _MULTIPLE.match(text.strip()) if isinstance(text, str) else None
+    return float(found.group(1) or found.group(2)) if found else None
+
+
+def held_multiple(value):
+    """A multiple held to the range there is, and to two decimals; a whole number stays a whole number."""
+    value = round(min(MAX_SPEED, max(MIN_SPEED, value)), 2)
+    return int(value) if value == int(value) else value
+
+
+def next_speed(current, by):
+    """The step of SPEED_STEPS above (`by` 1) or below (-1) the multiple `current`, or None past either end.
+
+    A multiple that is no step, such as 1.3 or 3, goes to the step beside it in that direction.
+    """
+    if by > 0:
+        above = [step for step in SPEED_STEPS if step > current + 1e-9]
+        return above[0] if above else None
+    below = [step for step in SPEED_STEPS if step < current - 1e-9]
+    return below[-1] if below else None
+
+
+def speech_rate(config, rate=None):
+    """The speed a voice is given, in words a minute: the normal speed times the multiple, held to the range.
+
+    `rate` is a normal speed of its own (a language's, see voices.reading_rate); the setting's `rate` is
+    the normal speed when it is left out. Every place that gives a voice the speed of the setting goes
+    through here, so that `vc speed 1.5x`, `vc faster` and `vc slower` reach them all.
+    """
+    normal = config.get("rate") if rate is None else rate
+    try:
+        multiple = parse_multiple(config.get("speed", 1))
+        wanted = float(normal) * (1 if multiple is None else multiple)
+        return min(MAX_RATE, max(MIN_RATE, int(round(wanted))))
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_CONFIG["rate"]
+
+
 def _checked(data):
     result = dict(DEFAULT_CONFIG)
     for key in BOOL_KEYS:
@@ -432,6 +488,9 @@ def _checked(data):
         result["rate"] = min(MAX_RATE, max(MIN_RATE, rate))
     except (TypeError, ValueError, OverflowError):  # 1e999 is a number to JSON
         result["rate"] = DEFAULT_CONFIG["rate"]
+    # The multiple of that speed: a number, or written as one (1.5x); one that is not reads as 1.
+    multiple = parse_multiple(data.get("speed"))
+    result["speed"] = DEFAULT_CONFIG["speed"] if multiple is None else held_multiple(multiple)
     for key in ("voice", "others_voice"):
         voice = data.get(key)
         if isinstance(voice, str) and voice.strip():

@@ -77,7 +77,7 @@ def read_aloud(source, now=False, kind="final"):
         stop()  # first: what was going on in a session of our own no longer keeps the text there
     session = target_session()
     reading_id = "say-" + hashlib.sha1(("%s|%f" % (text, time.time())).encode("utf-8")).hexdigest()[:12]
-    result = client.enqueue(session, text, reading_id, config.get("voice"), config.get("rate"),
+    result = client.enqueue(session, text, reading_id, config.get("voice"), state.speech_rate(config),
                             kind=kind, language=voice_language, segments=segments if labelled else None)
     # A controller that is alive but slow to answer has the text and will read it. One that
     # answered no (switched off a moment ago, say) did not take it.

@@ -1017,7 +1017,9 @@ def _strip_markdown(text):
     text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+(.*)$", lambda m: "\n\n%s%s\n\n" % (_HEADING_MARK, m.group(1).strip()), text)
     text = _BOLD_LINE_RE.sub(_bold_line, text)
     # List markers go at any depth: a nested item is indented further. A number is said.
-    text = re.sub(r"(?m)^[ \t]*[-*+]\s+(.*)$", "\n\n%s\\1\n\n" % _ITEM_MARK, text)
+    # The glyphs chat apps draw a bullet with are list markers too: "•", "◦", "‣" and "·"
+    # (Slack writes "• " and the voice would otherwise name the mark).
+    text = re.sub(r"(?m)^[ \t]*(?:[-*+\u2022\u25e6\u2023\u00b7]\s+)+(.*)$", "\n\n%s\\1\n\n" % _ITEM_MARK, text)
     text = re.sub(r"(?m)^[ \t]*(\d+)[.)]\s+(.*)$", "\n\n%s\\1. \\2\n\n" % _ITEM_MARK, text)
     text = _BOLD_LABEL_RE.sub(r"\1\3, [[slnc %d]] " % PAUSE_LABEL, text)
     text = re.sub(r"(?m)^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$", " ", text)

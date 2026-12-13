@@ -5,7 +5,9 @@ The real controller is tested in the engine. Here the question is what this plug
 it: which command, which text, which segments. The stand-in answers the way a controller of
 this engine's protocol does and plays nothing, so no test of it makes a sound either. It
 keeps the final replies it took as its list, which `history` answers with, as a controller
-does: a hook looks up there the spoken version the speak tool added.
+does: a hook looks up there the spoken version the speak tool added. A controller also
+flips the master switch itself when it is told `off` or `on` (the command line only does
+it when no controller answers), so the stand-in does the same to the `disabled` file.
 """
 import json
 import os
@@ -70,6 +72,9 @@ while True:
         answer = {"ok": True, "history": listed, "cursor": len(listed) - 1}
     elif command == "heartbeat":
         answer = {"ok": True, "armed": bool(payload.get("on"))}
+    elif command in ("off", "on"):
+        state.set_disabled(command == "off")  # the controller's own switch, without the line it says
+        answer = {"ok": True}
     else:
         answer = {"ok": True}
     conn.sendall((json.dumps(answer) + "\n").encode("utf-8"))

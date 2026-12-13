@@ -14,7 +14,7 @@ ENGINE = os.path.join(ROOT, "vendor")
 CLI = os.path.join(ROOT, "vc_agents", "cli.py")
 SESSION_HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "session_hook.py")
 START_HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "start_hook.py")
-sys.path[:0] = [ROOT, ENGINE]
+sys.path[:0] = [ROOT, ENGINE, os.path.dirname(os.path.abspath(__file__))]
 import test_hook as base  # noqa: E402
 from voice_companion import cli as engine  # noqa: E402
 from vc_agents import cli as agent_cli  # noqa: E402

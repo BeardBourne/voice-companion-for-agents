@@ -265,8 +265,8 @@ words it does not take, gets one line that points to `/vc help`.
 | `/vc brief` | Turn Brief on or off: the agent's short spoken version of each final reply |
 | `/vc confirm` | Turn Confirm on or off |
 | `/vc on`, `/vc off` | The master switch. The first `/vc off` suggests Ping |
-| `/vc here` | The voice moves to this session and stays there, whatever you do elsewhere, with no turn of the agent |
-| `/vc free` | The voice follows you again: a message or an answer in a session brings it there |
+| `/vc stay` | The voice moves to this session and stays there, whatever you do elsewhere, with no turn of the agent |
+| `/vc follow` | The voice follows you again: a message or an answer in a session brings it there |
 | `/vc play`, `/vc pause`, `/vc stop` | Control the current reading; `stop` ends it and drops what waits, as a double press of the play/pause key does. While the voice is off, these and the two below say so |
 | `/vc previous`, `/vc next` | What the keys below do, for a key of your own |
 | `/vc voice [NAME]` | Use a voice; without a name, the voice each language gets |
@@ -327,9 +327,10 @@ One session has the voice: the session you last acted in. Your message moves it
 there at once and silently, and the media keys follow; so does an answer you give
 there to what waited for you (a permission, a question, a plan). Claude Code tells
 a plugin nothing of which session is in front, so what you do there is the sign.
-`/vc here` moves the voice to its session and holds it there: messages and answers
-elsewhere no longer move it, until `/vc here` in another session moves the hold
-there or `/vc free`, typed anywhere, lets the voice follow you again. A hold ends
+`/vc stay` moves the voice to its session and holds it there: messages and answers
+elsewhere no longer move it, until `/vc stay` in another session moves the hold
+there or `/vc follow`, typed anywhere, lets the voice follow you again. (`/vc here`
+and `/vc free` are the old names of these two and still work.) A hold ends
 by itself when its session ends. Messages that
 Claude Code or another agent sends, such as the notice of a finished background
 task, prompts that come back by themselves (a `/loop`, a timer or a scheduled task
@@ -556,7 +557,7 @@ hooks are running in the session you are in, and which copy of the engine answer
 the shared `vc` command.
 
 - **A session is not read aloud.** `/vc` says why: another session has the voice,
-  the one you last acted in, so this one only pings (`/vc here` brings it); the master switch is
+  the one you last acted in, so this one only pings (`/vc stay` brings it); the master switch is
   off (`/vc on`); or hooks are not running here, as in a session that was open when
   the plugin was installed (type `/reload-plugins` or start a new session).
 - **Nothing is read, and `/vc` says speech is held.** A program is using the

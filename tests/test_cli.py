@@ -290,6 +290,19 @@ class CliTest(unittest.TestCase):
         for gone in ("read", "ping", "sessions", "move", "history", "replay", "status", "resume", "interrupt", "voices"):
             self.assertNotIn("vc " + gone, out)
 
+    def test_here_and_free_are_the_old_names_of_stay_and_follow(self):
+        # They still work, and the help no longer lists them: the engine counts them among what it leaves out.
+        self.assertLessEqual({"here", "free"}, set(engine.command_names(PROFILE, hidden=True)))
+        self.assertLessEqual({"stay", "follow"}, set(engine.command_names(PROFILE)))
+        out = self.vc("help").stdout
+        self.assertIn("vc stay                      the voice moves to this session and stays, whatever you do elsewhere", out)
+        self.assertIn("vc follow                    the voice follows you again, to where you send a message or answer", out)
+        for old in ("here", "free"):
+            self.assertNotIn("vc " + old, out)
+        self.assertEqual(self.vc("here").stdout, self.vc("stay").stdout)  # nothing to hold without a session
+        self.assertEqual(self.vc("free").stdout, self.vc("follow").stdout)
+        self.assertEqual(self.vc("follow").stdout.strip(), "The voice was not held: it follows you.")
+
     def test_the_commands_that_are_gone_are_no_commands_even_here(self):
         for word in ("read", "ping", "status", "sessions", "move", "history", "replay", "back", "forward", "resume",
                      "interrupt", "voices", "toggle"):
@@ -355,7 +368,7 @@ class CliTest(unittest.TestCase):
     def test_status_tells_a_session_without_the_voice_that_it_pings(self):
         self.seed("ownership.is_owner('s-one', '/work/alpha')\nownership.touch('s-two', '/work/beta')\n")
         out = self.vc("--session", "s-two").stdout
-        self.assertIn("This session pings: another session has the voice, the one you last acted in. Type vc here to bring "
+        self.assertIn("This session pings: another session has the voice, the one you last acted in. Type vc stay to bring "
                       "it.", out)
 
     def test_status_says_when_hooks_are_not_running_here(self):

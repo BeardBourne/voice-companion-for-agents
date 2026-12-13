@@ -609,7 +609,7 @@ class RelistTest(HookCase):
 
 
 class ComeHereTest(HookCase):
-    """The voice goes where the user acts: an answer to what waited in a session, and `/vc here`."""
+    """The voice goes where the user acts: an answer to what waited in a session, and `/vc stay`."""
 
     def test_an_answered_permission_brings_the_voice_to_that_session(self):
         self.hook(PROMPT_HOOK, {"hook_event_name": "PermissionRequest", "session_id": "two", "cwd": "/work/beta",
@@ -633,8 +633,8 @@ class ComeHereTest(HookCase):
         self.hook(START_HOOK, {"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": "Go on.",
                                "cwd": cwd})
 
-    def test_vc_here_holds_the_voice_until_vc_free(self):
-        self.assertIn("stays in this session", self.typed("two", "/vc here"))
+    def test_vc_stay_holds_the_voice_until_vc_follow(self):
+        self.assertIn("stays in this session", self.typed("two", "/vc stay"))
         self.assertEqual(self.owner_now(), "two")
         # Neither a message nor an answer elsewhere takes it now.
         self.message("three")
@@ -643,9 +643,17 @@ class ComeHereTest(HookCase):
         self.hook(STEP_HOOK, {"hook_event_name": "PostToolUse", "session_id": "three", "cwd": "/work/gamma",
                               "tool_name": "Bash", "tool_input": {"command": "make test"}})
         self.assertEqual(self.owner_now(), "two")
-        # `here` in another session moves the hold there; `free` ends it, in any session.
-        self.typed("one", "/vc here", cwd="/work/alpha")
+        # `stay` in another session moves the hold there; `follow` ends it, in any session.
+        self.typed("one", "/vc stay", cwd="/work/alpha")
         self.assertEqual(self.owner_now(), "one")
+        self.assertIn("follows you again", self.typed("three", "/vc follow", cwd="/work/gamma"))
+        self.message("three")
+        self.assertEqual(self.owner_now(), "three")
+
+    def test_the_old_names_here_and_free_still_work(self):
+        self.assertIn("stays in this session", self.typed("two", "/vc here"))
+        self.assertEqual(self.owner_now(), "two")
+        self.assertIn("Type /vc follow to let it follow you again", self.typed("two", "/vc here"))
         self.assertIn("follows you again", self.typed("three", "/vc free", cwd="/work/gamma"))
         self.message("three")
         self.assertEqual(self.owner_now(), "three")

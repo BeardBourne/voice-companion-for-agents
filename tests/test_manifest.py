@@ -269,7 +269,7 @@ class ManifestTest(unittest.TestCase):
         for command in listed:
             self.assertIn(command, re.findall(r"[a-z]+", hint), command)
         # The ladder and the switches reach the help through the plugin's commands, and the skill lists them all.
-        for command in ("more", "less", "brief", "confirm", "here", "free", "on", "off", "play", "pause", "stop",
+        for command in ("more", "less", "brief", "confirm", "stay", "follow", "on", "off", "play", "pause", "stop",
                         "previous", "next", "voice", "speed", "say", "test", "setup", "doctor", "help"):
             self.assertIn(command, hint, command)
         # What is gone is named nowhere as a command.

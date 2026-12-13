@@ -83,10 +83,10 @@ def slow(typed):
 
 
 def _commands():
-    """The commands `vc help` lists."""
+    """The commands `vc help` lists, and the old names that still work."""
     from voice_companion import cli as engine
     from vc_agents import cli
-    return engine.command_names(cli.PROFILE)
+    return engine.command_names(cli.PROFILE) + list(cli.ALIASES)
 
 
 def words(prompt):

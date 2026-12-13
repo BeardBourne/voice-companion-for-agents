@@ -77,7 +77,7 @@ which `.claude-plugin/plugin.json` declares as the plugin's tool server.
   `vc confirm off` does, through the engine's `Profile.changed`. It works on any
   rung.
 - `cli.py` is the `vc` command: the engine's, with `more` and `less`, `brief`,
-  `confirm`, `here` and `free`, and the notes about what is read and about hooks
+  `confirm`, `stay` and `follow`, and the notes about what is read and about hooks
   in the state that `vc` shows, and the sessions in `vc doctor`.
 
 None of it adds anything to the conversation with Brief off: the agent is told

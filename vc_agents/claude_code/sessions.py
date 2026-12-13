@@ -2,7 +2,7 @@
 """The session rule in Claude Code: the voice follows the user, and every other session pings.
 
 One session owns the voice: the one the user last acted in ():
-a message, an answer to what waited for them, or `vc here` (see come_here). The user's own
+a message, an answer to what waited for them, or `vc stay` (see come_here). The user's own
 message moves the voice there at once and silently: the
 session is marked current, so the media keys follow, and what the session it left was
 reading stops. Messages that Claude Code or another agent sends (task notices, scripted
@@ -88,7 +88,7 @@ MAX_LANGUAGES = 50
 TIMER_FOR = 30 * 24 * 3600.0
 # How many of a session's latest replies the keys go through once the voice comes to it (see relist).
 REPLAY_REPLIES = 10
-# The session `vc here` pinned the voice to (see pinned).
+# The session `vc stay` pinned the voice to (see pinned).
 PINNED = os.path.join(vc_state.VC_HOME, "pinned.json")
 START_FOR = 8 * 24 * 3600.0
 WAKE_EARLY = 120.0
@@ -744,8 +744,8 @@ def come_here(session_id, transcript_path, config, pin=False):
 
     The user's own message moves it, and so does an answer to what waited for them here (a
     permission, a question, a plan): Claude Code tells a plugin nothing of which session is in
-    front, so what the user does is the sign. While `vc here` holds the voice in another session
-    (see pinned), nothing moves it but `vc here` itself, `pin`. Return True when the voice moved.
+    front, so what the user does is the sign. While `vc stay` holds the voice in another session
+    (see pinned), nothing moves it but `vc stay` itself, `pin`. Return True when the voice moved.
     """
     key = vc_state.session_key(session_id)
     held = pinned()
@@ -761,7 +761,7 @@ def come_here(session_id, transcript_path, config, pin=False):
 
 
 def pinned():
-    """The session `vc here` pinned the voice to, or None. `vc free` ends the pin.
+    """The session `vc stay` pinned the voice to, or None. `vc follow` ends the pin.
 
     A pin holds only while its session has the voice: one that ended, or a window cleared with
     /clear, which goes on as a new session, leaves nothing that would keep the voice from the user.
@@ -771,7 +771,7 @@ def pinned():
 
 
 def unpin():
-    """End the pin of `vc here`. Return True when there was one."""
+    """End the pin of `vc stay`. Return True when there was one."""
     held = pinned()
     try:
         os.unlink(PINNED)

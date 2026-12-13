@@ -513,7 +513,7 @@ class CommandTest(unittest.TestCase):
                 result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": line}, tmp))
                 self.assertEqual(result["decision"], "block", line)
                 self.assertTrue(result["reason"].startswith(briefed), line)
-            for line in ("vc free", "VC Free.", "vc free?"):
+            for line in ("vc follow", "VC Follow.", "vc follow?", "vc free", "VC Free.", "vc free?"):
                 result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": line}, tmp))
                 self.assertEqual((result["decision"], result["reason"]),
                                  ("block", "The voice was not held: it follows you."), line)

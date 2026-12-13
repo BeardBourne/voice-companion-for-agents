@@ -214,9 +214,9 @@ from before the Mac started is left out.
 ## Sessions: the voice follows you
 
 The voice follows the session you last acted in: where you sent a message or
-answered what waited for you (a permission, a question, a plan). `/vc here` holds
-it in its session, whatever you do elsewhere, until `/vc here` in another session
-or `/vc free`. Your message moves it there at once and silently: the media keys act on that session from then on, and
+answered what waited for you (a permission, a question, a plan). `/vc stay` holds
+it in its session, whatever you do elsewhere, until `/vc stay` in another session
+or `/vc follow`. Your message moves it there at once and silently: the media keys act on that session from then on, and
 what the session you left was reading stops. Messages that Claude Code or
 another agent sends, such as the notice of a finished background task, the
 hand-back of another session or a helper, or a timer Claude set, and scripted

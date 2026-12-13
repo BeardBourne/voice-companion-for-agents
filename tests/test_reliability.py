@@ -407,7 +407,7 @@ class HookBehaviourTest(unittest.TestCase):
         request(self.dir, "first", {"cmd": "resume"})
         base.wait_for(self.log, "More of it.")
 
-        # `move` is no command: the voice follows the user, or `here` pins it (test_pings.PinTest).
+        # `move` is no command: the voice follows the user, or `stay` pins it (test_pings.PinTest).
         for command in ("move",):
             refused = subprocess.run([sys.executable, CLI, command, "--session", "second"],
                                      capture_output=True, text=True, env=env_for(self.dir), timeout=10)

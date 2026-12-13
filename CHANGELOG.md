@@ -30,6 +30,13 @@ English words less clearly, and agent replies are full of them.
 
 ## Unreleased
 
+### `vc stay` and `vc follow`
+
+`vc here` (the voice moves to this session and stays) and `vc free` (the voice follows the user again) are
+named `vc stay` and `vc follow`, in the help, the messages and hints that name them, the README, the skill
+and the docs. The old words keep working, typed or dictated, and are no longer listed in `vc help`. The
+skill's hint names `vc keys`, which the engine copy lists now.
+
 ### Faster and slower reach the agent's replies
 
 The hooks gave every voice the plain setting `rate`, so `vc speed 1.5x`, `vc faster` and `vc slower` changed

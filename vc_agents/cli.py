@@ -9,8 +9,9 @@ is off; `vc brief`, which turns the agent's spoken version on and off; `vc confi
 which turns the dictation check on and off (see confirm.py); `vc off`, which
 suggests Ping once; and the notes in the state that `vc` shows, and in
 `vc doctor`, about what is read, the hooks and the sessions. The voice follows
-the session the user last acted in, and `here` moves it to this one. Inside a
-session the commands are written as the user types them there, `/vc ...`.
+the session the user last acted in; `stay` holds it in this one and `follow` lets it follow
+the user again (`here` and `free` are the old names, and still work). Inside a session the
+commands are written as the user types them there, `/vc ...`.
 """
 import os
 import sys
@@ -41,6 +42,10 @@ PROMPT_HOOK_QUIET = (
 )
 # How the user types a command inside a Claude Code session; in a terminal it is the engine's `vc`.
 SLASH = "/vc"
+# The old names of `stay` and `follow` still work. They are no longer in `vc help`: the engine counts them among the
+# commands it leaves out of the help.
+ALIASES = {"here": "stay", "free": "follow"}
+engine.HIDDEN = tuple(engine.HIDDEN) + tuple(name for name in ALIASES if name not in engine.HIDDEN)
 
 
 def _help_lines():
@@ -52,8 +57,8 @@ def _help_lines():
         engine.command_line("more | less", "how much you hear: ping, the final reply, the updates, the steps"),
         engine.command_line("brief [on | off]", "the agent gives a short spoken version of each final reply"),
         engine.command_line("confirm [on | off]", "the agent restates each new message and waits for your answer"),
-        engine.command_line("here", "the voice moves to this session and stays, whatever you do elsewhere"),
-        engine.command_line("free", "the voice follows you again, to where you send a message or answer"),
+        engine.command_line("stay", "the voice moves to this session and stays, whatever you do elsewhere"),
+        engine.command_line("follow", "the voice follows you again, to where you send a message or answer"),
         engine.command_line("attended [on | off]", "read a background session that Claude Code calls unattended"),
     )
 
@@ -99,7 +104,7 @@ ENDS = {
 def _typed(line):
     """A line with each command in braces written as it is typed here: `/vc less` in a session, `vc less` in a
     terminal."""
-    return line.format(**{name: engine.as_typed(name) for name in ("off", "more", "less", "brief", "here", "free")})
+    return line.format(**{name: engine.as_typed(name) for name in ("off", "more", "less", "brief", "stay", "follow")})
 
 
 def _hooks_quiet(args=None):
@@ -171,21 +176,21 @@ def _session_lines():
 
 # --- the voice -------------------------------------------------------------------
 
-def here(args):
-    """`vc here`: the voice moves to the session this is typed in and stays there, until `vc free` or another `here`."""
+def stay(args):
+    """`vc stay`: the voice moves to the session this is typed in and stays there, until `vc follow` or another `stay`."""
     session = getattr(args, "session", None)
     if not session:
         print("Type it in the session that should have the voice.")
         return 1
     from vc_agents.claude_code import sessions
     sessions.come_here(session, None, settings.load(), pin=True)
-    print(_typed("The voice stays in this session now, whatever you do elsewhere. Type {free} to let it follow "
+    print(_typed("The voice stays in this session now, whatever you do elsewhere. Type {follow} to let it follow "
                  "you again."))
     return 0
 
 
-def free(_args):
-    """`vc free`: the pin of `vc here` ends, and the voice follows the user again."""
+def follow(_args):
+    """`vc follow`: the hold of `vc stay` ends, and the voice follows the user again."""
     from vc_agents.claude_code import sessions
     if sessions.unpin():
         print("The voice follows you again: a message or an answer in a session brings it there.")
@@ -291,15 +296,15 @@ def _switches(config):
 
 class AgentProfile(engine.Profile):
     settings = settings.SETTINGS
-    commands = dict(more=more, less=less, brief=brief_command, confirm=confirm.command, off=off, here=here, free=free,
-                    attended=attended_command)
+    commands = dict(more=more, less=less, brief=brief_command, confirm=confirm.command, off=off, stay=stay,
+                    follow=follow, here=stay, free=follow, attended=attended_command)
 
     @property
     def help_lines(self):
         return _help_lines()
 
     def add_parsers(self, sub):
-        for name in ("more", "less", "here", "free"):
+        for name in ("more", "less", "stay", "follow") + tuple(ALIASES):
             sub.add_parser(name)
         for name in ("brief", "confirm", "attended"):
             sub.add_parser(name).add_argument("state", nargs="?", choices=("on", "off"), default=None)
@@ -326,10 +331,10 @@ class AgentProfile(engine.Profile):
                 notes.append(PROMPT_HOOK_QUIET)
             if asked and owner and vc_state.session_key(asked) != owner:
                 notes.append(_typed("This session pings: another session has the voice, the one you last acted in. "
-                                    "Type {here} to bring it."))
+                                    "Type {stay} to bring it."))
         from vc_agents.claude_code import sessions
         if sessions.pinned():
-            notes.append(_typed("The voice stays where {here} put it. Type {free} to let it follow you again."))
+            notes.append(_typed("The voice stays where {stay} put it. Type {follow} to let it follow you again."))
         if asked and modes.briefs(config):
             from vc_agents.claude_code import brief
             if brief.cannot_brief(asked):

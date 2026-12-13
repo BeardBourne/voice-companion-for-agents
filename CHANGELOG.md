@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.0
+
+The second release, 2026-12-14. Claude Code keeps the copy of a plugin it has for as long as the
+version is the same, so nothing below reached a Mac that had 0.1.0 until this number changed. To
+update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### `/vc hear` takes its four words in any case, and says them when it refuses
+
+`/vc hear Pings` works. A word it does not take, such as `final` or `steps` (the names the setting
+`ladder` has), is answered with the four it takes: pings, replies, updates or everything.
+
+### The README and the skill say what a pin of the keys is, and the speed is in the table of settings
+
+The keys act on the reading that sounds or is paused, whichever session it is in. `/vc keys --session`
+pins them to a session for whenever nothing else is read or paused, until that session has been quiet
+for an hour. The table of settings has `speed`, the multiple that `/vc faster` and `/vc slower` move,
+beside `rate`, the normal speed.
+
+### The tests stop what they start
+
+A full run of the tests left controllers behind, one for each session a test had started through a
+hook or the command. Each test now stops them, and the stand-in for a controller leaves when its
+test is gone.
+
 ### The skill and the README list `/vc setup reader`
 
 `/vc setup reader` is in the skill's argument hint and its list of setup commands and in the README's
@@ -44,8 +69,6 @@ with both a letter and a figure as an address is read: left out, "this".
 The engine pinned at 652a8da puts the basic Kyoko ahead of the Siri and
 Enhanced voices for Japanese, chosen by the owner's ear: by ear they say
 English words less clearly, and agent replies are full of them.
-
-## Unreleased
 
 ### The skill and the README say what the keys do now
 

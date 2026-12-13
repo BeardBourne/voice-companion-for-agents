@@ -2320,6 +2320,9 @@ def _anchored(text, language, voice_language):
     if not text:
         return ""
     text = _guard_source(str(text))
+    # An embedded object's placeholder (U+FFFC) and a zero-width space are never said: no voice
+    # knows a word for them, and some say a noise. Slack puts one before each list item it draws.
+    text = text.replace("\uFFFC", " ").replace("\u200B", "")
     if not languages.is_english(language):
         return _guard_spoken(_clause_marks(_render_other(text, language), languages.pack(language)["stop"]))
     named = languages.is_english((voice_language or language).replace("_", "-"))

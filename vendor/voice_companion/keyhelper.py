@@ -3,7 +3,9 @@
 
 On a Mac it is the Now Playing app (media.py, run behind `vc media`), on Linux the MPRIS player
 (media_linux.py). One helper serves the whole machine: it follows the session the keys act on
-(sounding.key_session) and sends the controller of that session Play, Previous, Next and Stop.
+(sounding.key_session) and sends the controller of that session Play, Previous, Next and Stop. Where no
+controller runs for that session, it hands Play to the reader front ends (readers.hand_over), so that the
+first press after a login is not lost; the other keys have nothing to act on.
 
 It is started from two places, and both go through `KeyHelper`, so that it is started in one way:
 

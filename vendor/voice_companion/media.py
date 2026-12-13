@@ -16,6 +16,11 @@ Play/Pause; a single Play/Pause pauses or resumes. The previous and next keys
 are passed on with the moment they were pressed: the playback controller makes
 a sentence step of one press and a paragraph step of two quick ones.
 
+A key goes to the controller of the session the keys act on. When none runs (after a login, a
+restart, or a controller's idle exit), Play is handed to the reader front ends instead
+(readers.hand_over): the first press then reads the user's selection, and the controller that
+reading starts hears the keys after it. The other keys have nothing to act on and do nothing.
+
 The helper also registers the keyboard shortcuts that do not depend on the Now Playing
 arbitration (hotkeys.py): ⌃⌥R does exactly what Play does, and ⌃⌥V turns the whole engine
 on or off. After music or a video played, macOS gives it the media key; these still come here.
@@ -31,6 +36,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from voice_companion import client  # noqa: E402
 from voice_companion import hotkeys  # noqa: E402
+from voice_companion import readers  # noqa: E402
 from voice_companion import sounding  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
 
@@ -137,14 +143,25 @@ class MediaHelper:
         self._refresh_session()
         _log("COMMAND " + command + " session=" + (self.session or "none"))
         if not self.session:
+            self._unheard(command)
             return MediaPlayer.MPRemoteCommandHandlerStatusSuccess
         try:
             answer = client.command(self.session, command, **extra)
             if isinstance(answer, dict) and answer.get("error") == "version":
                 _log("REFUSED " + command + ": that controller is another version of Voice Companion")
+        except (FileNotFoundError, ConnectionRefusedError):
+            self._unheard(command)  # no controller runs for the session
         except Exception:
             pass
         return MediaPlayer.MPRemoteCommandHandlerStatusSuccess
+
+    def _unheard(self, command):
+        """A key that no controller was there to hear: Play goes to a reader front end, the rest does nothing."""
+        try:
+            if readers.hand_over(command, self.session):
+                _log("HANDED " + command + " to a reader front end")
+        except Exception:
+            pass
 
     def _play(self, _event):
         return self._send("resume")

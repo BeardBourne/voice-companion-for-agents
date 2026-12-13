@@ -9,6 +9,8 @@ instance even though several controllers may ask for it.
 The shared helper (started without `--session`) stays, as the macOS one does: the keys must be
 caught before anything has been read, and a reader front end starts the helper at its hello
 (keyhelper.py), when no controller runs. It follows the current session whenever one answers.
+When no controller runs for that session, Play is handed to the reader front ends (readers.hand_over):
+the first press after a login reads the user's selection. The other keys have nothing to act on.
 
 The helper claims `org.mpris.MediaPlayer2.voicecompanion`, which is what the
 desktop's media keys and its Now Playing menu talk to. The commands map to the
@@ -29,6 +31,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from voice_companion import client  # noqa: E402
+from voice_companion import readers  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
 
 try:
@@ -128,11 +131,22 @@ class Helper:
         self.refresh_session()
         _log("COMMAND " + command + " session=" + (self.session or "none"))
         if not self.session:
+            self.unheard(command)
             return
         try:
             answer = client.command(self.session, command, **extra)
             if isinstance(answer, dict) and answer.get("error") == "version":
                 _log("REFUSED " + command + ": that controller is another version")
+        except (FileNotFoundError, ConnectionRefusedError):
+            self.unheard(command)  # no controller runs for the session
+        except Exception:
+            pass
+
+    def unheard(self, command):
+        """A key that no controller was there to hear: Play goes to a reader front end, the rest does nothing."""
+        try:
+            if readers.hand_over(command, self.session):
+                _log("HANDED " + command + " to a reader front end")
         except Exception:
             pass
 

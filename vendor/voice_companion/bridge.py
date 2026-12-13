@@ -49,7 +49,9 @@ A later hello changes the keys; one without `keys` answers none. readers.py tell
 The key helper, the program that catches the media keys and Control-Option-R, is started with the
 first reading, so after a login the keys did nothing until something had been read. A hello that names
 `keys` starts it too (keyhelper.py), as a reading would, with no sound and no controller; one that names
-the same keys again does not ask again.
+the same keys again does not ask again. With no controller running, the helper hands the Play it catches
+to the front end itself, so that the first press after a login is not lost: the front end reads the
+selection with a `read`, which starts the controller, or answers `pass`, and nothing more happens.
 
 `title` in a `read` says what is being read, in the front end's words: the name of the app the text
 is in, say. It is kept with the reading, and with what is appended to it, for the state; with null

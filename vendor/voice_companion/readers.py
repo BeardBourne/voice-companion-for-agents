@@ -13,6 +13,11 @@ else. The bridge writes `{"event":"play"}`. Its front end reads the selection wi
 nothing selected, hands the key back with `pass`: the bridge tells the controller `passed`, and Play
 does what it does without a reader, which is to read the reply the last ping announced.
 
+The key helper hands Play over in the same way when no controller runs for the session the keys act
+on: after a login, after a restart, or after a controller left for being idle (see `hand_over`). A
+front end that reads its selection then starts a controller with its `read`. One that passes has no
+controller to tell, so the press does nothing more. No controller is started to hear a key.
+
 What is sent is the name of the key and the session whose controller was told it: never any text.
 A bridge that ends removes its entry and its socket. The entry of one that was killed is removed by
 the first controller that finds its process gone, or its socket deaf.
@@ -163,3 +168,16 @@ def ask(key, session):
         finally:
             sock.close()
     return False
+
+
+PLAY_COMMANDS = ("resume", "toggle")  # what a controller is told for Play (Controller._dispatch)
+
+
+def hand_over(command, session):
+    """The key helper caught `command`, and no controller answers for `session`. True when a front end took it.
+
+    Only Play has something to do then: `resume` is the Play key, `toggle` the Play/pause key and Control-Option-R.
+    It goes to the newest bridge that answers it, as a controller sends it with nothing to play
+    (Controller._play_idle). Nothing is started and nothing waits for the answer. Not with the voice off.
+    """
+    return command in PLAY_COMMANDS and not state.is_disabled() and ask("play", session)

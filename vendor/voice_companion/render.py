@@ -1884,10 +1884,11 @@ def _render_other(text, language):
         # writes none between its characters.
         text = re.sub(r"(?<=[%s])[ \t]+(?=[%s])" % (_CJK, _CJK), "", text)
     if base == "ja":
-        # A place after the placeholder is "here": これ内の / これの中の are ここの / この中の.
-        text = re.sub(r"(?:これ|これら)(?:[ \t]*(?:\[\[slnc \d+\]\]))*[ \t]*(?:内|中)(?=[のにでがは])",
+        # A place after the placeholder is "here": こちら内の / こちらの中の are ここの / この中の.
+        # (これ and これら were the placeholder before; a theme may still say them.)
+        text = re.sub(r"(?:こちら|これら|これ)(?:[ \t]*(?:\[\[slnc \d+\]\]))*[ \t]*(?:内|中)(?=[のにでがは])",
                       "ここ", text)
-        text = re.sub(r"(?:これ|これら)(?:[ \t]*(?:\[\[slnc \d+\]\]))*[ \t]*の"
+        text = re.sub(r"(?:こちら|これら|これ)(?:[ \t]*(?:\[\[slnc \d+\]\]))*[ \t]*の"
                       r"(?:[ \t]*(?:\[\[slnc \d+\]\]))*[ \t]*(?=中)", "この", text)
     text = _repair_seams(text)
     text = add_pauses(text, stop=pack["stop"], ends=languages.narrow_ends(language))

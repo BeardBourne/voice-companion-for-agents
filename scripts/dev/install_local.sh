@@ -39,7 +39,12 @@ stop_helpers() {
     recorded=$(cat "$VC_DIR/plugin-root" 2>/dev/null || true)
     for folder in "$LIVE" "$recorded"; do
         [ -n "$folder" ] && [ -d "$folder/vendor" ] || continue
-        sh "$LIVE/vendor/bin/vc" helpers "${1:-retire}" --root "$folder/vendor" >/dev/null 2>&1 || true
+        # Controllers record the engine copy they run, which is the vendor folder. The key helper
+        # records the plugin's own folder, where the shared `vc` command started it. Both are asked:
+        # with the vendor folder alone the key helper was never restarted and kept its old code.
+        for root in "$folder/vendor" "$folder"; do
+            sh "$LIVE/vendor/bin/vc" helpers "${1:-retire}" --root "$root" >/dev/null 2>&1 || true
+        done
     done
 }
 

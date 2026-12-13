@@ -76,7 +76,7 @@ which `.claude-plugin/plugin.json` declares as the plugin's tool server.
   session ends. `vc config confirm off` drops what waits, as
   `vc confirm off` does, through the engine's `Profile.changed`. It works on any
   rung.
-- `cli.py` is the `vc` command: the engine's, with `more` and `less`, `brief`,
+- `cli.py` is the `vc` command: the engine's, with `more`, `less` and `hear`, `brief`,
   `confirm`, `stay` and `follow`, and the notes about what is read and about hooks
   in the state that `vc` shows, and the sessions in `vc doctor`.
 

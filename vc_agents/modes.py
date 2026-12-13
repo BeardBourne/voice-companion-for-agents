@@ -6,7 +6,8 @@ screen: the first paragraph when a turn ends ("Voice companion engine replied: .
 line when something waits for you, and Play reads the whole reply. Above it come the final
 reply alone; the final reply and the updates the agent writes between tool calls; and all
 that with the steps it takes, which is true verbose (see steps.py). `/vc more` and `/vc less`
-move one rung, and each rung is one line of RUNGS: its name and what is read there.
+move one rung, `/vc hear` sets one by its name (HEAR: pings, replies, updates, everything), and
+each rung is one line of RUNGS: its name and what is read there.
 
 Brief is a switch: while it is on, at the end of each turn the agent is asked once for a
 spoken version of its final reply, which is what you hear of it (see claude_code/brief.py).
@@ -25,6 +26,8 @@ RUNGS = (
 )
 LADDER = tuple(name for name, _what in RUNGS)
 DEFAULT_RUNG = "updates"
+# What each rung is called when it is heard, and typed: the four words of `vc hear`, in the order of the ladder.
+HEAR = ("pings", "replies", "updates", "everything")
 # With Brief on, the final reply on the ladder is the agent's spoken version of it.
 BRIEF_FINAL = "the spoken version of the final reply"
 
@@ -33,6 +36,16 @@ def rung(config):
     """The rung of the ladder that is set; an unknown one is read as the default."""
     found = config.get("ladder")
     return found if found in LADDER else DEFAULT_RUNG
+
+
+def hearing(config):
+    """The name of the rung that is set, as `vc hear` takes it: pings, replies, updates or everything."""
+    return HEAR[LADDER.index(rung(config))]
+
+
+def rung_named(word):
+    """The rung that a word of `vc hear` names, or None for any other word."""
+    return LADDER[HEAR.index(word)] if word in HEAR else None
 
 
 def pings(config):
@@ -62,7 +75,7 @@ def step(config, by):
 
 
 def describe(config):
-    """The rung in one line of words, such as: Final: only the final reply is read.
+    """The rung in one line of words, such as: Hear replies: only the final reply is read.
 
     With Brief on, the final reply is the agent's spoken version of it; at Ping, Brief waits.
     """
@@ -70,7 +83,7 @@ def describe(config):
     what = dict(RUNGS)[name]
     if briefs(config):
         what = what.replace("the final reply", BRIEF_FINAL, 1)
-    line = "%s: %s." % (name.capitalize(), what)
+    line = "Hear %s: %s." % (hearing(config), what)
     if config.get("brief") and name == "ping":
-        line += " Brief is on, and waits for a rung above Ping."
+        line += " Brief is on, and waits for a rung above pings."
     return line

@@ -44,11 +44,11 @@ class ModesTest(unittest.TestCase):
 
     def test_each_rung_is_said_in_words(self):
         self.assertEqual(modes.describe({"ladder": "ping"}),
-                         "Ping: the first paragraph when a turn ends, and one line when something waits for you.")
-        self.assertEqual(modes.describe({"ladder": "final"}), "Final: only the final reply is read.")
+                         "Hear pings: the first paragraph when a turn ends, and one line when something waits for you.")
+        self.assertEqual(modes.describe({"ladder": "final"}), "Hear replies: only the final reply is read.")
         self.assertEqual(modes.describe({"ladder": "updates"}),
-                         "Updates: the final reply and the updates between tool calls are read.")
-        self.assertEqual(modes.describe({"ladder": "steps"}), "Steps: the final reply, the updates and the steps are read.")
+                         "Hear updates: the final reply and the updates between tool calls are read.")
+        self.assertEqual(modes.describe({"ladder": "steps"}), "Hear everything: the final reply, the updates and the steps are read.")
 
     def test_what_is_not_a_rung_is_read_as_the_default(self):
         for config in ({"ladder": "verbose"}, {"ladder": 3}, {}):
@@ -116,6 +116,26 @@ class SettingsTest(unittest.TestCase):
         with open(self.path, encoding="utf-8") as handle:
             self.assertEqual(json.load(handle), old)  # nothing is mapped or taken out
 
+
+
+class HearTest(unittest.TestCase):
+    """`vc hear` names the four rungs: pings, replies, updates, everything."""
+
+    def test_the_four_names_are_the_four_rungs_in_order(self):
+        self.assertEqual(modes.HEAR, ("pings", "replies", "updates", "everything"))
+        self.assertEqual([modes.rung_named(word) for word in modes.HEAR], list(modes.LADDER))
+        self.assertEqual([modes.hearing({"ladder": rung}) for rung in modes.LADDER], list(modes.HEAR))
+        self.assertEqual(modes.hearing({}), "updates")  # the default rung, and an unknown one reads as it
+        self.assertEqual(modes.hearing({"ladder": "loud"}), "updates")
+
+    def test_any_other_word_names_no_rung(self):
+        for word in ("ping", "final", "steps", "Pings", "", "most", None):
+            self.assertIsNone(modes.rung_named(word), word)
+
+    def test_a_line_says_the_rung_by_its_name(self):
+        self.assertEqual(modes.describe({"ladder": "final"}), "Hear replies: only the final reply is read.")
+        self.assertEqual(modes.describe({"ladder": "steps"}),
+                         "Hear everything: the final reply, the updates and the steps are read.")
 
 if __name__ == "__main__":
     unittest.main()

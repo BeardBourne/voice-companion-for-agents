@@ -507,7 +507,7 @@ class CommandTest(unittest.TestCase):
                                  % word.split()[0], word)
 
     def test_capitals_the_marks_of_dictation_and_the_slash_do_not_count(self):
-        briefed = "Updates: the spoken version of the final reply and the updates between tool calls are read."
+        briefed = "Hear updates: the spoken version of the final reply and the updates between tool calls are read."
         with tempfile.TemporaryDirectory() as tmp:
             for line in ("/vc brief on.", "/vc Brief On", "/VC BRIEF ON", "/Vc brief on!", "/voice-companion:VC Brief On."):
                 result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": line}, tmp))
@@ -589,7 +589,7 @@ class CommandTest(unittest.TestCase):
             self.assertEqual([row for row in commands if not row.startswith("/vc ")], [])
             self.assertIn("Type `/vc faster` or `/vc slower` to step it, `/vc speed 1.5x` for a multiple of the normal "
                           "speed, or `/vc speed NUMBER` for the normal speed", said["/vc speed"])
-            self.assertIn("type /vc less instead", said["/vc off"])
+            self.assertIn("type /vc hear pings instead", said["/vc off"])
             self.assertIn("The voice is off. Type /vc on to turn it on.", said["/vc"])
 
     def test_off_then_less_turns_the_voice_on_and_tells_the_controller(self):
@@ -598,10 +598,10 @@ class CommandTest(unittest.TestCase):
             stand_in = recorder.Recorder(tmp, "one")
             self.addCleanup(stand_in.stop)
             off = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": "/vc off"}, tmp))
-            self.assertIn("type /vc less instead", off["reason"])
+            self.assertIn("type /vc hear pings instead", off["reason"])
             self.assertTrue(os.path.exists(os.path.join(tmp, "home", "disabled")))
             less = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": "/vc less"}, tmp))
-            self.assertEqual(less["reason"], "Final: only the final reply is read.\nVoice Companion is on.")
+            self.assertEqual(less["reason"], "Hear replies: only the final reply is read.\nVoice Companion is on.")
             self.assertFalse(os.path.exists(os.path.join(tmp, "home", "disabled")))
             self.assertTrue(stand_in.commands("on"))
 
@@ -609,8 +609,8 @@ class CommandTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": "/vc"}, tmp))
             self.assertEqual(result["decision"], "block")
-            self.assertIn("ladder=updates brief=off", result["reason"])
-            self.assertIn("Updates: the final reply and the updates between tool calls are read.", result["reason"])
+            self.assertIn("hear=updates brief=off", result["reason"])
+            self.assertIn("Hear updates: the final reply and the updates between tool calls are read.", result["reason"])
 
     def test_vc_alone_shows_the_state_and_says_nothing(self):
         # `/vc` is for settings; the spoken state is Next when there is nothing newer (the owner's word).
@@ -623,7 +623,7 @@ class CommandTest(unittest.TestCase):
             for prompt in ("/vc", "/voice-companion:vc"):
                 result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": prompt},
                                     tmp))
-                self.assertIn("Updates: the final reply and the updates between tool calls are read.",
+                self.assertIn("Hear updates: the final reply and the updates between tool calls are read.",
                               result["reason"])
             self.assertTrue(stand_in.no_more_readings(before, wait=1.0))
 
@@ -635,8 +635,8 @@ class CommandTest(unittest.TestCase):
                                      "prompt": "/vc " + word}, tmp))
                 self.assertEqual(result["decision"], "block", word)
                 said.setdefault(word, []).append(result["reason"])
-            self.assertEqual(said["less"], ["Final: only the final reply is read."])
-            self.assertTrue(said["more"][1].startswith("Steps: the final reply, the updates and the steps"))
+            self.assertEqual(said["less"], ["Hear replies: only the final reply is read."])
+            self.assertTrue(said["more"][1].startswith("Hear everything: the final reply, the updates and the steps"))
             with open(os.path.join(tmp, "home", "config.json"), encoding="utf-8") as handle:
                 self.assertEqual(json.load(handle), {"ladder": "steps"})
 

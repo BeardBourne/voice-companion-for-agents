@@ -24,7 +24,7 @@ a new prompt stops what is still being read.
 ## Brief
 
 Brief is for listening instead of reading: a switch, `/vc brief` (or `/vc brief
-on|off`), the setting `brief`. It works at every rung above Ping. Nothing is
+on|off`), the setting `brief`. It works at every rung above pings. Nothing is
 asked of the agent during a turn, and the reply on screen stays as it was
 written. At the final reply only, the Stop hook goes on with the turn once: it
 answers Claude Code with `hookSpecificOutput.additionalContext`, a request that
@@ -165,7 +165,7 @@ from the screen who is done and what they ask, between other readings, and past
 three pings they merge; the choices matter once the user answers, and Play has
 them. `/vc less` reaches it; `/vc more` goes back.
 Moving along the ladder while the voice is off turns it on: the first `/vc off`
-suggests `/vc less` instead, down to Ping.
+suggests `/vc hear pings` instead.
 
 ## The ladder
 

@@ -19,7 +19,7 @@ class DryRunTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         said = " ".join(done.stdout.split())  # the output is wrapped
         self.assertIn("== ladder=final ==", said)
-        self.assertIn("Final: only the final reply is read.", said)
+        self.assertIn("Hear replies: only the final reply is read.", said)
         self.assertIn("first run Voice Companion reads replies aloud.", said)  # said once, at the session's start
         self.assertIn("slash V C to change what is read.", said)
         self.assertIn("nothing for the agent", said)
@@ -44,7 +44,7 @@ class DryRunTest(unittest.TestCase):
         done = run("--rungs", "steps")
         self.assertEqual(done.returncode, 0, done.stderr)
         said = " ".join(done.stdout.split())
-        self.assertIn("Steps: the final reply, the updates and the steps are read.", said)
+        self.assertIn("Hear everything: the final reply, the updates and the steps are read.", said)
         # Said faster, as a cue is: its start in the agent's own words, and its end after 48 seconds.
         self.assertIn("steps [cue: Running the tests.] [cue: Finished.]", said)
         # An update the agent wrote before its call is read, and the step of that call is not.

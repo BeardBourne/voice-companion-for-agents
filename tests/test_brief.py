@@ -410,12 +410,12 @@ class DecisionTest(unittest.TestCase):
 class ModeTest(unittest.TestCase):
     def test_brief_is_a_switch_that_waits_at_ping(self):
         self.assertEqual(modes.describe({"brief": True, "ladder": "final"}),
-                         "Final: only the spoken version of the final reply is read.")
+                         "Hear replies: only the spoken version of the final reply is read.")
         self.assertEqual(modes.describe({"brief": True, "ladder": "updates"}),
-                         "Updates: the spoken version of the final reply and the updates between tool calls "
+                         "Hear updates: the spoken version of the final reply and the updates between tool calls "
                          "are read.")
         self.assertFalse(modes.briefs({"brief": True, "ladder": "ping"}))  # pings ask the agent for nothing
-        self.assertIn("Brief is on, and waits for a rung above Ping.", modes.describe({"brief": True, "ladder": "ping"}))
+        self.assertIn("Brief is on, and waits for a rung above pings.", modes.describe({"brief": True, "ladder": "ping"}))
 
     def test_vc_brief_turns_it_on_and_tries_again_in_a_session_where_it_did_not_work(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -429,7 +429,7 @@ class ModeTest(unittest.TestCase):
                                   text=True, env=env, timeout=20)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(done.stdout.splitlines(),
-                             ["Updates: the spoken version of the final reply and the updates between tool "
+                             ["Hear updates: the spoken version of the final reply and the updates between tool "
                               "calls are read.", brief.CHOSEN])
             with open(os.path.join(home, "config.json"), encoding="utf-8") as handle:
                 self.assertIs(json.load(handle)["brief"], True)

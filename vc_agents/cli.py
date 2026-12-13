@@ -5,7 +5,8 @@ The engine's `vc` knows playback, voices, `say`, setup and the checks. This adds
 the settings that only an agent's replies need (the ladder, Brief and
 Confirm), which the engine reads, checks and saves; `vc more` and `vc less`,
 which move along the ladder from Ping to the steps and turn the voice on when it
-is off; `vc brief`, which turns the agent's spoken version on and off; `vc confirm`,
+is off, and `vc hear`, which says where the ladder is, or sets it by name (pings,
+replies, updates, everything); `vc brief`, which turns the agent's spoken version on and off; `vc confirm`,
 which turns the dictation check on and off (see confirm.py); `vc off`, which
 suggests Ping once; and the notes in the state that `vc` shows, and in
 `vc doctor`, about what is read, the hooks and the sessions. The voice follows
@@ -54,7 +55,8 @@ def _help_lines():
     Made when the help is shown, so that each command is written as it is typed there (engine.TYPED).
     """
     return (
-        engine.command_line("more | less", "how much you hear: ping, the final reply, the updates, the steps"),
+        engine.command_line("more | less", "how much you hear, a step at a time: pings, replies, updates, everything"),
+        engine.command_line("hear [WHAT]", "what you hear, by name: pings, replies, updates or everything; alone, what it is"),
         engine.command_line("brief [on | off]", "the agent gives a short spoken version of each final reply"),
         engine.command_line("confirm [on | off]", "the agent restates each new message and waits for your answer"),
         engine.command_line("stay", "the voice moves to this session and stays, whatever you do elsewhere"),
@@ -90,8 +92,8 @@ def attended_command(args):
 SESSIONS_SHOWN = 10
 # What `vc off` says of the rung for being away from the screen, once ever: someone who turns the voice off may
 # only want to hear when a turn ends or something waits. `vc more` and `vc less` turn the voice on.
-PING_SUGGESTION = ("If you only want to hear when a turn ends, or when something waits for you, type {less} instead, "
-                   "down to Ping: the first paragraph when a turn ends.")
+PING_SUGGESTION = ("If you only want to hear when a turn ends, or when something waits for you, type {hear} pings "
+                   "instead: the first paragraph when a turn ends.")
 # There once the suggestion has been made.
 SUGGESTED = "ping-suggested"
 # Said when `vc more` or `vc less` finds no rung beyond the one that is set.
@@ -104,7 +106,7 @@ ENDS = {
 def _typed(line):
     """A line with each command in braces written as it is typed here: `/vc less` in a session, `vc less` in a
     terminal."""
-    return line.format(**{name: engine.as_typed(name) for name in ("off", "more", "less", "brief", "stay", "follow")})
+    return line.format(**{name: engine.as_typed(name) for name in ("off", "more", "less", "hear", "brief", "stay", "follow")})
 
 
 def _hooks_quiet(args=None):
@@ -241,6 +243,21 @@ def _brief_chosen(args):
     print(brief.CHOSEN)
 
 
+# Said by `vc hear` alone, after what is heard.
+HEAR_HINT = "Type {hear} pings, replies, updates or everything to change it, or {more} or {less} to move a step."
+
+
+def hear(args):
+    """`vc hear [pings | replies | updates | everything]`: what is heard; with a name, set it. Like `more` and `less`,
+    setting it turns the voice on when it is off."""
+    word = getattr(args, "what", None)
+    if word is None:
+        print(modes.describe(settings.load()))
+        print(_typed(HEAR_HINT))
+        return 0
+    return _heard(args, modes.rung_named(word))
+
+
 def more(args):
     """`vc more`: one rung up the ladder."""
     return _climb(args, 1)
@@ -269,13 +286,17 @@ def _task_tools_off():
 def _climb(args, by):
     """Move one rung. While the voice is off this turns it on, and says so: `vc off` offers Ping instead of silence
     ()."""
-    config = settings.load()
-    rung = modes.step(config, by)
+    rung = modes.step(settings.load(), by)
     if rung is None:
         print(_typed(ENDS[by]))
-    else:
+    return _heard(args, rung)
+
+
+def _heard(args, rung):
+    """Set the rung (None: it stays as it is) and say what is heard now. While the voice is off this turns it on."""
+    if rung is not None:
         vc_state.save_config({"ladder": rung})
-        config = settings.load()
+    config = settings.load()
     print(modes.describe(config))
     if vc_state.is_disabled():
         engine.turn_on(args)
@@ -289,14 +310,15 @@ def _switches(config):
     typed = engine.as_typed
     if vc_state.is_disabled():
         return "The voice is off. Type %s to turn it on." % typed("on")
-    return ("Type %s or %s to change how much is read, %s to turn the spoken version %s, %s to stop the voice, "
-            "or %s for the commands." % (typed("more"), typed("less"), typed("brief"),
-                                         "off" if config.get("brief") else "on", typed("off"), typed("help")))
+    return ("Type %s or %s to change how much you hear (or %s pings, replies, updates or everything), %s to turn "
+            "the spoken version %s, %s to stop the voice, or %s for the commands."
+            % (typed("more"), typed("less"), typed("hear"), typed("brief"), "off" if config.get("brief") else "on",
+               typed("off"), typed("help")))
 
 
 class AgentProfile(engine.Profile):
     settings = settings.SETTINGS
-    commands = dict(more=more, less=less, brief=brief_command, confirm=confirm.command, off=off, stay=stay,
+    commands = dict(more=more, less=less, hear=hear, brief=brief_command, confirm=confirm.command, off=off, stay=stay,
                     follow=follow, here=stay, free=follow, attended=attended_command)
 
     @property
@@ -306,6 +328,7 @@ class AgentProfile(engine.Profile):
     def add_parsers(self, sub):
         for name in ("more", "less", "stay", "follow") + tuple(ALIASES):
             sub.add_parser(name)
+        sub.add_parser("hear").add_argument("what", nargs="?", choices=modes.HEAR, default=None)
         for name in ("brief", "confirm", "attended"):
             sub.add_parser(name).add_argument("state", nargs="?", choices=("on", "off"), default=None)
 
@@ -319,7 +342,7 @@ class AgentProfile(engine.Profile):
         where = _folder(rows.get(owner, {}).get("cwd")) if owner else None
         config = settings.load()
         head = " owner=%s" % (owner or "none") + (" (%s)" % where if where else "")
-        head += " ladder=%s brief=%s" % (modes.rung(config), "on" if config.get("brief") else "off")
+        head += " hear=%s brief=%s" % (modes.hearing(config), "on" if config.get("brief") else "off")
         notes = [modes.describe(config), _switches(config)]
         if confirm.enabled(config):
             notes.append(confirm.status_note())
@@ -354,7 +377,7 @@ class AgentProfile(engine.Profile):
             owner or "none yet; the next session that starts or that you send a message in takes it"), None))
         found.extend((None, line, None) for line in _session_lines())
         config = settings.load()
-        found.append((None, "ladder: %s, brief: %s" % (modes.rung(config), "on" if config.get("brief") else "off"),
+        found.append((None, "hear: %s, brief: %s" % (modes.hearing(config), "on" if config.get("brief") else "off"),
                       None))
         return found
 

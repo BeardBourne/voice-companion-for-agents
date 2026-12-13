@@ -87,15 +87,16 @@ The plugin carries a copy of it, so installing the plugin is enough.
 ## What you hear
 
 One ladder says how much of a turn you hear. `/vc more` and `/vc less` move one
-rung, and `/vc` shows where you are. Pick the rung that fits where you are, and
-change it whenever you like.
+rung, `/vc hear` with a name sets one (`/vc hear pings`, `replies`, `updates` or
+`everything`; alone it says which is set), and `/vc` shows where you are. Pick the
+rung that fits where you are, and change it whenever you like.
 
-| Rung | For | What you hear |
-|---|---|---|
-| `ping` | being away from the screen | the first paragraph when a turn ends, and one line when something waits for you |
-| `final` | listening along now and then | the final reply |
-| `updates` (the default) | listening along, with the screen in view | the final reply, and the updates the agent writes between tool calls |
-| `steps` | following every move | all that, and the steps the agent takes: true verbose |
+| `/vc hear` | Rung (the setting `ladder`) | For | What you hear |
+|---|---|---|---|
+| `pings` | `ping` | being away from the screen | the first paragraph when a turn ends, and one line when something waits for you |
+| `replies` | `final` | listening along now and then | the final reply |
+| `updates` (the default) | `updates` | listening along, with the screen in view | the final reply, and the updates the agent writes between tool calls |
+| `everything` | `steps` | following every move | all that, and the steps the agent takes: true verbose |
 
 No rung asks a model for anything, and the agent is told nothing. `/vc brief` is a
 switch on top of the ladder: while it is on, the final reply you hear is a short
@@ -261,10 +262,11 @@ words it does not take, gets one line that points to `/vc help`.
 |---|---|
 | `/vc` | Show the state: what is read, and what is happening now. It says nothing aloud |
 | `/vc help` | This list, and the media keys |
-| `/vc more`, `/vc less` | Hear more or less of a turn: ping, the final reply, the updates, the steps; while the voice is off, this turns it on |
+| `/vc more`, `/vc less` | Hear more or less of a turn, a step at a time: pings, replies, updates, everything; while the voice is off, this turns it on |
+| `/vc hear [pings \| replies \| updates \| everything]` | Hear that much, by name; alone, it says which is set. Setting one turns the voice on when it is off, as `more` and `less` do |
 | `/vc brief` | Turn Brief on or off: the agent's short spoken version of each final reply |
 | `/vc confirm` | Turn Confirm on or off |
-| `/vc on`, `/vc off` | The master switch. The first `/vc off` suggests Ping |
+| `/vc on`, `/vc off` | The master switch. The first `/vc off` suggests `/vc hear pings` |
 | `/vc stay` | The voice moves to this session and stays there, whatever you do elsewhere, with no turn of the agent |
 | `/vc follow` | The voice follows you again: a message or an answer in a session brings it there |
 | `/vc play`, `/vc pause`, `/vc stop` | Control the current reading; `stop` ends it and drops what waits, as a double press of the play/pause key does. While the voice is off, these and the two below say so |

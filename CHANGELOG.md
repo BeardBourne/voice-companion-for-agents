@@ -30,6 +30,15 @@ English words less clearly, and agent replies are full of them.
 
 ## Unreleased
 
+### `vc hear`: what you hear, by name
+
+`vc more` and `vc less` move along four rungs one at a time. `vc hear` says which is set, and
+`vc hear pings`, `replies`, `updates` or `everything` sets it by name: the four words are the four rungs in
+that order (the setting `ladder` keeps its values, ping, final, updates and steps). The lines that `vc`, `vc more`,
+`vc less` and `vc doctor` print use the four names, such as "Hear replies: only the final reply is read.", and
+`vc off` suggests `vc hear pings`. `more` and `less` work as before, and so does a `hear` that sets a rung while the
+voice is off: it turns the voice on, as they do.
+
 ### `vc stay` and `vc follow`
 
 `vc here` (the voice moves to this session and stays) and `vc free` (the voice follows the user again) are

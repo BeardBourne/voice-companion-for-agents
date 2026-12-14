@@ -9,7 +9,7 @@
     {
       "name": "voice-companion",
       "source": "./",
-      "description": "Hear your agent: its replies read aloud on macOS as it wrote them, in your language, with media-key control.",
+      "description": "Hear your coding agent: its replies read aloud on macOS and Linux as it wrote them, in your language, with media-key control. Speech stays on your machine.",
       "category": "productivity"
     }
   ]

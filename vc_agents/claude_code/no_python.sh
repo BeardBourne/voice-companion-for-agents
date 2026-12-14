@@ -13,6 +13,11 @@ case "$1" in
 esac
 VC_DIR="${VC_HOME:-$HOME/.voice-companion}"
 if mkdir -p -m 700 "$VC_DIR" 2>/dev/null && (set -C; : > "$VC_DIR/no-python-said") 2>/dev/null; then
-    printf '%s\n' '{"systemMessage": "Voice Companion needs Python 3, which comes with the Command Line Tools. Run xcode-select --install in a terminal."}'
+    # The words are for the machine: the Command Line Tools are a Mac's, and the package manager is Linux's.
+    case "$(uname -s)" in
+        Darwin) line="Voice Companion needs Python 3, which comes with the Command Line Tools. Run xcode-select --install in a terminal." ;;
+        *) line="Voice Companion needs Python 3. Install it with your package manager, for example: sudo apt install python3" ;;
+    esac
+    printf '{"systemMessage": "%s"}\n' "$line"
 fi
 exit 0

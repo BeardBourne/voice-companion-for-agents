@@ -54,6 +54,10 @@ MAX_SESSIONS = 100
 # line as it is said, "slash V C", since the rulebook would read "/vc" as "this", as it reads a path; the
 # line shown in the session writes the command.
 SETUP_LINE = " For Siri voices and the media keys, run /vc setup once."
+# On a machine with no system voices (Linux) nothing is heard until a speech engine is installed. The first-run line
+# cannot be said then, so what is shown says so and names the command that sets a voice up.
+NO_VOICE_LINE = ("Voice Companion reads replies aloud, but no voice is installed yet, so nothing is heard. "
+                 "Type /vc setup piper to install one.")
 SAID_COMMAND = ("slash V C", "/vc")
 # A typed command runs inside this hook, and Claude Code waits for the hook. Which lines are typed commands,
 # and which of them take too long for a hook, is commands.py's: capitals, the closing marks of dictation and the
@@ -92,16 +96,49 @@ def _has_pyobjc():
         return False
 
 
-def first_line(pyobjc, media_keys):
-    """(the first-run line as it is shown, as it is said), for a Mac with or without PyObjC and the media keys."""
+def first_line(pyobjc, media_keys, mac=None):
+    """(the first-run line as it is shown, as it is said), for a Mac with or without PyObjC and the media keys.
+
+    PyObjC is a Mac's: the line that sends someone to `/vc setup` for Siri voices is not shown on Linux.
+    """
     said = words.say("first_run" if pyobjc and media_keys else "first_run.no_keys")
-    return said.replace(*SAID_COMMAND) + ("" if pyobjc else SETUP_LINE), said
+    mac = sys.platform == "darwin" if mac is None else mac
+    return said.replace(*SAID_COMMAND) + ("" if pyobjc or not mac else SETUP_LINE), said
+
+
+def _has_voice():
+    """False on a machine with no system voices (Linux) while no speech engine is installed: nothing can be heard."""
+    if sys.platform == "darwin":
+        return True
+    try:
+        from voice_companion import engines
+        return any(engines.installed(name) for name in engines.AUTO_ENGINES)
+    except Exception:
+        return True  # the engine cannot be asked: say nothing that may not be true
+
+
+def _no_voice_line(session_id):
+    """The line that says no voice is installed, once in each session, until one is. It uses up nothing else."""
+    state = _load_state()
+    entry = state.get(session_id) if isinstance(state.get(session_id), dict) else {}
+    if entry.get("no_voice"):
+        return None
+    entry["no_voice"] = int(time.time())
+    state[session_id] = entry
+    _save_state(state)
+    return NO_VOICE_LINE
 
 
 def _first_run(session_id, config):
-    """Say the first-run line in this session's voice and return it to be shown, the first time only; None after that."""
+    """Say the first-run line in this session's voice and return it to be shown, the first time only; None after that.
+
+    Where no voice is installed, nothing is said and the first-run line is kept for later: the session is told
+    once that there is no voice, and the line is said when the first voice is there.
+    """
     if os.path.exists(FIRST_RUN):
         return None
+    if not _has_voice():
+        return _no_voice_line(session_id)
     try:
         vc_state.ensure_dirs()
         with open(FIRST_RUN, "w", encoding="utf-8") as handle:

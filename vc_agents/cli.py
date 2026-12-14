@@ -14,6 +14,7 @@ the session the user last acted in; `stay` holds it in this one and `follow` let
 the user again (`here` and `free` are the old names, and still work). Inside a session the
 commands are written as the user types them there, `/vc ...`.
 """
+import json
 import os
 import sys
 import time
@@ -378,6 +379,7 @@ class AgentProfile(engine.Profile):
             if not _hooks_quiet(args):
                 found.append((not _prompt_hook_quiet(args), "the prompt hook runs in this session",
                               "Type /reload-plugins, or start a new session."))
+        found.append((None, "plugin: version %s, in %s" % (_plugin_version(), ROOT), None))
         owner = ownership.owner()
         found.append((None, "voice owner: %s" % (
             owner or "none yet; the next session that starts or that you send a message in takes it"), None))
@@ -386,6 +388,15 @@ class AgentProfile(engine.Profile):
         found.append((None, "hear: %s, brief: %s" % (modes.hearing(config), "on" if config.get("brief") else "off"),
                       None))
         return found
+
+
+def _plugin_version():
+    """The version of this plugin, as its manifest says. The engine copy it carries has a version of its own."""
+    try:
+        with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), "r", encoding="utf-8") as handle:
+            return json.load(handle).get("version") or "unknown"
+    except (OSError, ValueError, AttributeError):
+        return "unknown"
 
 
 PROFILE = AgentProfile()

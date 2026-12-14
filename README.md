@@ -1,15 +1,14 @@
 # Voice Companion for Agents
 
-Voice Companion reads your coding agent aloud on your Mac or on your Linux
-machine, so a long task does not tie you to the screen. Hear the agent's own
-words as it works, hear one line when it finishes or needs you, or hear a short
-spoken version of each answer. It works with Claude Code, in the terminal, the
-desktop app and the VS Code extension.
+Voice Companion is a Claude Code plugin that reads all your agent sessions aloud
+through one voice, on macOS and Linux. You hear the session you write in, and the
+others say a short line when they finish or need you, so a long task no longer
+ties you to the screen. It works in the terminal, the desktop app and VS Code.
 
 https://github.com/user-attachments/assets/76e199c6-cdfa-4b3a-90d8-bb0f252955c8
 
-The demo is 27 seconds long and has sound: a reply as Claude wrote it, next to
-what you hear at the default rung. If no player shows above, open
+The demo, 27 seconds with sound, shows a reply as Claude wrote it next to what
+you hear by default. If no player shows above, open
 [the video file](docs/demo/voice-companion-demo.mp4).
 
 ```text
@@ -19,27 +18,26 @@ spoken    The fix is in the session file. It took 350 milliseconds, down from 1.
 
 ## Why Voice Companion
 
-- **Free.** MIT license. No account, no API key, no subscription, and no limit
-  on how long it talks.
-- **The agent's exact words.** With Brief off you hear what the agent wrote, made
-  speakable by fixed rules. No second model retells it.
-- **Voices that stay on your Mac.** The voices macOS has, Siri voices included,
-  or Kokoro, an open neural voice. Your text never goes to a speech service.
-- **Any model inside Claude Code.** It hooks into Claude Code, not into a model,
-  so a session that runs DeepSeek, or any other model Claude Code is set up with,
-  is read the same way.
+- **Several sessions, one voice.** Two never talk at once; Play reads the whole
+  reply a short line announced.
+- **Playback by the sentence.** The media keys pause, or go back or on by a
+  sentence; two quick presses move a paragraph.
+- **Free and local.** MIT license, no account of its own (Claude Code has its own
+  plan). Voices run on your machine; no text goes to a speech service.
+- **The agent's own words.** Fixed rules make them speakable, without spelling
+  out paths, links or code; no second model retells them.
+- **Any model inside Claude Code.** It hooks into Claude Code, so a session
+  running DeepSeek or another model is read the same way.
 
 ## Install
 
-You need macOS or Linux and Python 3.8 or newer (on macOS the one that comes
-with the Xcode Command Line Tools is enough: `xcode-select --install`; without
-Python, a session says so once), and Claude Code on the same machine:
-a cloud session runs on another machine and cannot play sound on yours. On
-Linux the voices come from a speech engine you install once, Piper or eSpeak NG
-or Kokoro; the [engine's README](https://github.com/BeardBourne/voice-companion-engine)
-says how. Codex and
-Gemini CLI are planned; [docs/architecture.md](docs/architecture.md) shows where
-another agent's adapter goes.
+You need:
+
+- [Claude Code](https://code.claude.com/docs/en/setup), on the machine you listen
+  on: a cloud session cannot play sound on yours.
+- Python 3.8 or newer, and git. On a Mac, `python3 --version` in a terminal shows
+  whether Python is there; if macOS offers to install the Command Line Tools
+  instead, accept: they bring Python and git.
 
 In Claude Code:
 
@@ -53,36 +51,54 @@ or from a terminal:
 claude plugin install voice-companion --marketplace BeardBourne/voice-companion-for-agents
 ```
 
-Then start a new session, or type `/reload-plugins` in one that is already
-open. The next reply is read aloud, and the first time you hear the voice it says
-once how to stop a reading and how to change what is read. On Claude Code older than
-2.1.275, add the marketplace first:
+On Claude Code older than 2.1.275 (2.1.292 for the terminal line), add the
+marketplace first:
 
 ```text
 /plugin marketplace add BeardBourne/voice-companion-for-agents
 /plugin install voice-companion@voice-companion
 ```
 
-Two optional steps:
+Then start a new session, or type `/reload-plugins` in an open one. On a Mac the
+next reply is read aloud; the first time, the voice also says how to stop a
+reading and how to change what is read.
 
-- **Siri voices and the media keys.** `/vc setup`, once. Both need PyObjC, which
-  macOS does not include; setup makes a private Python environment in
-  `~/.voice-companion/venv` and downloads it, about 17 MB. `/vc setup --remove`
-  deletes it. Without it Voice Companion works with the other system voices and
-  without the media keys.
-- **A neural voice.** `/vc setup kokoro` installs
-  [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), an open voice that runs on
-  your Mac: about 500 MB with 54 voices, on Apple silicon with macOS 14 or newer.
-  English is then read by Emma; `/vc voice kokoro` lists the others, and
-  `/vc voice auto` goes back to your Mac's voices. It reads English, Spanish,
-  French, Italian, Portuguese and Hindi; other languages keep your Mac's voices.
-  `/vc setup kokoro --remove` deletes it, and the engine's
-  [docs/engines.md](https://github.com/BeardBourne/voice-companion-engine/blob/main/docs/engines.md)
-  says what it installs.
+**On Linux, set up a voice once.** In Claude Code, type `/vc setup piper`; or,
+before any session, run the plugin's own copy in a terminal (0.2.1 is the
+version that `claude plugin list` shows):
 
-The speech engine behind all this is a separate project,
-[voice-companion-engine](https://github.com/BeardBourne/voice-companion-engine).
-The plugin carries a copy of it, so installing the plugin is enough.
+```sh
+~/.claude/plugins/cache/voice-companion/voice-companion/0.2.1/bin/vc setup piper
+```
+
+Piper reads English and Spanish. It downloads about 435 MB, takes about 0.7 GB
+of disk, and needs x86_64 or arm64 with glibc 2.28 or newer. For a small voice
+that speaks every language, robotically: `sudo apt install espeak-ng`, then
+`/vc setup espeak`. `/vc setup kokoro` reads English, Spanish, French, Italian,
+Portuguese and Hindi, downloads about 508 MB and takes about 1 GB. The engine's
+[docs/engines.md](https://github.com/BeardBourne/voice-companion-engine/blob/main/docs/engines.md)
+says what each installs.
+
+**On a Mac**, two optional steps:
+
+- **Siri voices and the media keys.** `/vc setup`, once. The agent runs it with
+  the plugin's `vc` command, which the plugin allows. It downloads PyObjC, about
+  17 MB, into a private Python environment in `~/.voice-companion/venv`;
+  `/vc setup --remove` deletes it. Without it the other voices work, the keys do
+  not. The Siri voices themselves are downloaded in System Settings,
+  Accessibility, Spoken Content, System Voice, Manage Voices.
+- **A neural voice.** `/vc setup piper` installs
+  [Piper](https://github.com/OHF-Voice/piper1-gpl) (English and Spanish, about
+  435 MB), and `/vc setup kokoro` installs
+  [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (English, Spanish, French,
+  Italian, Portuguese and Hindi, about 508 MB, macOS 14 or newer). Both need
+  Apple silicon: on an Intel Mac or an older macOS the setup says so and installs
+  nothing. Other languages keep the Mac's voices, and `--remove` deletes an engine.
+
+The plugin carries its own copy of the speech engine, a separate project,
+[voice-companion-engine](https://github.com/BeardBourne/voice-companion-engine),
+so installing the plugin is enough. Claude Code is the only agent so far;
+[docs/architecture.md](docs/architecture.md) shows where an adapter for another goes.
 
 ## What you hear
 
@@ -278,7 +294,7 @@ words it does not take, gets one line that points to `/vc help`.
 | `/vc faster`, `/vc slower` | Step the speed through 0.75, 1, 1.25, 1.5, 1.75 and 2 times the normal speed |
 | `/vc say TEXT` | Read any text aloud |
 | `/vc test` | Speak one test sentence |
-| `/vc setup [kokoro \| quick-action \| reader]` | Add Siri voices and the media keys, a neural voice, the Services entry, or the Mac app that reads what you select |
+| `/vc setup [piper \| kokoro \| espeak \| quick-action]` | Add Siri voices and the media keys on a Mac (about 17 MB), a voice (Piper, about 435 MB; Kokoro, about 508 MB; eSpeak NG on Linux, from your package manager), or the Services entry on a Mac |
 | `/vc doctor` | Check the installation, and list the sessions |
 
 The speed is the speed of everything this plugin reads: replies, updates, steps, pings and
@@ -316,7 +332,10 @@ Sending a message stops whatever is still being read.
 
 ### Read anything, in any app
 
-`~/.voice-companion/bin/vc` runs the same commands in a terminal, and
+`~/.voice-companion/bin/vc` runs the same commands in a terminal; the first
+session writes it. Before that, the plugin's own copy is
+`~/.claude/plugins/cache/voice-companion/voice-companion/VERSION/bin/vc`, with the
+version that `claude plugin list` shows. `vc` is not put on your `PATH`.
 `vc say "text"`, `pbpaste | vc say` and `vc say --now` read any text with the same
 rules and voices. To read a selection in any app, such as a reply in the desktop
 app's Chat tab (which runs no hooks, so nothing reads it by itself), type
@@ -352,8 +371,8 @@ sessions finished."). A message you send stops what is
 being read, but the line of something that still waits in another session is
 said, by the session you typed in. Play, with nothing playing,
 reads the reply the last ping announced, from whichever session it came from, without
-adding it to this session's list. (A reader app that takes the Play key, through the
-engine's bridge, is asked first: with text selected, Play reads the selection.) When the voice comes to a session, its list
+adding it to this session's list. (A program that takes the Play key through the
+engine's bridge is asked first, so it can read a selection instead.) When the voice comes to a session, its list
 becomes that session's last ten replies, read from its transcript, so Previous and
 Next go through its own replies, those it finished while you were elsewhere too.
 
@@ -525,9 +544,11 @@ one; the `vc` command and the speak tool still speak.
 
 ## Privacy
 
-- Everything happens on your Mac. There is no server, account or API key, and
-  nothing is downloaded unless you ask (PyObjC from PyPI with `/vc setup`, the
-  Kokoro engine with `/vc setup kokoro`).
+- Everything happens on your machine. There is no server, account or API key,
+  and nothing is downloaded unless you ask: PyObjC from pypi.org with `/vc setup`;
+  with `/vc setup piper` or `/vc setup kokoro`, a Python runtime from github.com,
+  speech packages from pypi.org (and github.com for Kokoro) and the voices from
+  huggingface.co. `/vc setup espeak` downloads nothing.
 - Replies are not kept. The list used for replay lives in memory and is gone
   when the session ends; when the voice comes to a session, the list is made again
   from that session's transcript. With Brief on, a reply waits on disk until its turn ends
@@ -602,8 +623,8 @@ plugin can be installed on one Mac, possibly at different versions of the engine
 They share `~/.voice-companion` (the settings, the voices, the private Python
 environment and the Kokoro engine) and each keeps its own code. This plugin's copy
 answers `~/.voice-companion/bin/vc`, the Quick Action and the media keys while the
-plugin is installed, whichever of the two came first, and the reader app then talks
-to it too, so its menu can show what the agent's sessions read. The reader's own
+plugin is installed, whichever of the two came first, and a Mac reader app, which
+is not public yet, then talks to it too. The reader's own
 copy answers on a Mac without the plugin, and again when the plugin is removed.
 Inside Claude Code, `/vc`, the `vc` the agent runs and the hooks are always the
 plugin's own. A copy never sends commands to a controller of another
@@ -613,18 +634,27 @@ leaves the other working.
 
 ## Uninstall
 
-Without the standalone reader:
+If you installed only this plugin, run these in a terminal. The first stops the
+voice and its helpers; the second takes back the Services entry, if you added
+one. Where `~/.voice-companion/bin/vc` does not exist, no session ever ran: skip
+those two.
 
 ```sh
-~/.voice-companion/bin/vc setup quick-action --remove   # only if you added it
+~/.voice-companion/bin/vc helpers stop
+~/.voice-companion/bin/vc setup quick-action --remove
 claude plugin uninstall voice-companion@voice-companion
+claude plugin marketplace remove voice-companion
 rm -rf ~/.voice-companion
 ```
 
-That takes back the entry in the Services menu, uninstalls the plugin, and removes
-your settings, the private Python environment and the Kokoro engine. With the
-reader installed too, do not remove `~/.voice-companion`, because the reader lives
-there: run only the line that uninstalls the plugin.
+That stops what runs, uninstalls the plugin, removes its marketplace entry, and
+deletes your settings, the private Python environment and the voices you set up.
+
+If you also installed the standalone engine,
+[voice-companion-engine](https://github.com/BeardBourne/voice-companion-engine),
+it shares `~/.voice-companion`: run the first, third and fourth lines above, then
+the engine's own `./install.sh --uninstall` in its folder, which its README
+describes.
 
 ## Development
 

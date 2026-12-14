@@ -38,7 +38,9 @@ def main():
         print("The %s engine is not installed. Run `vc setup %s`." % (title, name), file=sys.stderr)
         return 2
     if not engines.start_server(name):
-        print("The %s engine did not start. See %s." % (title, engines.log_path(name)), file=sys.stderr)
+        # The server's own words say why, such as that there is no sound output.
+        why = engines.why_not_started(name) or "The %s engine did not start." % title
+        print("%s See %s." % (why, engines.log_path(name)), file=sys.stderr)
         return 3
     try:
         answer = engines.request(name, {

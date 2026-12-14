@@ -370,6 +370,11 @@ def _controllers(only_root=None):
         yield key
 
 
+def controllers(only_root=None):
+    """The session keys of the live controllers; with `only_root`, of those that run code from that copy."""
+    return list(_controllers(only_root))
+
+
 def retire_all(only_root=None):
     """Ask every controller to exit once it has read what it has.
 

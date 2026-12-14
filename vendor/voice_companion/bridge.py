@@ -8,7 +8,7 @@ standard output, each flushed at once. docs/architecture.md tells the whole stor
 
     {"cmd":"hello","client":"reader-mac","version":"0.1","keys":["play"]}
     {"cmd":"read","batch":1,"language":null,"rate":null,"title":"Slack","sentences":[{"id":1,"text":"First sentence."}]}
-    {"cmd":"append","batch":2,"sentences":[{"id":2,"text":"Second one."},{"id":3,"label":"table"}]}
+    {"cmd":"append","batch":2,"sentences":[{"id":2,"text":"Second one.","paragraph":true},{"id":3,"label":"table"}]}
     {"cmd":"pause"}  {"cmd":"resume"}  {"cmd":"toggle"}    the voice in the reading going on
     {"cmd":"back"}  {"cmd":"forward"}       a sentence back or on, within the readings of this bridge
     {"cmd":"rate","rate":250}               a new speed (words a minute; null for the setting), at once
@@ -18,8 +18,8 @@ standard output, each flushed at once. docs/architecture.md tells the whole stor
     {"cmd":"state"}                         what the voice is doing now; and from then on, every change of it
     {"cmd":"stop"}   {"cmd":"quit"}
 
-    {"event":"hello","engine":"0.1.0","protocol":9,"commands":[...],"cues":["nothing","end"],
-     "labels":["table","code","diagram","formula"],"rate":204,"speed":1,"rates":[90,400]}
+    {"event":"hello","engine":"0.1.0","protocol":10,"commands":[...],"cues":["nothing","end"],
+     "labels":["table","code","diagram","formula"],"paragraphs":true,"rate":204,"speed":1,"rates":[90,400]}
     {"event":"sentence","id":2}     the voice has started sentence 2, also after a key moved it there
     {"event":"paused"}  {"event":"resumed"}
     {"event":"rate","rate":250}     the speed of this bridge's readings from now on
@@ -41,12 +41,14 @@ readings of this bridge: back at the first sentence says it again, and forward a
 sentence handed over goes nowhere. They and `pause`, `resume`, `toggle` and `rate` need a
 reading going on; without one they are an `error`.
 
-`keys` in a hello names the keys the front end answers when the voice has nothing to read. The
-only one is "play": with it, Play pressed while nothing plays, is paused or waits writes `play`
-instead of doing what it does otherwise, and the front end reads what the user selected with a
-`read`, or answers `pass` when nothing is selected; then Play does what it does without a reader
-(it reads the reply the last ping announced). A front end that does not answer loses that press.
-A later hello changes the keys; one without `keys` answers none. readers.py tells how it works.
+`keys` in a hello names the keys the front end answers. The only one is "play": with it, the Play
+of the media key, of Control-Option-R and of `vc play` writes `play` first, whatever sounds, since a
+selection and Play is always the listener's wish to hear it. The front end reads what the user selected
+with a `read`, or answers `pass` when nothing is selected; then Play does what it does without a reader:
+it pauses what sounds, continues what is paused, or reads the reply the last ping announced. A front end
+that does not answer within about a third of a second is passed over: Play does that by itself. A Play
+the front end sends itself (`key`, `toggle`, `resume`) never writes `play`, to it or to another front
+end. A later hello changes the keys; one without `keys` answers none. readers.py tells how it works.
 The key helper, the program that catches the media keys and Control-Option-R, is started with the
 first reading, so after a login the keys did nothing until something had been read. A hello that names
 `keys` starts it too (keyhelper.py), as a reading would, with no sound and no controller; one that names
@@ -62,11 +64,16 @@ ever written to a file.
 `key` does what a media key does, on whatever is sounding, as `vc play`, `vc previous`, `vc next`
 and `vc stop` do: it is for buttons on screen that steer an agent's reply as well as this bridge's
 own reading. "play" is the Play/pause key: it pauses what sounds and continues what is paused; with
-nothing to continue it does what Play does then (a front end that takes the key is asked, or the
-reply the last ping announced is read, or the sound says that there is nothing to read). "stop" is
-that key pressed twice: it ends what plays and drops what waits. "previous" and "next" move by a
-sentence, and pressed twice quickly by a paragraph. The older `pause`, `resume`, `toggle`, `back`
-and `forward` keep their meaning: they steer this bridge's own reading, and never leave it.
+nothing to continue it reads the reply the last ping announced, or the sound says that there is
+nothing to read. No front end that takes the key is asked about it, this one or another: Play does
+what its name says, and the front end that sends it has decided that the press is the voice's (one
+asked back would read its selection in place of what sounds). It goes to the controller as `toggle`
+with `ask` false (protocol 10). A bridge before protocol 10 asks the front ends all the same: the one
+that sent the key is then written `play` at once, and answers `pass`. "stop" is that key pressed
+twice: it ends what plays and drops what waits. "previous" and "next" move by a sentence, and
+pressed twice quickly by a paragraph (see the paragraph mark below). The older `pause`, `resume`,
+`toggle`, `back` and `forward` keep their meaning: they steer this bridge's own reading, and never
+leave it; `resume` and `toggle` ask no front end either.
 
 `cue` plays one of the engine's short sounds, so that every front end has the same ones (see
 docs/architecture.md, "The three sounds"). "nothing" says that there is nothing to read: the front
@@ -101,9 +108,34 @@ Previous and Next do not stop at it. In a language that has no words for it noth
 and no event is written, as for a sentence the rules leave nothing of. Its protocol number is 9
 since a label carries its id to the controller (see protocol.py).
 
+A sentence may say `"paragraph": true`: it begins a paragraph. The voice makes there the pause that
+stands between two paragraphs of an agent's reply (700 ms), so that the listener hears the break, and
+the two quick presses of Previous and Next stop there. Without marks, a text has no paragraph but its
+start: where a batch begins is the front end's choice, not the text's, so an `append` goes on with the
+paragraph before it unless its first sentence is marked. The first sentence of a `read` begins a
+paragraph anyway, and nothing came before it: a mark there adds nothing. `false`, null or none: no
+paragraph begins there; any other value is an `error` that names the sentence. A label may carry the
+mark: it keeps its own silences, which are longer, and the paragraph begins with the sentence said
+after it, since the keys never stop at a label. The mark of a sentence the rules leave nothing of goes
+to the next sentence said in the same way, also in the next batch. `paragraphs` true in the hello says
+that a bridge knows the mark (protocol 10). An older one ignores it: there two quick presses know no
+paragraph but the start of each batch, and they leave the text from its last batch.
+
+No key leaves a text this bridge hands over while it is being read, that is, while it plays or is
+paused (a `read` and the `append`s that follow it; a new `read` is a text of its own), as `back` and
+`forward` never did. Previous at its first sentence says that sentence again, and Next at the last
+sentence handed over does nothing: the voice reads on. Two quick presses move by its paragraphs and
+never out of it either: when no later paragraph is known the second press of Next does nothing more,
+and in the first paragraph two quick presses of Previous go to the start of the text. Only Stop, the
+end of the text, or another reading that takes the voice end it. An agent's reply keeps every rule of
+the keys, and so does a text that has ended: Previous then goes back into it, and Next on past it.
+
 A `read`, with the `append`s that follow it, ends with exactly one `finished` or `stopped`.
 A new `read` while one is going on ends it: the old one gets `stopped` with the reason
-"replaced", and only then come the events of the new one.
+"replaced", and only then come the events of the new one. When the voice has read the last
+batch to its end, the text is `finished`, whatever a key skipped or left inside it on the way;
+it is `stopped` when it was left before its end, also after a key took the voice back into it
+once its last batch had been read, and when a batch of it failed.
 
 The bridge adds its sentences to a playback controller, the way `vc say` does: it joins the
 session that has the voice, and a `read` takes the voice as `vc say --now` does. Each sentence
@@ -275,6 +307,7 @@ class Bridge:
         self.state_told = None  # the last `state` written, as sounding.now gave it
         self.unanswered = False  # the controller was slow to answer the last reading handed to it (see _add)
         self.hinted = False  # a label of the reading going on has offered the hint to pause (see _segments)
+        self.marked = False  # a paragraph mark that has not found a sentence said yet (see _segments)
         self.next_state = 0.0  # when the state is looked at next
 
     # --- what is written -------------------------------------------------
@@ -335,8 +368,8 @@ class Bridge:
         config = state.load_config()
         listening = self._listen(readers.wanted(command.get("keys")), command.get("client"))
         self.write({"event": "hello", "engine": __version__, "protocol": protocol.CONTROL,
-                    "commands": list(COMMANDS), "cues": list(CUES), "labels": list(LABELS), "rate": config.get("rate"),
-                    "speed": config.get("speed"),
+                    "commands": list(COMMANDS), "cues": list(CUES), "labels": list(LABELS), "paragraphs": True,
+                    "rate": config.get("rate"), "speed": config.get("speed"),
                     "rates": [state.MIN_RATE, state.MAX_RATE]})
         if listening:
             self._ask_for_the_helper()  # after the answer: the front end does not wait for it
@@ -400,9 +433,10 @@ class Bridge:
             pass  # no controller: nothing would play
 
     def _sentences(self, command):
-        """The (id, text, label) of each sentence of a read or an append. A problem names what is wrong.
+        """The (id, text, label, paragraph) of each sentence of a read or an append. A problem names what is wrong.
 
-        A sentence has its text, or the label of a block in its place: then the text is "" here."""
+        A sentence has its text, or the label of a block in its place: then the text is "" here.
+        `paragraph` is True when the sentence begins a paragraph; false, null or none say it does not."""
         items = command.get("sentences")
         if not isinstance(items, list) or not items:
             raise Problem("sentences must be a list with something in it")
@@ -412,17 +446,20 @@ class Bridge:
         for number, item in enumerate(items, 1):
             if not isinstance(item, dict) or not _is_id(item.get("id")):
                 raise Problem("sentence %d needs an id (a number or text) and its text" % number)
+            paragraph = item.get("paragraph")
+            if paragraph is not None and not isinstance(paragraph, bool):
+                raise Problem("sentence %d: paragraph must be true or false" % number)
             if item.get("label") is not None:
                 if item.get("text") is not None:
                     raise Problem("sentence %d has a text and a label: it takes one of them" % number)
                 if not isinstance(item["label"], str) or item["label"] not in LABELS:
                     raise Problem("sentence %d: its label must be one of %s" % (number, ", ".join(LABELS)))
-                found.append((item["id"], "", item["label"]))
+                found.append((item["id"], "", item["label"], paragraph is True))
                 continue
             if not isinstance(item.get("text"), str):
                 raise Problem("sentence %d needs an id (a number or text) and its text" % number)
             size += len(item["text"])
-            found.append((item["id"], item["text"], None))
+            found.append((item["id"], item["text"], None, paragraph is True))
         if size > MAX_CHARACTERS:
             raise Problem("at most %d characters at a time" % MAX_CHARACTERS)
         return found
@@ -430,21 +467,30 @@ class Bridge:
     def _languages(self, sentences, given, config):
         """(the language the text is written in, the language of the voice that reads it), as `vc say` finds them."""
         if given is None:
-            return prepare.languages_of(" ".join(text for _identifier, text, _label in sentences), config)
+            return prepare.languages_of(" ".join(text for _identifier, text, _label, _mark in sentences), config)
         tag = _language(given) if isinstance(given, str) else None
         if tag is None:
             raise Problem("language must be null or a language code such as en or ja")
         return tag, voices.reading_language(config, tag)
 
-    def _segments(self, sentences, language, voice_language, config):
+    def _segments(self, sentences, language, voice_language, config, starts=False):
         """A segment for each sentence the rules leave something to say of; the others are skipped.
 
         A label is the cue of its block, as a reply has it (prepare.segments): a silence before it and after
         it, and the hint to pause with the first label of a reading. It carries the id of its sentence as a
         text segment does, so that the controller says when the voice comes to it. In a language that has
-        no words for it there is no segment, and nothing is said."""
+        no words for it there is no segment, and nothing is said.
+
+        A sentence marked `paragraph` begins a paragraph: its segment says so, and the controller puts the
+        pause between two paragraphs before it and counts it as a start for the two quick presses. A mark
+        on a label, or on a sentence the rules leave nothing of, goes to the next sentence that is said, in
+        this batch or the next one: the keys stop only at a sentence, and a label keeps its own silences.
+        `starts` is for a `read`: nothing came before its first sentence, which begins a paragraph anyway,
+        so a mark on it is no pause."""
         segments = []
-        for identifier, text, label in sentences:
+        marked = self.marked and not starts  # a mark the batch before left for the next sentence said
+        for identifier, text, label, paragraph in sentences:
+            marked = marked or paragraph
             if label is not None:
                 made = prepare.cue(label, voice_language, hint=None if self.hinted else "pause",
                                    after=cues.BLOCK_SILENCE_MS, before=cues.BLOCK_LEAD_MS)
@@ -460,7 +506,12 @@ class Bridge:
                 sys.stderr.write("vc bridge: the rules failed on a sentence: %s\n" % type(error).__name__)
                 continue
             if _speakable(words):
-                segments.append({"text": words, "source": identifier})
+                segment = {"text": words, "source": identifier}
+                if marked and (segments or not starts):
+                    segment["paragraph"] = True
+                marked = False
+                segments.append(segment)
+        self.marked = marked
         return segments
 
     def _add(self, session, segments, voice, rate, voice_language, continues=None, take=False):
@@ -520,7 +571,7 @@ class Bridge:
             return
         language, voice_language = self._languages(sentences, given, config)
         self.hinted = False  # a new reading: its first label offers the hint again
-        segments = self._segments(sentences, language, voice_language, config)
+        segments = self._segments(sentences, language, voice_language, config, starts=True)
         rate = self._rate(command.get("rate"), config)
         if not segments:
             # The old reading is over whether or not the new one has anything to say.
@@ -605,11 +656,13 @@ class Bridge:
     def pause(self, command):
         self._steer("pause")
 
+    # Play from the front end is never handed back to a front end that takes the key (`ask` false): it
+    # decided that the press is the voice's before it sent it (see Controller._play_unasked).
     def resume(self, command):
-        self._steer("resume")
+        self._steer("resume", ask=False)
 
     def toggle(self, command):
-        self._steer("toggle")
+        self._steer("toggle", ask=False)
 
     def back(self, command):
         """A sentence back, as the key goes, but never into a reading that is not this bridge's."""
@@ -672,9 +725,11 @@ class Bridge:
         It goes where the media keys go, and where `vc play`, `vc previous`, `vc next` and `vc stop`
         go (sounding.key_session), so it steers an agent's reply as well as a reading of this bridge.
         What follows comes from the looks, as for any key: `sentence`, `paused`, `resumed`, an end.
-        Play and Next have something to do when nothing sounds (a selection or a reply to read,
-        where things stand to say, or the sound for nothing), so they get a controller when none
-        runs. Stop and Previous have nothing to do then.
+        Play and Next have something to do when nothing sounds (a reply to read, where things stand
+        to say, or the sound for nothing), so they get a controller when none runs. Stop and
+        Previous have nothing to do then. Play is never handed back to a front end that takes the
+        key (`ask` false), this one or another: the front end that pressed it decided that the
+        press is the voice's, and one asked back would read its selection in place of what sounds.
         """
         name = command.get("name")
         if not isinstance(name, str) or name not in KEYS:
@@ -685,6 +740,8 @@ class Bridge:
         if session is None:
             return
         fields = {"at": time.time()} if name in ("previous", "next") else {}
+        if name == "play":
+            fields["ask"] = False
         try:
             answer = client.command(session, KEYS[name], **fields)
         except (OSError, ValueError):
@@ -842,7 +899,7 @@ class Bridge:
         if any(fate in ("queued", "playing", "replaying") for fate in fates):
             self.gone_since = None
             return  # it waits its turn, or something else is being heard over it
-        played = all(fate == "played" for fate in fates)
+        played = all(fate == "played" for fate in fates) or self._read_to_its_end(fates)
         if not played:
             if state.is_disabled():
                 return self._finish("stopped", "off")
@@ -861,6 +918,17 @@ class Bridge:
             # No sound for the end: the front end may send a new read at once, and only it knows that its text
             # has ended. It asks for the sound with `cue`.
             self._finish("finished") if played else self._finish("stopped", "interrupted")
+
+    def _read_to_its_end(self, fates):
+        """True when the voice read the last batch to its end, and was last in it: the text is `finished`.
+
+        A key that moved inside the text leaves an earlier batch skipped or interrupted, and that does not
+        make the end of the whole text a stop: a listener who pressed Next once in a long page still gets
+        the sound of the end. A batch that failed does, and so does a text that the voice came back into
+        after its last batch had been read (a key after the end) and that was then left before its end:
+        its last batch was played, but the last sentence told is in another batch."""
+        return (fates[-1] == "played" and "failed" not in fates
+                and self.last is not None and self.last[0] == self.ids[-1])
 
     def _voice_elsewhere(self):
         """True when the listener's own action took the voice for the controller of another session (see

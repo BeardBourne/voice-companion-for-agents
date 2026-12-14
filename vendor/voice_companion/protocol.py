@@ -97,6 +97,25 @@ the voice came to it, the case that raised the number to 2. With number 9 it is 
 reading. The hello of the bridge lists the labels it takes (`labels`), so a front end hands one over only to a
 bridge that knows them, and one that meets an older bridge reads the block or leaves it out by its own rule.
 
+CONTROL is 10 since a Play may say that no reader front end is to be asked, and a text segment may begin a
+paragraph. A reader front end decides what its own Play does from what it knows: while a reading sounds or is
+paused, a press is the voice's whatever is selected, and the bridge sends it as `toggle` (its `key` play, and its
+own `toggle` and `resume`). The controller asked the reader front ends first all the same, and the one that had
+just pressed the key was asked back and read its selection in place of what sounded. `ask` false in a `toggle`
+or a `resume` says that a reader front end pressed it: no front end is asked, and Play does at once what it does
+without a reader's answer. The media key, Control-Option-R and `vc play` send no `ask`, and ask first as before.
+A text segment may say `paragraph` true (the bridge's mark on a sentence): it begins a paragraph, the pause
+between two paragraphs of a reply stands before it, and the two quick presses of Previous and Next find it. A
+controller of number 9 takes both fields without a word: it asks the front end back, and it finds no paragraph
+in a front end's text, the case that raised the number to 2. With number 10 it is asked to retire at the next
+reading. The hello of the bridge says `paragraphs` true, so a front end tells a voice that knows the mark from
+one that ignores it. While a text a reader front end hands over is being read (a reading that `reads_on`, with
+the batches that go on with it through `continues`), no press of Previous or Next leaves it: Previous at its
+first sentence says that sentence again, Next at the last sentence handed over does nothing, and two quick
+presses move by its paragraphs, from the first one to the start of the text. That is a rule of the controller,
+with no field of its own; so is the bridge's `finished` for a text whose last batch was read to its end, whatever
+a key skipped inside it.
+
 The hold of speech while a microphone is in use needed no number of its own. The
 `held` and `held_by` fields of `status` are answers that a copy which does not know
 them ignores.
@@ -164,7 +183,7 @@ number would make two copies that differ by it do that to each other whenever
 they take turns. A server that nobody uses leaves after fifteen minutes anyway.
 """
 
-CONTROL = 9
+CONTROL = 10
 ENGINE_SERVER = 1
 
 # The kinds of reading `enqueue` takes (see controller.py, where the rules of each are).

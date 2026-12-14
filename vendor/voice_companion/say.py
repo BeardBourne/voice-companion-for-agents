@@ -6,6 +6,8 @@ front-end. The `vc say` command, the Quick Action and the speak tool all end
 here.
 """
 import hashlib
+import os
+import sys
 import time
 
 from voice_companion import client
@@ -16,8 +18,34 @@ from voice_companion import state
 from voice_companion import voices
 
 SESSION = "vc-say"  # used when no session has the voice
+NO_VOICE = ("No voice is installed, so nothing can be read. Install one with `vc setup piper` (neural), "
+            "`vc setup kokoro` (neural, larger) or `vc setup espeak` (small, robotic).")
 # Why the controller did not take a reading (`why` in its answer), in words for the user.
 NOT_TAKEN = {"held": "a microphone is in use, and nothing is read while it is"}
+
+
+def silent_reason(config, voice_language):
+    """Why nothing can be read on this machine, in words that say what to do, or None when a voice can.
+
+    A machine with no system voices (Linux) reads with an engine. With none installed, the voice a reading
+    would get is one that is not there, and the reading would fail after the one who asked had been told it
+    was read. With an engine and no way to play sound, it fails the same way. A server that answers has
+    opened its sound output, so only a machine with no server running is asked.
+    """
+    if sys.platform == "darwin" or voices.STUBBED:
+        return None
+    from voice_companion import engines
+    from voice_companion.engines import sound
+    chosen = voices.resolve_voice(config.get("voice"), voice_language, config.get("voices"))
+    name = engines.split(chosen)[0]
+    if name is None or name == "fake":
+        return None
+    if not engines.usable(chosen):
+        return NO_VOICE
+    if os.environ.get("VC_ENGINE_SINK") or engines.running(name):
+        return None
+    ok, what, fix = sound.check(portaudio=name != "espeak")
+    return None if ok else "%s %s" % (what, fix)
 
 
 def target_session():
@@ -72,6 +100,9 @@ def read_aloud(source, now=False, kind="final", by="reader", label=None):
         return False, "There is nothing to read."
     config = state.load_config()
     language, voice_language = prepare.languages_of(source, config)
+    silent = silent_reason(config, voice_language)
+    if silent:
+        return False, silent
     text = prepare.prepare(source, language, voice_language, config)
     if not text.strip():
         return False, "There is nothing to read once code and tables are left out."

@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.2.2
+
+2026-12-15. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### What a newcomer meets on Linux
+
+Engine d68cfe6. A stranger installed the plugin on a plain Ubuntu, following only the README, and
+wrote down where they tripped.
+
+- The first session's line is chosen by platform. On Linux it names no Siri voices and no
+  `xcode-select`, and with no voice installed it says so and names the command that installs one.
+- A voice setup checks that sound can be played before it downloads anything, says what to install
+  where it cannot, and a try that failed keeps what it had downloaded.
+- `vc say`, `vc test` and `vc doctor` say so when nothing can be read. `vc doctor` shows a speech
+  that failed as a problem, and says which version is the plugin's and which the engine copy's.
+- Where `vc` is on no PATH, a message that names a `vc` command gives its full path.
+- `vc setup reader` says that the reader app is not public yet, and prints no address.
+- `vc helpers stop` stops everything that runs, for an uninstall.
+
+### The keys of a reader app
+
+The engine's bridge has protocol number 10. A Play that a reader app sends is not asked back to it;
+a sentence the app hands over may begin a paragraph, with the pause a reply has there; and no press
+of Previous or Next leaves a text the app is reading. The reader app needs this version of the voice.
+Nothing changes in how this plugin reads an agent's replies.
+
 ## 0.2.1
 
 2026-12-14. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update

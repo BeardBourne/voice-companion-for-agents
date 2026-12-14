@@ -9,4 +9,7 @@ while [ -L "$SELF" ]; do
     esac
 done
 ROOT=$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd)
+# Where this launcher is, so that a message can name the command in full when `vc` is on no PATH.
+VC_LAUNCHER="$ROOT/bin/vc"
+export VC_LAUNCHER
 exec sh "$ROOT/bin/vc-python" "$ROOT/voice_companion/cli.py" "$@"

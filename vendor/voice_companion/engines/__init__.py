@@ -406,6 +406,33 @@ def hand_over(name, timeout=HANDOVER_TIMEOUT):
 
 
 _STARTED = []
+_WHY = {}  # engine -> what its server said when the last start in this process gave up
+
+
+def _log_size(name):
+    try:
+        return os.path.getsize(log_path(name))
+    except OSError:
+        return 0
+
+
+def _failure_since(name, offset):
+    """The line a server wrote to its log, after `offset`, to say that it could not start; None when it said none."""
+    try:
+        with open(log_path(name), "rb") as handle:
+            handle.seek(offset)
+            lines = handle.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if " engine could not start: " in line:
+            return line.strip()
+    return None
+
+
+def why_not_started(name):
+    """Why the last `start_server` of this process failed, in the server's own words, or None."""
+    return _WHY.get(name)
 
 
 def _spawn(name, warm=False):
@@ -471,6 +498,7 @@ def start_server(name):
         return False
     if answer is not None and not hand_over(name):
         return False
+    began = _log_size(name)
     child = _spawn(name)
     if child is None:
         return False
@@ -481,6 +509,7 @@ def start_server(name):
         if child.poll() not in (None, 0):
             # It gave up, and its log says why. Waiting longer changes nothing.
             # (Exit 0 means another server is starting; that one may answer yet.)
+            _WHY[name] = _failure_since(name, began)
             return False
         time.sleep(0.05)
     return False

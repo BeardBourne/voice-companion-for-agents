@@ -7,11 +7,13 @@ front end's own shortcut does. It asks for that in its `hello` (`"keys": ["play"
 then listens on a datagram socket of its own and leaves an entry beside it in DIR, which says
 where the socket is and which keys it answers.
 
-A controller that is told Play (`resume` or `toggle`) with nothing playing, paused or waiting
-sends the key to the newest bridge that answers it (see Controller._play_idle), and does nothing
-else. The bridge writes `{"event":"play"}`. Its front end reads the selection with `read`, or, with
-nothing selected, hands the key back with `pass`: the bridge tells the controller `passed`, and Play
-does what it does without a reader, which is to read the reply the last ping announced.
+A controller that is told Play (`resume` or `toggle`) sends the key first to the newest bridge that
+answers it, whatever sounds (see Controller._play_with_reader): a selection and Play is always the
+listener's wish to hear it. The bridge writes `{"event":"play"}`. Its front end reads the selection
+with `read`, or, with nothing selected, hands the key back with `pass`: the bridge tells the controller
+`passed`, and Play does what it does without a reader: it pauses what sounds, continues what is paused,
+or reads the reply the last ping announced. A Play that says `ask` false is never sent here: a reader
+front end sent it itself, through its bridge, and decided already that the press is the voice's.
 
 The key helper hands Play over in the same way when no controller runs for the session the keys act
 on: after a login, after a restart, or after a controller left for being idle (see `hand_over`). A

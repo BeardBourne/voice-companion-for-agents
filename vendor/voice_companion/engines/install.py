@@ -25,6 +25,7 @@ import urllib.request
 
 from voice_companion import engines
 from voice_companion import state
+from voice_companion.engines import sound
 
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 USER_AGENT = "voice-companion-setup"
@@ -82,8 +83,8 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
-def fetch(url, target, sha256, size=None, say=None):
-    """Download a file and keep it only if its SHA-256 is the expected one."""
+def fetch(url, target, sha256, size=None, say=None, name=None):
+    """Download a file and keep it only if its SHA-256 is the expected one. `name` heads each progress line."""
     if os.path.exists(target) and sha256_of(target) == sha256:
         return target
     os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
@@ -101,7 +102,7 @@ def fetch(url, target, sha256, size=None, say=None):
                 done += len(block)
                 if say and total > 50 * CHUNK and done * 4 // total > shown:
                     shown = done * 4 // total
-                    say("      %d%% of %s" % (min(100, shown * 25), megabytes(total)))
+                    say("      %s%d%% of %s" % (name + ": " if name else "", min(100, shown * 25), megabytes(total)))
     except (OSError, urllib.error.URLError, ValueError) as error:
         _unlink(partial)
         raise SetupError("Could not download %s: %s" % (url, error))
@@ -120,6 +121,37 @@ def _unlink(path):
         os.unlink(path)
     except OSError:
         pass
+
+
+def _place(source, target):
+    """Put a downloaded file where the engine keeps it, and keep the download as well until setup is done.
+
+    The second name is a hard link, so no disk is spent twice. When setup fails, the engine's folder goes and the
+    downloads stay, so that the next try does not fetch them again; when it works, the downloads go.
+    """
+    _unlink(target)
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copyfile(source, target)
+
+
+def _kept(error, name, downloads, had):
+    """The message of a failed setup: what went wrong, and where the downloads wait for the next try."""
+    text = str(error)
+    if had:
+        text += "\nThe engine you had is back in place."
+    if os.path.isdir(downloads) and os.listdir(downloads):
+        text += ("\nWhat was downloaded stays in %s, so that the next try does not fetch it again. "
+                 "It is deleted when setup works, or by `vc setup %s --remove`." % (downloads, name))
+    return text
+
+
+def _sound_ready(portaudio=True):
+    """Refuse, before anything is downloaded, when this machine cannot play sound."""
+    ok, what, fix = sound.check(portaudio)
+    if not ok:
+        raise SetupError("%s %s Nothing was downloaded." % (what, fix))
 
 
 def _clean_environment():
@@ -296,15 +328,17 @@ def install_kokoro(say=print, dry_run=False):
     home = engines.home(name)
     downloads = os.path.join(engines.ENGINES_DIR, "downloads")
     plan = kokoro_plan()
+    if not dry_run:
+        kokoro_supported()
+        _sound_ready()  # before anything is downloaded
     total = sum(size for _what, _source, size in plan)
     say("Kokoro is an open neural voice that runs on this machine. Setting it up downloads about %s:" % megabytes(total))
     for what, source, size in plan:
         say("  %-32s %7s  from %s" % (what, megabytes(size), source))
     say("It goes into %s and takes about 1 GB of disk." % home)
-    say("Nothing outside that folder changes.")
+    say("Nothing outside %s changes." % state.VC_HOME)
     if dry_run:
         return 0
-    kokoro_supported()
     if _free_bytes(engines.ENGINES_DIR) < KOKORO_DISK_BYTES:
         raise SetupError("There is not enough free disk space; about 1.5 GB is needed during setup.")
     engines.stop_all("shutdown")
@@ -330,7 +364,8 @@ def install_kokoro(say=print, dry_run=False):
         say("1/5  Python runtime")
         runtime = _runtime()
         archive = fetch(RUNTIME["base"] + runtime["file"].replace("+", "%2B"),
-                        os.path.join(downloads, runtime["file"]), runtime["sha256"], runtime["size"], say)
+                        os.path.join(downloads, runtime["file"]), runtime["sha256"], runtime["size"], say,
+                        "Python runtime")
         _extract(archive, home)
         python = os.path.join(home, "python", "bin", "python3")
         if not os.access(python, os.X_OK):
@@ -339,6 +374,7 @@ def install_kokoro(say=print, dry_run=False):
         say("2/5  Speech packages")
         _run([python, "-m", "venv", os.path.join(home, "venv")], 300, "Making the environment")
         _run([engines.python(name), "-m", "pip", "install", "--isolated", "--quiet", "--disable-pip-version-check",
+              "--cache-dir", os.path.join(downloads, "pip"),
               "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", _requirements()],
              1800, "Installing the speech packages")
 
@@ -349,10 +385,10 @@ def install_kokoro(say=print, dry_run=False):
             # The model has `onnx/model.onnx` upstream; here it is just the model.
             local = "model.onnx" if path == "onnx/model.onnx" else path
             cached = os.path.join(downloads, entry["sha256"][:16] + "-" + os.path.basename(path))
-            fetch(base + path, cached, entry["sha256"], entry["size"], say)
+            fetch(base + path, cached, entry["sha256"], entry["size"], say, "model" if local == "model.onnx" else local)
             target = os.path.join(home, "model", local)
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            os.replace(cached, target)
+            _place(cached, target)
 
         say("4/5  Pronunciation data")
         found = _run([engines.python(name), "-c",
@@ -370,10 +406,10 @@ def install_kokoro(say=print, dry_run=False):
             raise SetupError("The engine's first test did not make sound: %s" % result[:200])
     except SetupError as error:
         undo()
-        raise SetupError(str(error) + ("\nThe engine you had is back in place." if had else ""))
+        raise SetupError(_kept(error, name, downloads, had))
     except (OSError, tarfile.TarError, ValueError) as error:
         undo()
-        raise SetupError("Setup stopped: %s%s" % (error, "\nThe engine you had is back in place." if had else ""))
+        raise SetupError(_kept("Setup stopped: %s" % error, name, downloads, had))
     state.write_json(engines.manifest_path(name), {
         "engine": name,
         "model": files["repository"],
@@ -500,15 +536,17 @@ def install_piper(say=print, dry_run=False):
     home = engines.home(name)
     downloads = os.path.join(engines.ENGINES_DIR, "downloads")
     plan = piper_plan()
+    if not dry_run:
+        piper_supported()
+        _sound_ready()  # before anything is downloaded
     total = sum(size for _what, _source, size in plan)
     say("Piper is an open neural voice that runs on this machine. Setting it up downloads about %s:" % megabytes(total))
     for what, source, size in plan:
         say("  %-32s %7s  from %s" % (what, megabytes(size), source))
     say("It goes into %s and takes about 0.7 GB of disk." % home)
-    say("Nothing outside that folder changes.")
+    say("Nothing outside %s changes." % state.VC_HOME)
     if dry_run:
         return 0
-    piper_supported()
     if _free_bytes(engines.ENGINES_DIR) < PIPER_DISK_BYTES:
         raise SetupError("There is not enough free disk space; about 0.7 GB is needed during setup.")
     engines.stop_all("shutdown")
@@ -531,7 +569,8 @@ def install_piper(say=print, dry_run=False):
         say("1/4  Python runtime")
         runtime = _runtime()
         archive = fetch(RUNTIME["base"] + runtime["file"].replace("+", "%2B"),
-                        os.path.join(downloads, runtime["file"]), runtime["sha256"], runtime["size"], say)
+                        os.path.join(downloads, runtime["file"]), runtime["sha256"], runtime["size"], say,
+                        "Python runtime")
         _extract(archive, home)
         python = os.path.join(home, "python", "bin", "python3")
         if not os.access(python, os.X_OK):
@@ -540,6 +579,7 @@ def install_piper(say=print, dry_run=False):
         say("2/4  Speech packages")
         _run([python, "-m", "venv", os.path.join(home, "venv")], 300, "Making the environment")
         _run([engines.python(name), "-m", "pip", "install", "--isolated", "--quiet", "--disable-pip-version-check",
+              "--cache-dir", os.path.join(downloads, "pip"),
               "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", _piper_requirements()],
              1800, "Installing the speech packages")
 
@@ -550,8 +590,9 @@ def install_piper(say=print, dry_run=False):
         os.makedirs(voices, mode=0o700, exist_ok=True)
         for path, entry in sorted(files["files"].items()):
             cached = os.path.join(downloads, entry["sha256"][:16] + "-" + os.path.basename(path))
-            fetch(base + path, cached, entry["sha256"], entry["size"], say)
-            os.replace(cached, os.path.join(voices, os.path.basename(path)))
+            voice = os.path.basename(path).split(".")[0]
+            fetch(base + path, cached, entry["sha256"], entry["size"], say, engines.PIPER_NAMES.get(voice, voice))
+            _place(cached, os.path.join(voices, os.path.basename(path)))
 
         say("4/4  Trying it out")
         result = _run([engines.python(name), engines.SERVER, "--engine", name, "--selftest"], 900,
@@ -560,10 +601,10 @@ def install_piper(say=print, dry_run=False):
             raise SetupError("The engine's first test did not make sound: %s" % result[:200])
     except SetupError as error:
         undo()
-        raise SetupError(str(error) + ("\nThe engine you had is back in place." if had else ""))
+        raise SetupError(_kept(error, name, downloads, had))
     except (OSError, tarfile.TarError, ValueError) as error:
         undo()
-        raise SetupError("Setup stopped: %s%s" % (error, "\nThe engine you had is back in place." if had else ""))
+        raise SetupError(_kept("Setup stopped: %s" % error, name, downloads, had))
     state.write_json(engines.manifest_path(name), {
         "engine": name,
         "model": files["repository"],
@@ -614,6 +655,7 @@ def install_espeak(say=print, dry_run=False):
             say("Install the program, then run this again.")
         return 0
     espeak_supported()
+    _sound_ready(portaudio=False)  # this engine runs on the system Python, which has no PortAudio of its own
     engines.stop_all("shutdown")
     _remove_tree(home)
     os.makedirs(home, mode=0o700)

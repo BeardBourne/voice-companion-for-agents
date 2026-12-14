@@ -22,7 +22,6 @@ import json
 import os
 import re
 import select
-import shutil
 import signal
 import socket
 import struct
@@ -35,6 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from voice_companion import __version__  # noqa: E402
 from voice_companion import engines  # noqa: E402
 from voice_companion import microphone  # noqa: E402
+from voice_companion.engines import sound  # noqa: E402
 from voice_companion import protocol  # noqa: E402
 from voice_companion import state  # noqa: E402
 
@@ -599,7 +599,7 @@ class DeviceSink:
 
 def _pipe_tool():
     """The desktop's raw PCM player, if it has one."""
-    return shutil.which("paplay") or shutil.which("pw-play")
+    return sound.player()
 
 
 class _PipePlayer:
@@ -616,6 +616,8 @@ class _PipePlayer:
     def __init__(self, argv, sample_rate):
         self.sample_rate = sample_rate
         self.peak = None
+        self.name = os.path.basename(argv[0])
+        self.stopped = False  # a player that was killed on purpose has not failed
         self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
 
@@ -665,9 +667,13 @@ class _PipePlayer:
             self.proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             self.abort()
+        if self.proc.returncode not in (0, None) and not self.stopped:
+            # No sound server answered it, say: the sound went nowhere, and nobody was told.
+            raise NoSound("no sound output (%s stopped with exit code %d)" % (self.name, self.proc.returncode))
         return True
 
     def abort(self):
+        self.stopped = True
         try:
             if self.proc.poll() is None:
                 self.proc.kill()
@@ -693,12 +699,8 @@ class PipeSink:
     def open(self, sample_rate, refresh=False):
         tool = _pipe_tool()
         if not tool:
-            raise RuntimeError("no sound player found; install paplay (PulseAudio) or pw-play (PipeWire)")
-        if os.path.basename(tool).startswith("pw-play"):
-            argv = [tool, "--raw", "--rate", str(sample_rate), "--channels", "1", "--format", "s16"]
-        else:
-            argv = [tool, "--raw", "--format=s16le", "--rate=%d" % sample_rate, "--channels=1"]
-        return _PipePlayer(argv, sample_rate)
+            raise NoSound("no sound output (no sound player found: paplay for PulseAudio or pw-play for PipeWire)")
+        return _PipePlayer(sound.pipe_argv(tool, sample_rate), sample_rate)
 
 
 def make_sink(name):
@@ -710,18 +712,27 @@ def make_sink(name):
     if choice == "device":
         return DeviceSink()
     try:
-        return DeviceSink()
-    except Exception:
-        # PortAudio is missing. On Linux the desktop's player is always there.
-        if sys.platform != "darwin" and _pipe_tool():
+        sink = DeviceSink()
+        if sys.platform != "darwin":
+            sink.module.query_devices(kind="output")  # PortAudio may be here and have no output
+        return sink
+    except Exception as error:
+        # PortAudio is missing, or has no output. On a Linux desktop the player is there.
+        if sys.platform == "darwin":
+            raise
+        if _pipe_tool():
             return PipeSink()
-        raise
+        raise NoSound(sound.words(error))
 
 
 # --- the server --------------------------------------------------------------------
 
 class Failed(Exception):
     """Synthesis or playback failed; the message is for the user."""
+
+
+class NoSound(Failed):
+    """The sound output cannot be used: it is missing, or nothing answers it. The message says so in words."""
 
 
 def _closed(conn):
@@ -973,7 +984,12 @@ class Server:
                                             or not getattr(self.player, "reusable", True)):
                 self._drop_player_locked()
             if self.player is None:
-                self.player = self.sink.open(rate, refresh=moved)
+                try:
+                    self.player = self.sink.open(rate, refresh=moved)
+                except NoSound:
+                    raise
+                except Exception as error:
+                    raise NoSound(sound.words(error)) from error
                 self.player_rate = rate
             self.player.begin()
             return self.player
@@ -1215,7 +1231,7 @@ def selftest(name):
         finally:
             player.close()
     except Exception as error:
-        print("selftest failed: the sound output cannot be used: %s: %s" % (type(error).__name__, error))
+        print("selftest failed: %s" % (error if isinstance(error, NoSound) else sound.words(error)))
         return 1
     print("ok: loaded in %.1fs, %.1fs of sound in %.1fs" % (loaded - began, seconds, made - loaded))
     return 0
@@ -1235,8 +1251,10 @@ def main():
             return 0  # another server for this engine is running
     except Exception as error:
         # Whoever started us waits for a socket that will never come; say why.
-        state.log("ENGINE %s could not start: %s: %s" % (args.engine, type(error).__name__, str(error)[:200]))
-        print("The %s engine could not start: %s: %s" % (args.engine, type(error).__name__, error), file=sys.stderr)
+        title = engines.ENGINES.get(args.engine, {}).get("title", args.engine)
+        why = str(error) if isinstance(error, NoSound) else "%s: %s" % (type(error).__name__, error)
+        state.log("ENGINE %s could not start: %s" % (args.engine, why[:200]))
+        print("The %s engine could not start: %s" % (title, why), file=sys.stderr)
         return 1
     if args.warm:
         threading.Thread(target=server._warm, daemon=True).start()

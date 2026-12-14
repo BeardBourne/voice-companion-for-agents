@@ -12,8 +12,10 @@ taken up again, and a replay gives way to anything new.
 The previous and next keys move by a sentence when pressed once and by a paragraph
 when pressed twice quickly. The first press acts at once; a second one within
 DOUBLE_PRESS seconds turns the step into a paragraph step, counted from where the
-listener was before the first. A cue (see cues.py) is played like a sentence but
-is not one: the keys step over it.
+listener was before the first. While a text that a reader front end hands over
+in batches is being read, no press leaves it (see Controller._text_within), and
+the paragraph step never does (see paragraph_forward). A cue (see cues.py) is
+played like a sentence but is not one: the keys step over it.
 
 Every reading has a kind, and the kind decides where it goes and what it cuts
 (see KINDS below and docs/architecture.md, "Kinds and priorities"). A cut is
@@ -308,9 +310,9 @@ def _pause(milliseconds):
 
 
 # What a reading given as segments is made of: its chunks, which of them are cues, the hints
-# the cues offer, the silence before some chunks, the first words of the text, and the source of
-# each chunk (a list as long as the chunks).
-Pieces = collections.namedtuple("Pieces", "chunks cues hints leads first sources")
+# the cues offer, the silence before some chunks, the first words of the text, the source of
+# each chunk (a list as long as the chunks), and the chunks a segment said begin a paragraph.
+Pieces = collections.namedtuple("Pieces", "chunks cues hints leads first sources paragraphs")
 
 
 def _source(value):
@@ -343,8 +345,13 @@ def _segment_chunks(segments, language):
     for a block of a front end's document (the reader bridge's "Table on screen.")
     carries the id of that block, so that the front end is told when the voice comes
     to it. A cue of a reply carries none.
+
+    A text segment may say `paragraph` true: it begins a paragraph (the reader bridge's mark). Its
+    first chunk is then in `paragraphs`, a start for the two presses that move by a paragraph, and
+    the pause between two paragraphs (PARAGRAPH_MS) leads it, or the longer silence after a cue.
     """
     chunks, cues, hints, leads, silence, first, sources = [], set(), {}, {}, 0, None, []
+    paragraphs = set()
     for segment in segments if isinstance(segments, list) else []:
         if not isinstance(segment, dict) or not isinstance(segment.get("text"), str):
             continue
@@ -369,13 +376,18 @@ def _segment_chunks(segments, language):
             if first is None:
                 first = segment["text"]
             source = _source(segment.get("source"))
+            opens = segment.get("paragraph") is True
             for number, chunk in enumerate(_chunks(segment["text"], language)):
-                if number == 0 and silence:
-                    leads[len(chunks)] = silence
+                if number == 0:
+                    lead = max(silence, PARAGRAPH_MS if opens else 0)
+                    if lead:
+                        leads[len(chunks)] = lead
+                    if opens:
+                        paragraphs.add(len(chunks))
                 chunks.append(chunk)
                 sources.append(source)
             silence = 0
-    return Pieces(chunks, cues, hints, leads, first, sources)
+    return Pieces(chunks, cues, hints, leads, first, sources, paragraphs)
 
 
 def _within(payload):
@@ -384,6 +396,17 @@ def _within(payload):
     if not isinstance(value, list):
         return None
     return {name for name in value if isinstance(name, str)}
+
+
+def _text_starts(batches):
+    """Where the paragraphs of a text handed over in batches begin, in order: (batch, sentence) pairs.
+
+    The text begins one, and within each batch so do the sentences its marks and pauses give
+    (Reading.paragraph_starts). A batch that goes on with the one before it begins one only when
+    its first sentence is marked: where a batch begins is the front end's choice, not the text's.
+    """
+    return [(place, number) for place, batch in enumerate(batches) for number in batch.paragraph_starts()
+            if number > 0 or place == 0 or batch.opens_paragraph()]
 
 
 def _ahead(reading, index):
@@ -608,12 +631,13 @@ class Reading:
         self.leads = {}  # chunk -> the silence, in ms, that comes before it when it follows another
         self.hinted = {}  # chunk -> whether its hint was said, decided when it was first heard
         self.sources = [None] * len(self.chunks)  # chunk -> the source its segment carried, if it had one
+        self.paragraphs = set()  # the chunks a segment said begin a paragraph (see _segment_chunks)
         title = text
         if segments:
             found = _segment_chunks(segments, self.language)
             if any(index not in found.cues for index in range(len(found.chunks))):  # cues alone are no reading
                 self.chunks, self.cues, self.hints, self.leads = found.chunks, found.cues, found.hints, found.leads
-                self.sources = found.sources
+                self.sources, self.paragraphs = found.sources, found.paragraphs
                 title = found.first or text
         # The sentences are the chunks that are not cues. `numbers` says which sentence each
         # chunk belongs to: a cue belongs to the one before it, or to none (-1) at the start.
@@ -638,16 +662,24 @@ class Reading:
     def paragraph_starts(self):
         """The numbers of the sentences that begin a paragraph: the first, and each one a long
         pause stands before (the renderer writes 700 ms between paragraphs, 900 before a heading,
-        at the start of the chunk that opens the paragraph)."""
+        at the start of the chunk that opens the paragraph), and each one its segment marked."""
         starts = [0]
         for chunk, text in enumerate(self.chunks):
             if chunk in self.cues:
                 continue
             match = re.match(r"\s*\[\[slnc (\d+)\]\]", text)
             number = self.numbers[chunk]
-            if match and int(match.group(1)) >= PARAGRAPH_MS and number > starts[-1]:
+            opens = chunk in self.paragraphs or (match and int(match.group(1)) >= PARAGRAPH_MS)
+            if opens and number > starts[-1]:
                 starts.append(number)
         return starts
+
+    def opens_paragraph(self):
+        """True when the first sentence is marked as the start of a paragraph (see _segment_chunks).
+
+        Every reading begins with a paragraph of its own (paragraph_starts), but a batch of a reader
+        front end that goes on with the batch before it begins one only when its first sentence says so."""
+        return self.start_of(0) in self.paragraphs
 
     def brief(self, index):
         return {
@@ -2352,6 +2384,17 @@ class Controller:
             return self.status()
         return self._play_default(command)
 
+    def _play_unasked(self, command):
+        """A Play a reader front end pressed itself (`ask` false): no reader front end is asked about it.
+
+        That front end decided that the press is the voice's before it sent it (the bridge's `key`
+        play, and its own `toggle` and `resume`): asked back, it would read its selection in place of
+        what sounds. So Play does at once what it does without a reader's answer. A Play that waited
+        for a reader's answer is over: this press is the newer one."""
+        self.play_ask = None
+        state.log("PLAY from a reader front end: no reader is asked")
+        return self._play_default(command)
+
     def _play_default(self, command):
         """Play without a reader's answer: pause, continue, or read the reply the last ping announced.
 
@@ -2474,6 +2517,29 @@ class Controller:
             return reading, len(reading.chunks) - 1, 0.0, False
         return None, 0, 0.0, False
 
+    def _batches(self, reading):
+        """The batches of the text that `reading` belongs to, in order, when a reader front end hands it over.
+
+        The reader bridge hands a text over as a `read` and the `append`s after it, and each append
+        names the batch it goes on with (`continues`). The batches in the list that are linked in
+        this way are one text for the two presses that move by a paragraph. A reading that nothing
+        links is a text of its own.
+        """
+        known = {item.id: item for item in self.history}
+        first, seen = reading, {reading.id}
+        while first.continues in known and first.continues not in seen:
+            first = known[first.continues]
+            seen.add(first.id)
+        batches, seen = [first], {first.id}
+        while True:
+            later = next((item for item in self.history
+                          if item.continues == batches[-1].id and item.id not in seen), None)
+            if later is None:
+                break
+            batches.append(later)
+            seen.add(later.id)
+        return batches if reading in batches else [reading]
+
     def _goto(self, reading, chunk):
         """Read a reading from one of its sentences, on whichever stream it is."""
         chunk = max(0, min(len(reading.chunks) - 1, chunk))
@@ -2513,11 +2579,24 @@ class Controller:
         (see PARAGRAPH_MS). From anywhere in the current paragraph, past its start, this goes to
         the start of the paragraph before; at the first paragraph of a reply, back into the last
         paragraph of the one before.
+
+        A text that a reader front end hands over in batches (a reading that `reads_on`) is one
+        text here (see _batches): the paragraph before may be in the batch before, and from the
+        first paragraph of the text this goes to its start, never into the reading before it.
         """
         reading, chunk, _heard, _active = origin or self._position()
         if reading is None:
             return {"ok": False, "error": "no history"}
         number = reading.sentence_of(chunk)
+        if reading.reads_on:
+            # A text a reader front end hands over: never out of it, into the reading before it.
+            batches = self._batches(reading)
+            starts = _text_starts(batches)
+            where = (batches.index(reading), number)
+            here = max([start for start in starts if start <= where] or starts[:1])
+            before = [start for start in starts if start < here]
+            place, start = before[-1] if before else starts[0]
+            return self._goto(batches[place], batches[place].start_of(start))
         starts = reading.paragraph_starts()
         here = max([start for start in starts if start <= number] or [0])
         before = [start for start in starts if start < here]
@@ -2539,6 +2618,10 @@ class Controller:
 
         A move by a reply is all that a second quick press would do (see press), as it is for the
         sentence step.
+
+        In a text that a reader front end hands over in batches (a reading that `reads_on`), the next
+        paragraph may be in a batch that goes on with this one. With none known, this press does
+        nothing more: the text is still being read, and the sentence step of the first press stands.
         """
         if self.current is not None and self.current.kind in LIVE_ONLY:
             return self.reply_forward(), True
@@ -2546,6 +2629,18 @@ class Controller:
         if reading is None:
             return self.reply_forward(), True
         number = reading.sentence_of(chunk)
+        if reading.reads_on:
+            batches = self._batches(reading)
+            where = (batches.index(reading), number)
+            later = [start for start in _text_starts(batches) if start > where]
+            if not later:
+                return {"ok": True}, False
+            place, start = later[0]
+            for passed in batches[where[0] + 1:place]:
+                if passed in self.queue:  # a batch the step goes past is not read after the one it goes to
+                    self.queue.remove(passed)
+                    passed.status = "skipped"
+            return self._goto(batches[place], batches[place].start_of(start)), False
         later = [start for start in reading.paragraph_starts() if start > number]
         if later:
             return self._goto(reading, reading.start_of(later[0])), False
@@ -2682,6 +2777,9 @@ class Controller:
         follows; the second one then moves by a paragraph from where the listener
         was before the first. `at` is when the key was pressed, if the sender
         knows better than the moment its message arrived here.
+
+        While a text that a reader front end hands over is being read, no press
+        leaves it (see _text_within); a reply keeps every rule.
         """
         if state.is_disabled():
             return {"ok": False, "error": "disabled"}
@@ -2706,12 +2804,27 @@ class Controller:
                             "reply": reply}
             return self._moved(result)
         origin = self._position()
+        within = self._text_within(origin)
         if key == "previous":
-            result, reply = self.sentence_back(origin), False
+            result, reply = self.sentence_back(origin, within), False
         else:
-            result, reply = self.sentence_forward(origin)
+            result, reply = self.sentence_forward(origin, within)
         self.gesture = {"key": key, "at": at, "origin": origin, "reply": reply}
         return self._moved(result)
+
+    def _text_within(self, origin):
+        """The readings one press may go to: the batches of a text a reader front end is reading, or None for any.
+
+        While such a text plays or is paused, no key leaves it, as the bridge's own `back` and
+        `forward` never did: Previous at its first sentence says that sentence again, and Next at
+        the last sentence handed over does nothing, and the voice reads on. Only Stop, the end of
+        the text, or another reading that takes the voice end it. A reply keeps every rule of the
+        keys, and so does a text that has ended.
+        """
+        reading, _chunk, _heard, active = origin
+        if reading is None or not active or not reading.reads_on:
+            return None
+        return {batch.id for batch in self._batches(reading)}
 
     def history_list(self):
         return {
@@ -3169,10 +3282,10 @@ class Controller:
             return self.enqueue(payload)
         if command == "pause":
             return self.pause()
-        if command == "resume":
-            return self._play_with_reader("resume")
-        if command == "toggle":
-            return self._play_with_reader("toggle")
+        if command in ("resume", "toggle"):
+            if payload.get("ask") is False:
+                return self._play_unasked(command)
+            return self._play_with_reader(command)
         if command == "passed":
             return self.key_passed(payload.get("key"), payload.get("taken") is True)
         if command == "interrupt":

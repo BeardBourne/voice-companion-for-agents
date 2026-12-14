@@ -5,4 +5,4 @@ pinned copy in vendor/, a package of its own, voice_companion. Nothing here
 shadows it.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"

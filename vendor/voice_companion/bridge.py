@@ -8,7 +8,7 @@ standard output, each flushed at once. docs/architecture.md tells the whole stor
 
     {"cmd":"hello","client":"reader-mac","version":"0.1","keys":["play"]}
     {"cmd":"read","batch":1,"language":null,"rate":null,"title":"Slack","sentences":[{"id":1,"text":"First sentence."}]}
-    {"cmd":"append","batch":2,"sentences":[{"id":2,"text":"Second one."}]}
+    {"cmd":"append","batch":2,"sentences":[{"id":2,"text":"Second one."},{"id":3,"label":"table"}]}
     {"cmd":"pause"}  {"cmd":"resume"}  {"cmd":"toggle"}    the voice in the reading going on
     {"cmd":"back"}  {"cmd":"forward"}       a sentence back or on, within the readings of this bridge
     {"cmd":"rate","rate":250}               a new speed (words a minute; null for the setting), at once
@@ -18,7 +18,8 @@ standard output, each flushed at once. docs/architecture.md tells the whole stor
     {"cmd":"state"}                         what the voice is doing now; and from then on, every change of it
     {"cmd":"stop"}   {"cmd":"quit"}
 
-    {"event":"hello","engine":"0.1.0","protocol":8,"commands":[...],"cues":["nothing","end"],"rate":204,"speed":1,"rates":[90,400]}
+    {"event":"hello","engine":"0.1.0","protocol":9,"commands":[...],"cues":["nothing","end"],
+     "labels":["table","code","diagram","formula"],"rate":204,"speed":1,"rates":[90,400]}
     {"event":"sentence","id":2}     the voice has started sentence 2, also after a key moved it there
     {"event":"paused"}  {"event":"resumed"}
     {"event":"rate","rate":250}     the speed of this bridge's readings from now on
@@ -87,6 +88,19 @@ whatever changed it. One that never asks is never told: an older front end sees 
 know. `commands` in the hello lists `key`, `cue` and `state`. Its protocol number is 7 since one voice at a
 time, which came with them, and 8 since the sound of the end is asked for and never played by the bridge.
 
+A sentence may be a `label` in place of a `text`: the name of a block that the front end does not
+hand over to be read, because it is for the eyes: a table, a block of code, a diagram, a formula.
+The voice says the label of that block there, in the language of the reading and as it says it in
+an agent's reply ("Table on screen.", a little quieter, with a silence around it, and the first few
+times the hint to pause), and reads on with the sentence after it. `labels` in the hello lists the
+names a bridge takes; a bridge from before it lists none and refuses such a sentence, so a front
+end hands over a label only where the hello names it. A label has an id as a sentence has, and
+`sentence` is written with that id when the voice comes to it, so that the front end can show
+which block is meant. It is not a sentence for the keys: `back` and `forward` and the keys
+Previous and Next do not stop at it. In a language that has no words for it nothing is said,
+and no event is written, as for a sentence the rules leave nothing of. Its protocol number is 9
+since a label carries its id to the controller (see protocol.py).
+
 A `read`, with the `append`s that follow it, ends with exactly one `finished` or `stopped`.
 A new `read` while one is going on ends it: the old one gets `stopped` with the reason
 "replaced", and only then come the events of the new one.
@@ -114,6 +128,7 @@ import time
 
 from voice_companion import __version__
 from voice_companion import client
+from voice_companion import cues
 from voice_companion import keyhelper
 from voice_companion import ownership
 from voice_companion import prepare
@@ -138,6 +153,9 @@ COMMANDS = ("hello", "read", "append", "pause", "resume", "toggle", "back", "for
 # The short sounds a front end may ask for with `cue` (the hello lists them). The controller has one more,
 # `arrived`, which it plays by itself when something comes to wait for the voice.
 CUES = ("nothing", "end")
+# The blocks a front end may name with a `label` in place of a sentence's text (the hello lists them): what the
+# voice names and does not read, in an agent's reply as well (cues.py).
+LABELS = cues.LABELS
 PASS_SECONDS = 10.0  # how long a `pass` may come after the `play` it answers
 STATE_SECONDS = 1.0  # a front end that asked for the state is told of a change at most this often
 # What a key says to a controller, in the words of the protocol: Play is the key that pauses and plays,
@@ -256,6 +274,7 @@ class Bridge:
         self.tells_state = False  # the front end asked for the state: it is told of every change from then on
         self.state_told = None  # the last `state` written, as sounding.now gave it
         self.unanswered = False  # the controller was slow to answer the last reading handed to it (see _add)
+        self.hinted = False  # a label of the reading going on has offered the hint to pause (see _segments)
         self.next_state = 0.0  # when the state is looked at next
 
     # --- what is written -------------------------------------------------
@@ -316,7 +335,7 @@ class Bridge:
         config = state.load_config()
         listening = self._listen(readers.wanted(command.get("keys")), command.get("client"))
         self.write({"event": "hello", "engine": __version__, "protocol": protocol.CONTROL,
-                    "commands": list(COMMANDS), "cues": list(CUES), "rate": config.get("rate"),
+                    "commands": list(COMMANDS), "cues": list(CUES), "labels": list(LABELS), "rate": config.get("rate"),
                     "speed": config.get("speed"),
                     "rates": [state.MIN_RATE, state.MAX_RATE]})
         if listening:
@@ -381,7 +400,9 @@ class Bridge:
             pass  # no controller: nothing would play
 
     def _sentences(self, command):
-        """The (id, text) pairs of a read or an append. A problem names what is wrong."""
+        """The (id, text, label) of each sentence of a read or an append. A problem names what is wrong.
+
+        A sentence has its text, or the label of a block in its place: then the text is "" here."""
         items = command.get("sentences")
         if not isinstance(items, list) or not items:
             raise Problem("sentences must be a list with something in it")
@@ -389,10 +410,19 @@ class Bridge:
             raise Problem("at most %d sentences at a time" % MAX_SENTENCES)
         found, size = [], 0
         for number, item in enumerate(items, 1):
-            if not isinstance(item, dict) or not _is_id(item.get("id")) or not isinstance(item.get("text"), str):
+            if not isinstance(item, dict) or not _is_id(item.get("id")):
+                raise Problem("sentence %d needs an id (a number or text) and its text" % number)
+            if item.get("label") is not None:
+                if item.get("text") is not None:
+                    raise Problem("sentence %d has a text and a label: it takes one of them" % number)
+                if not isinstance(item["label"], str) or item["label"] not in LABELS:
+                    raise Problem("sentence %d: its label must be one of %s" % (number, ", ".join(LABELS)))
+                found.append((item["id"], "", item["label"]))
+                continue
+            if not isinstance(item.get("text"), str):
                 raise Problem("sentence %d needs an id (a number or text) and its text" % number)
             size += len(item["text"])
-            found.append((item["id"], item["text"]))
+            found.append((item["id"], item["text"], None))
         if size > MAX_CHARACTERS:
             raise Problem("at most %d characters at a time" % MAX_CHARACTERS)
         return found
@@ -400,16 +430,30 @@ class Bridge:
     def _languages(self, sentences, given, config):
         """(the language the text is written in, the language of the voice that reads it), as `vc say` finds them."""
         if given is None:
-            return prepare.languages_of(" ".join(text for _identifier, text in sentences), config)
+            return prepare.languages_of(" ".join(text for _identifier, text, _label in sentences), config)
         tag = _language(given) if isinstance(given, str) else None
         if tag is None:
             raise Problem("language must be null or a language code such as en or ja")
         return tag, voices.reading_language(config, tag)
 
     def _segments(self, sentences, language, voice_language, config):
-        """A segment for each sentence the rules leave something to say of; the others are skipped."""
+        """A segment for each sentence the rules leave something to say of; the others are skipped.
+
+        A label is the cue of its block, as a reply has it (prepare.segments): a silence before it and after
+        it, and the hint to pause with the first label of a reading. It carries the id of its sentence as a
+        text segment does, so that the controller says when the voice comes to it. In a language that has
+        no words for it there is no segment, and nothing is said."""
         segments = []
-        for identifier, text in sentences:
+        for identifier, text, label in sentences:
+            if label is not None:
+                made = prepare.cue(label, voice_language, hint=None if self.hinted else "pause",
+                                   after=cues.BLOCK_SILENCE_MS, before=cues.BLOCK_LEAD_MS)
+                for segment in made:
+                    segment["source"] = identifier
+                    if segment.get("hint"):
+                        self.hinted = True  # a reading with three tables is told once
+                segments.extend(made)
+                continue
             try:
                 words = prepare.prepare(text, language, voice_language, config)
             except Exception as error:  # a sentence the rules cannot take is skipped, and the rest is read
@@ -475,6 +519,7 @@ class Bridge:
             self._finish("stopped", "off")  # the end of this read
             return
         language, voice_language = self._languages(sentences, given, config)
+        self.hinted = False  # a new reading: its first label offers the hint again
         segments = self._segments(sentences, language, voice_language, config)
         rate = self._rate(command.get("rate"), config)
         if not segments:

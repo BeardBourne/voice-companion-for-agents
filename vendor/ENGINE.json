@@ -1,8 +1,8 @@
 {
   "engine": "voice-companion-engine",
-  "commit": "0bad852f461ca0f2085977344dc4970708032154",
+  "commit": "17c0736a142323133173e3dbd260cdb1522b678a",
   "version": "0.1.0",
-  "protocol": 8,
+  "protocol": 9,
   "files": 52,
-  "sha256": "4508bb6cedb00967dd6d46006f52f64f15fbe2eec4d41021869590df7ec0b846"
+  "sha256": "01a02a6dd7bebde7e730077380f6edbc0efa5df2915f33c19ec044eae18f5afb"
 }

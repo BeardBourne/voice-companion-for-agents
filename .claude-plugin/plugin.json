@@ -1,7 +1,7 @@
 {
   "name": "voice-companion",
   "displayName": "Voice Companion",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Hear your coding agent: its replies read aloud on macOS and Linux as it wrote them, in your language, with media-key control. Speech stays on your machine.",
   "author": {
     "name": "BeardBourne",

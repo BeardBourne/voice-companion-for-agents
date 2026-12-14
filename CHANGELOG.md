@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.1
+
+2026-12-14. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### The reader app names a table instead of reading it
+
+Engine 17c0736. In a reply the voice says "Table on screen." where a table stands and reads none of
+its cells. The reader app read every cell of every table it met. The engine's bridge now takes a
+label in place of a sentence's text and says it as it does in a reply, and tells the app when the
+voice comes to it, so that the app can show which table is meant. The bridge's protocol number is 9;
+the app goes on working with number 8 and reads a table by its rows there. Nothing changes in how
+this plugin reads an agent's replies.
+
 ## 0.2.0
 
 The second release, 2026-12-14. Claude Code keeps the copy of a plugin it has for as long as the

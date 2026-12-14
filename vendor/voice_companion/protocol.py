@@ -88,6 +88,15 @@ changed: `cue` took `end` before, and a controller of number 7 would misread not
 the next reading all the same, which is what one number for both conversations costs. No copy with number
 7 was released.
 
+CONTROL is 9 since a cue may carry a source. A front end that reads a document hands over the label of a
+block in place of a sentence (the reader bridge's `label`: "Table on screen." where a table stands), and it
+shows which block is meant while the label is said. The cue carries the id of that sentence as its `source`,
+and the controller hands it back in `where` and in the `trail`, as it does for a text segment. A controller of
+number 8 takes the field without a word and says the label with no source: the front end is never told that
+the voice came to it, the case that raised the number to 2. With number 9 it is asked to retire at the next
+reading. The hello of the bridge lists the labels it takes (`labels`), so a front end hands one over only to a
+bridge that knows them, and one that meets an older bridge reads the block or leaves it out by its own rule.
+
 The hold of speech while a microphone is in use needed no number of its own. The
 `held` and `held_by` fields of `status` are answers that a copy which does not know
 them ignores.
@@ -155,7 +164,7 @@ number would make two copies that differ by it do that to each other whenever
 they take turns. A server that nobody uses leaves after fifteen minutes anyway.
 """
 
-CONTROL = 8
+CONTROL = 9
 ENGINE_SERVER = 1
 
 # The kinds of reading `enqueue` takes (see controller.py, where the rules of each are).

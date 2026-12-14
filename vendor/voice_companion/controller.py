@@ -338,8 +338,11 @@ def _segment_chunks(segments, language):
     The silence after a cue leads the sentence after it, where every voice honours a
     pause; a short beat of our own leads a cue, or the cue's `before` when it asks for more. A label with no words is left out and
     its silence stays. `first` is the first text of the reading, which gives its
-    title: a cue never does. A text segment may carry a `source`; every chunk that
-    comes from it has that source, and a cue has none.
+    title: a cue never does. A segment may carry a `source`; every chunk that comes
+    from a text segment has its source, and a cue has its own: the label that stands
+    for a block of a front end's document (the reader bridge's "Table on screen.")
+    carries the id of that block, so that the front end is told when the voice comes
+    to it. A cue of a reply carries none.
     """
     chunks, cues, hints, leads, silence, first, sources = [], set(), {}, {}, 0, None, []
     for segment in segments if isinstance(segments, list) else []:
@@ -360,7 +363,7 @@ def _segment_chunks(segments, language):
                 hints[len(chunks)] = (name, longer)
             cues.add(len(chunks))
             chunks.append(words)
-            sources.append(None)
+            sources.append(_source(segment.get("source")))
             silence = after
         elif segment["text"].strip():
             if first is None:
@@ -2781,7 +2784,7 @@ class Controller:
         None when nothing is playing or paused. `reading` is the id the front end gave the reading
         when it added it, so that it can tell its own readings from others. `chunk` counts from 0
         and `chunks` counts every chunk, cues included; `source` is what the segment that chunk
-        came from carried, or None (a cue, or a segment that had none). While a replay is audible
+        came from carried, or None (a segment that had none, as the cues of a reply). While a replay is audible
         it is the replay that is meant, as for pause and resume.
         """
         reading = self._active_reading()

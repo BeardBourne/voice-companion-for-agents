@@ -494,7 +494,35 @@ def transcript_title(path, limit=TITLE_SCAN):
 
 
 def name(session_id, cwd=None, transcript_path=None, title=None):
-    """What a session is called when a ping names it, and in its record.
+    """What a session is called when a ping names it, and in its record: its name (see _name), then where it runs
+    when its record knows (places.py, note_place): "Fix login bug in VS Code"."""
+    from vc_agents import places
+    return places.named(_name(session_id, cwd, transcript_path, title), place(session_id))
+
+
+def place(session_id):
+    """Where the session runs, as its record keeps it: "the terminal", "VS Code"; "" when it is not known."""
+    found = standing.read(session_id).get("place")
+    return found if isinstance(found, str) else ""
+
+
+def note_place(session_id, refresh=False):
+    """Find where the session runs and keep it in its record, once a session, or again with `refresh` (a session
+    that starts or comes back). A hook that no agent ran finds nothing and keeps nothing (places.find). Never fails.
+    """
+    try:
+        if not refresh and "place" in standing.read(session_id):
+            return
+        from vc_agents import places
+        found = places.find()
+        if found is not None:
+            standing.update(session_id, place=found)
+    except Exception:
+        pass
+
+
+def _name(session_id, cwd=None, transcript_path=None, title=None):
+    """What a session is called, before where it runs.
 
     The name somebody gave it last, as its transcript holds it (a rename shows there at once,
     while the title Claude Code hands the hook can be the one from before); else that title

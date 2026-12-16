@@ -352,6 +352,8 @@ def main():
     transcript_path = data.get("transcript_path") if isinstance(data.get("transcript_path"), str) else None
     own = sessions.own_message(data)
     # The record names the session as its pings will: the title Claude Code hands over, else its transcript's.
+    # Where the session runs is found once, and again when it starts or comes back: its name says it (places.py).
+    sessions.note_place(session_id, refresh=event == "SessionStart" and source != "compact")
     if event == "SessionStart":
         sessions.note_start(session_id, cwd, title, source, transcript_path)
     else:

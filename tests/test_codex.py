@@ -156,29 +156,85 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("left as it is", said)
 
-    def test_trust_is_read_from_codexs_settings(self):
-        self.assertEqual(self.vc("install")[0], 0)
-        path = os.path.join(self.codex, "hooks.json")
-        keys = install.ours_in_file(path)
-        self.assertEqual(len(keys), len(install.EVENTS))
-        self.assertIn("%s:stop:0:0" % path, keys)
-        self.assertIn("%s:user_prompt_submit:0:0" % path, keys)
-        config = "\n".join('[hooks.state."%s"]\ntrusted_hash = "sha256:00"\n' % key for key in keys[:-1])
-        config += '\n[hooks.state."%s"]\ntrusted_hash = "sha256:00"\nenabled = false\n' % keys[-1]
-        with open(os.path.join(self.codex, "config.toml"), "w", encoding="utf-8") as handle:
-            handle.write('model = "m"\n\n[hooks.state]\n\n' + config)
-        self.assertEqual(install.trusted(path, self.codex), (len(keys) - 1, len(keys)))
-        code, said = self.vc()
-        self.assertIn("Codex trusts them (7 of 8)", said)
-        self.assertIn("Trust all", said)
+    def ran(self, session, place):
+        """A hook of the hooks file runs under Codex, in a session at `place`, as Codex would run it."""
+        env = dict(self.env, VC_AGENT="codex", VC_PLACE=place, VC_MEDIA="0", VC_SAY=os.path.join(self.tmp.name, "x"))
+        payload = {"session_id": session, "transcript_path": os.path.join(self.codex, "rollout-none.jsonl"),
+                   "cwd": CWD, "hook_event_name": "SessionStart", "source": "startup", "model": "m"}
+        done = subprocess.run(["sh", HOOK, "start"], input=json.dumps(payload), capture_output=True, text=True,
+                              env=env, timeout=30)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
 
-    def test_the_plugins_trust_is_counted_when_the_plugin_is_the_way_in(self):
+    def assert_not_run(self, said):
+        self.assertIn("Codex has not run them since they were written", said)
+        self.assertIn("no --profile", said)
+        self.assertIn("once more in each profile", said)
+        self.assertIn("cannot see whether Codex trusts them", said)
+        self.assertNotRegex(said, r"(?m)(^|\. )Codex trusts")  # never said as a fact
+        self.assertNotIn("Codex ran", said)
+
+    def test_a_run_is_noted_at_most_once_a_minute_for_each_place(self):
+        code = ("import sys; sys.path[:0] = [%r, %r]\nfrom vc_agents.codex import install as i\n"
+                "print([i.note_run('hooks-file', 'the terminal', 1000), i.note_run('hooks-file', 'the terminal', 1030),"
+                " i.note_run('hooks-file', 'VS Code', 1030), i.note_run('hooks-file', 'the terminal', 1061)])"
+                % (ROOT, ENGINE))
+        done = subprocess.run([sys.executable, "-c", code], env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.stdout.strip(), "[True, False, True, True]", done.stderr)
+
+    def test_nothing_ran_yet_says_what_to_do_and_claims_no_trust(self):
+        code, said = self.vc("install")
+        self.assertEqual(code, 0, said)
+        self.assert_not_run(said)
+        self.assert_not_run(self.vc()[1])
+
+    def test_a_run_before_the_hooks_were_written_does_not_count(self):
+        self.ran("s-before", "the terminal")
+        code, said = self.vc("install")
+        self.assert_not_run(said)
+        self.assert_not_run(self.vc()[1])
+
+    def test_a_run_after_the_install_is_shown_with_its_place_and_the_places_not_seen(self):
+        self.vc("install")
+        self.ran("s-one", "the terminal")
+        said = self.vc()[1]
+        self.assertRegex(said, r"Codex ran them in the terminal \(today \d\d:\d\d\)\n")
+        self.assertIn("Not seen yet: the Codex app, VS Code", said)
+        self.assertNotIn("Codex has not run them", said)
+        # Typed again, the hooks file is not written again, so the run still counts.
+        code, again = self.vc("install")
+        self.assertIn("were in", again)
+        self.assertRegex(again, r"Codex ran them in the terminal \(today \d\d:\d\d\)\.\nNot seen yet: the Codex app, "
+                                r"VS Code\.")
+
+    def test_runs_in_two_places_are_each_shown(self):
+        self.vc("install")
+        self.ran("s-one", "the terminal")
+        self.ran("s-two", "VS Code")
+        said = self.vc()[1]
+        self.assertRegex(said, r"Codex ran them in VS Code \(today \d\d:\d\d\), the terminal \(today \d\d:\d\d\)")
+        self.assertIn("Not seen yet: the Codex app", said)
+
+    def test_entries_left_in_codexs_settings_prove_nothing(self):
+        # Trust entries at our places, from other hooks of an earlier test: their hashes no longer fit.
+        path = os.path.join(self.codex, "hooks.json")
+        events = ("session_start", "user_prompt_submit", "pre_tool_use", "permission_request", "post_tool_use",
+                  "stop", "interrupt", "session_end")
+        with open(os.path.join(self.codex, "config.toml"), "w", encoding="utf-8") as handle:
+            handle.write('model = "m"\n\n[hooks.state]\n\n' + "".join(
+                '[hooks.state."%s:%s:0:0"]\ntrusted_hash = "sha256:0011"\n\n' % (path, event) for event in events))
+        code, said = self.vc("install")
+        self.assert_not_run(said)
+        self.assert_not_run(self.vc()[1])
+
+    def test_the_plugin_way_in_claims_no_trust_either(self):
         with open(os.path.join(self.codex, "config.toml"), "w", encoding="utf-8") as handle:
             handle.write('[plugins."voice-companion@voice-companion"]\nenabled = true\n\n'
                          '[hooks.state."voice-companion@voice-companion:hooks/hooks.json:stop:0:0"]\n'
                          'trusted_hash = "sha256:11"\ntrusted_content_hash = "sha256:22"\n')
-        code, said = self.vc()
-        self.assertIn("Codex plugin voice-companion@voice-companion: 1 of its hooks trusted", said)
+        said = self.vc()[1]
+        self.assertIn("Codex plugin voice-companion@voice-companion, version", said)
+        self.assertIn("Codex has not run its hooks at this version", said)
+        self.assertNotIn("hooks trusted", said)
 
 
 def env_for(tmp, **extra):

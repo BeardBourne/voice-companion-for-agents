@@ -409,21 +409,40 @@ def stands_down(environ=None):
     return install.installed_hooks_file() is not None
 
 
+def _ran(route, session_id, place=None):
+    """Note that Codex ran a hook of ours, where the session runs: the proof `vc codex` gives (install.note_run)."""
+    from vc_agents.codex import install
+    if place is None:
+        entry = codex_sessions._load().get(vc_state.session_key(session_id)) or {}
+        place = entry.get("place") if isinstance(entry.get("place"), str) else ""
+    install.note_run(route, place)
+
+
 def run(name, data):
-    """Do what the hook script `name` does for this event of Codex. Never fails: a hook that fails helps nobody."""
+    """Do what the hook script `name` does for this event of Codex. Never fails: a hook that fails helps nobody.
+
+    Every hook that Codex runs here is also the proof that Codex trusts the hooks, where its session runs."""
     try:
         handler = HANDLERS.get((name, data.get("hook_event_name")))
-        if handler is None or stands_down():
+        if handler is None:
             return 0
+        from vc_agents.codex import install
+        route = install.HOOKS_FILE if os.environ.get("VC_AGENT") else install.plugin_route()
         session_id = str(data.get("session_id") or "unknown")
+        if stands_down():
+            _ran(route, session_id)
+            return 0
         entry = None
         if data.get("hook_event_name") not in ("SessionStart", "UserPromptSubmit"):
             entry = codex_sessions._load().get(vc_state.session_key(session_id))
         if not codex_sessions.attended(data, entry=entry):
+            scripted = (entry or {}).get("scripted") if entry else codex_sessions.scripted(data.get("transcript_path"))
+            _ran(route, session_id, "codex exec" if scripted else "")
             return 0  # `codex exec`: a scripted run, nobody is listening
         from vc_agents.claude_code import sessions
         sessions.use_language(session_id)  # the lines of this process, in the session's language
         handler(data, session_id)
+        _ran(route, session_id)
     except SystemExit:
         raise
     except Exception:

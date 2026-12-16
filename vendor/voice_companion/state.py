@@ -40,11 +40,13 @@ MIN_RATE, MAX_RATE = 90, 400
 # step through SPEED_STEPS; `vc speed 1.3x` may set another multiple, from MIN_SPEED to MAX_SPEED.
 SPEED_STEPS = (0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2)
 MIN_SPEED, MAX_SPEED = 0.5, 4
+# The voice of each language is `voices` (`vc config voice.LANG ID`), and the voice of the lines of other sessions
+# (their pings, what waits in them, and the replies Play reads after a ping) is `others_voices`, per language too
+# (`vc voice others ID`, `vc config others_voice.LANG ID`): a language with no entry has the main session's voice.
+# An older copy kept one voice of other sessions, `others_voice`; load_config carries it over once (_carried_over).
+OLD_OTHERS_VOICE = "others_voice"
 DEFAULT_CONFIG = {
     "voice": "auto",
-    # The voice of the lines of other sessions: their pings, what waits in them, and the replies
-    # Play reads after a ping. "auto" is the voice every other line has.
-    "others_voice": "auto",
     "rate": 204,
     "speed": 1,
     "media_keys": True,
@@ -426,7 +428,44 @@ def as_bool(value, default):
 
 def load_config():
     """The settings in the file, each one checked: one that is missing or broken reads as its default."""
-    return _checked(read_json(CONFIG))
+    data = read_json(CONFIG)
+    if OLD_OTHERS_VOICE in data:
+        data = _carried_over(data)
+    return _checked(data)
+
+
+_CARRYING = []
+
+
+def _carried_over(data):
+    """The settings with the one voice of other sessions of an older copy, `others_voice`, carried over, once: it becomes
+    the entry of its own voice's language in `others_voices` (where that language has none yet), and the old key goes
+    from the file. A voice whose language cannot be told (one that is no longer on this machine) could read no line,
+    and goes without an entry. The file is written only here, and only when it had the old key."""
+    if _CARRYING:  # finding a voice's language may read the settings again: they are as they were meanwhile
+        return {key: value for key, value in data.items() if key != OLD_OTHERS_VOICE}
+    _CARRYING.append(True)
+    try:
+        old = data.get(OLD_OTHERS_VOICE)
+        carried = {key: value for key, value in data.items() if key != OLD_OTHERS_VOICE}
+        entries = dict(data.get("others_voices") or {}) if isinstance(data.get("others_voices"), dict) else {}
+        if isinstance(old, str) and old.strip() and old.strip() != "auto":
+            try:
+                from voice_companion import voices
+                key = voices.language_key(old.strip())
+            except Exception:
+                key = None
+            if key and key not in entries:
+                entries[key] = old.strip()
+            log("SETTINGS others_voice %s carried over to others_voices.%s" % (old.strip(), key or "(none: no language)"))
+        carried["others_voices"] = entries
+        try:
+            write_json(CONFIG, carried)
+        except OSError:
+            pass  # read-only: carried over again at the next reading
+        return carried
+    finally:
+        _CARRYING.pop()
 
 
 def default_config():
@@ -511,16 +550,17 @@ def _checked(data):
     # less, reads as 1.
     multiple = _setting_multiple(data.get("speed"))
     result["speed"] = DEFAULT_CONFIG["speed"] if multiple is None else held_multiple(multiple)
-    for key in ("voice", "others_voice"):
-        voice = data.get(key)
-        if isinstance(voice, str) and voice.strip():
-            result[key] = voice.strip()
-    per_language = data.get("voices")
-    result["voices"] = (
-        {str(k): v.strip() for k, v in per_language.items() if isinstance(v, str) and v.strip()}
-        if isinstance(per_language, dict)
-        else {}
-    )
+    voice = data.get("voice")
+    if isinstance(voice, str) and voice.strip():
+        result["voice"] = voice.strip()
+    for key in ("voices", "others_voices"):
+        per_language = data.get(key)
+        result[key] = (
+            {str(k): v.strip() for k, v in per_language.items() if isinstance(v, str) and v.strip()
+             and v.strip() != "auto"}
+            if isinstance(per_language, dict)
+            else {}
+        )
     # A speed for one language (see `vc config rate.es 140`): a whole number in the range of
     # the setting; one that is not reads as no speed for that language.
     per_language = data.get("rates")

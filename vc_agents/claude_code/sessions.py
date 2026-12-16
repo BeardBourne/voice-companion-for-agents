@@ -861,7 +861,7 @@ def deliver(owner, text, reading_id, kind, config, language="en", reply=None, se
     worth two voices at once. A line names the session it speaks for in `sender`: a newer ping
     of that session takes the place of the one that still waits, and the controller reads the
     line of another session in the voice chosen for other sessions (the setting
-    `others_voice`, `vc voice others NAME`), so that the user hears it comes from elsewhere.
+    `others_voices`, `vc voice others NAME`), so that the user hears it comes from elsewhere.
     """
     if not text.strip() or vc_state.is_disabled():
         return False

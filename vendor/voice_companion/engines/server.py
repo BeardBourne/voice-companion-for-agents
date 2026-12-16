@@ -1208,13 +1208,14 @@ class Server:
             self.lock_handle = None
 
 
-def selftest(name):
-    """Load the model and make one sentence, without playing it."""
+def selftest(name, voice=None):
+    """Load the model and make one sentence in `voice` (the one a setup brought; None: the engine's default for
+    English), without playing it."""
     backend = make_backend(name)
     began = time.time()
     backend.load()
     loaded = time.time()
-    voice = (engines.default_voice(name, "en") or ":").split(":", 1)[1]
+    voice = voice or (engines.default_voice(name, "en") or ":").split(":", 1)[1]
     sound = backend.synthesize("Voice Companion is ready.", voice, 1.0, "en")
     seconds = len(sound) / BYTES_PER_SAMPLE / float(backend.sample_rate)
     if seconds < 0.3:
@@ -1242,9 +1243,10 @@ def main():
     parser.add_argument("--engine", required=True)
     parser.add_argument("--selftest", action="store_true")
     parser.add_argument("--warm", action="store_true", help="load the model right away")
+    parser.add_argument("--voice", default=None, help="for --selftest: the voice to try, as the engine names it")
     args = parser.parse_args()
     if args.selftest:
-        return selftest(args.engine)
+        return selftest(args.engine, args.voice)
     try:
         server = Server(args.engine, make_backend(args.engine), make_sink(args.engine))
         if not server.start():

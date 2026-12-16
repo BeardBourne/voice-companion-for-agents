@@ -18,7 +18,7 @@ standard output, each flushed at once. docs/architecture.md tells the whole stor
     {"cmd":"state"}                         what the voice is doing now; and from then on, every change of it
     {"cmd":"stop"}   {"cmd":"quit"}
 
-    {"event":"hello","engine":"0.1.0","protocol":10,"commands":[...],"cues":["nothing","end"],
+    {"event":"hello","engine":"0.1.0","protocol":11,"commands":[...],"cues":["nothing","end"],
      "labels":["table","code","diagram","formula"],"paragraphs":true,"rate":204,"speed":1,"rates":[90,400]}
     {"event":"sentence","id":2}     the voice has started sentence 2, also after a key moved it there
     {"event":"paused"}  {"event":"resumed"}

@@ -6,9 +6,11 @@ This module runs only inside the engine's own Python environment, which
 wheel. Everything from them is imported late, so merely naming this module
 costs nothing.
 
-The model of a voice is read once and kept in memory by the server. The voices
-in the table are 22050 Hz; the server opens one sound output for every voice it
-plays, so a voice of another rate is refused rather than played at the wrong
+The model of a voice is read once and kept in memory by the server. The server
+opens one sound output for every voice it plays, at 22050 Hz, the rate of the
+medium and high voices; a low or extra-low voice of the catalogue speaks at
+16000 Hz, and its sound is brought to 22050 Hz (linear interpolation, which
+speech of that bandwidth does not suffer from) rather than played at the wrong
 speed.
 """
 import os
@@ -21,9 +23,9 @@ _VOICE = re.compile(r"^[A-Za-z0-9_.-]+$")
 # its own: short ones 8 to 18 dB louder than they were read, with the noise
 # that brings, and nothing left for the sound output to use as headroom. One
 # gain for the voice keeps one level through a reading and leaves headroom.
-# Measured on the voices this copy offers and on those it offered before and
-# still reads where they were kept (PIPER_RETIRED), in dB, with
-# scripts/dev/piper_level.py:
+# Measured on the voices this copy pins and on Lessac and Claude, in dB, with
+# scripts/dev/piper_level.py (any other voice of the catalogue plays at the
+# level it is made at):
 # the level of the frames that carry speech, over a dozen sentences, without the
 # normalization, is Lessac -19.8 dBFS, Alba -25.1, Cori -22.8,
 # Davefx -16.8 and Claude -19.9. Each is brought near Lessac's; Cori lands between Lessac and
@@ -46,9 +48,17 @@ class Piper:
         self.voices = {}
 
     def load(self):
-        """Read the default English voice now, so a broken install is found at setup."""
+        """Read a voice now, so that a broken install is found at setup: the default English voice where it is here,
+        else the first voice that is. An engine with no voice (the user removed the last) reads none."""
         from voice_companion import engines
         chosen = engines.PIPER_DEFAULTS.get("en")
+        try:
+            here = sorted(name[:-len(".onnx")] for name in os.listdir(os.path.join(self.home, "voices"))
+                          if name.endswith(".onnx"))
+        except OSError:
+            here = []
+        if chosen not in here:
+            chosen = here[0] if here else None
         if chosen:
             self._voice(chosen)
 
@@ -63,9 +73,9 @@ class Piper:
             raise ValueError("Piper has no voice named %r" % voice)
         from piper import PiperVoice
         model = PiperVoice.load(path, config_path=path + ".json")
-        if model.config.sample_rate != SAMPLE_RATE:
-            raise ValueError("Piper voice %s is %d Hz; only %d Hz voices are offered." % (
-                voice, model.config.sample_rate, SAMPLE_RATE))
+        rate = model.config.sample_rate
+        if not isinstance(rate, int) or not 8000 <= rate <= 48000:
+            raise ValueError("Piper voice %s says its rate is %r Hz; it cannot be played." % (voice, rate))
         self.voices[voice] = model
         return model
 
@@ -80,6 +90,15 @@ class Piper:
         if not chunks:
             return b""
         sound = chunks[0] if len(chunks) == 1 else numpy.concatenate(chunks)
+        sound = resampled(sound, model.config.sample_rate, numpy)
         gain = 10.0 ** (VOICE_GAIN_DB.get(voice, 0.0) / 20.0)
         sound = numpy.clip(numpy.multiply(sound, gain), -1.0, 1.0)
         return numpy.ascontiguousarray(sound, dtype="<f4").tobytes()
+
+
+def resampled(sound, rate, numpy):
+    """The samples of a voice of another rate (`rate`, Hz) at SAMPLE_RATE, by linear interpolation; as they are at it."""
+    if rate == SAMPLE_RATE or len(sound) < 2:
+        return sound
+    count = max(1, int(round(len(sound) * SAMPLE_RATE / float(rate))))
+    return numpy.interp(numpy.linspace(0.0, len(sound) - 1.0, count), numpy.arange(len(sound)), sound)

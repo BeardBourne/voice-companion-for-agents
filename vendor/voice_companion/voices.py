@@ -250,11 +250,11 @@ def _basic_say_voice(language):
 
 
 def _engine_default(language):
-    """The voice of the first installed engine for a language, or None."""
+    """The voice of the first installed engine that has one the user has for a language (engines.auto_voice), or None."""
     from voice_companion import engines
     for name in engines.AUTO_ENGINES:
         if engines.installed(name):
-            chosen = engines.default_voice(name, language)
+            chosen = engines.auto_voice(name, language)
             if chosen:
                 return chosen
     return None
@@ -428,17 +428,50 @@ def resolve_voice(voice, language="en", overrides=None):
     return _basic_say_voice(language) or FALLBACK_VOICE
 
 
-def for_others(overrides, others, language="en"):
-    """The voices of one language for a line of another session: `overrides`, with `others` for `language`.
+_TAG_IN = re.compile(r"(?<![A-Za-z])([a-z]{2,3})[-_]([A-Z]{2}|Hant|Hans)(?![A-Za-z])")
 
-    `others` is the voice chosen for the lines of other sessions (the setting `others_voice`).
-    It reads a line of its own language, whatever voice that language has otherwise, so the
-    user hears that the line comes from elsewhere. Any voice will do: one `say` speaks, a Siri
-    voice, or an engine's. A line of another language, or with `others` automatic, unknown or of
-    an engine that is gone, keeps the voices it had: a voice cannot read a language it was not
-    made for. `language` is that of the voice that reads the line.
+
+def language_key(voice):
+    """The key of a per-language setting (`voices`, `others_voices`) that a voice belongs under: its language without
+    the region, "en" for an en-GB voice, and "zh-Hant" for one of Traditional Chinese (zh-TW, zh-HK), as the voice
+    menus name the languages. Where the voice cannot be asked, its identifier says it ("com.apple.voice.compact.es-ES.
+    Monica", "piper:en_GB-alba-medium"). None when its language is not known."""
+    value = (voice or "").strip()
+    tag = language_of(value)
+    if not tag:
+        found = _TAG_IN.search(value)
+        tag = "%s-%s" % found.groups() if found else None
+    if not tag:
+        return None
+    tag = tag.replace("_", "-")
+    if speaks(tag, "zh-Hant") and _base(tag) == "zh" and tag.lower() != "zh-cn":
+        return "zh-Hant"
+    return _base(tag)
+
+
+def others_entry(others, language):
+    """The voice set for the other sessions' lines of a language (the setting `others_voices`, language -> voice): the
+    entry of `language` ("es-MX", "zh-Hant") or of its language without the region; None where none is set."""
+    if not isinstance(others, dict):
+        return None
+    language = language or "en"
+    return others.get(language) or others.get(_base(language))
+
+
+def for_others(overrides, others, language="en"):
+    """The voices of one language for a line of another session: `overrides`, with the other sessions' voice for
+    `language`.
+
+    `others` is the other sessions' voice per language (the setting `others_voices`, language -> voice), or one voice
+    alone. The voice set for a line's language reads it, whatever voice that language has otherwise, so the user
+    hears that the line comes from elsewhere. Any voice will do: one `say` speaks, a Siri voice, or an engine's. A
+    language with no entry, or whose voice is automatic, unknown, of an engine that is gone or of another language,
+    keeps the voices it had: the main session's voice for that language. `language` is that of the voice that reads
+    the line.
     """
     language = language or "en"
+    if isinstance(others, dict):
+        others = others_entry(others, language)
     chosen = _named((others or "").strip(), _base(language))
     if not chosen:
         return overrides

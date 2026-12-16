@@ -45,7 +45,7 @@ not know the field ignores it.
 CONTROL is 5 since the lines of other sessions may have a voice of their own. `sender`
 in an `enqueue` was a ping's alone; now any line may name the session it speaks for,
 and a controller of another session reads it in the voice of the setting
-`others_voice`, as it reads the reply its ping announces. A controller of number 4
+`others_voices`, as it reads the reply its ping announces. A controller of number 4
 takes the field without a word and reads every line in the one voice, the case that
 raised the number to 2; with number 5 it is asked to retire at the next reading. The
 `handed` lines of an `interrupt` keep their `sender` too, so that the controller the
@@ -116,6 +116,16 @@ presses move by its paragraphs, from the first one to the start of the text. Tha
 with no field of its own; so is the bridge's `finished` for a text whose last batch was read to its end, whatever
 a key skipped inside it.
 
+CONTROL is 11 since the list of voices a front end's menu reads changed. `vc voice --json` lists only the voices
+the user has: the system's, and of an engine the voices added to it one at a time (`vc voice add`), where it
+listed every voice the engine offered. Each language gives the voice of the other sessions for it, its `others`
+(the setting `others_voices`), where one `others` at the top stood for every language. Each engine gives the page
+where its voices can be heard first (`samples`). No command, argument or answer of a controller changed, and a
+controller of number 10 would misread nothing; it is asked to retire at the next reading all the same, which is
+what one number for both conversations costs. The number is the one the hello of the bridge gives, and the apps
+and their installers refuse an engine with a lower one and advise updating it: a menu that read the list of an
+older engine would find no voice of the other sessions in any language.
+
 The hold of speech while a microphone is in use needed no number of its own. The
 `held` and `held_by` fields of `status` are answers that a copy which does not know
 them ignores.
@@ -183,7 +193,7 @@ number would make two copies that differ by it do that to each other whenever
 they take turns. A server that nobody uses leaves after fifteen minutes anyway.
 """
 
-CONTROL = 10
+CONTROL = 11
 ENGINE_SERVER = 1
 
 # The kinds of reading `enqueue` takes (see controller.py, where the rules of each are).

@@ -1849,7 +1849,7 @@ class Controller:
     def _elsewhere(self, sender):
         """True when a line speaks for another session than this controller's own.
 
-        Such a line is read in the voice chosen for other sessions (`others_voice`, see
+        Such a line is read in the voice chosen for other sessions in its language (`others_voices`, see
         voices.for_others): a ping, the line of what waits there, and the reply Play reads after
         a ping. A line of this session, and one that names no session, has the voice of all.
         """
@@ -1930,7 +1930,7 @@ class Controller:
             # and the line of another session is read in the voice chosen for other sessions.
             reading.sender = sender
             if self._elsewhere(sender):
-                reading.overrides = voices.for_others(reading.overrides, config.get("others_voice"),
+                reading.overrides = voices.for_others(reading.overrides, config.get("others_voices"),
                                                       reading.language)
         if kind == "ping":
             reading.reply = _reply(payload.get("reply"))

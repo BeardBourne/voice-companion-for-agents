@@ -1,6 +1,35 @@
 # Changelog
 
-## Unreleased
+## 0.2.7
+
+2026-12-17. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### Voices one at a time
+
+Engine 32b2d39, protocol 11: the list of voices a menu reads changed, and the reader apps of this release refuse
+an older engine and say to update it.
+
+- Voice Companion ships no engine and no voice. `/vc setup piper` downloads Piper with one voice, Alba, for
+  English: about 178 MB on a Mac and 183 to 188 MB on Linux, where it was about 309 MB with three voices.
+  `/vc setup kokoro` downloads Kokoro with one voice, Emma: about 476 MB on a Mac and 480 to 486 MB on Linux.
+- `/vc voice catalogue [kokoro|piper] [LANGUAGE]` lists the voices you can add, with their size, page and terms,
+  and which you have. Hear them first on Piper's samples page and Kokoro's demo; the README links both.
+- `/vc voice add ID` downloads one voice, and its engine first where it is missing. Like `/vc setup` it runs as
+  a turn of the agent, which says the size first; a voice whose terms are restricted or not known stops with its
+  terms and its page, and is downloaded only after you agree. `/vc voice remove ID` deletes one voice and sets
+  every setting that named it back to automatic; the engine stays.
+- `/vc voice` and the reader app's menus list only the voices you have. An engine installed before keeps the voices
+  it has; on an installed engine `/vc setup` adds no voice, `/vc voice add` does. On a new Piper, Spanish needs
+  `/vc voice add piper:es_ES-davefx-medium` (63 MB).
+
+### The other sessions' voice, per language
+
+- The other sessions have a voice per language, as the main session has. `/vc voice others NAME` sets it for that
+  voice's language; `/vc voice others` alone says each language that has one; `/vc voice others auto` gives every
+  language the main session's voice again, and `/vc voice others LANG auto` one language. Before, one voice read
+  the lines of its own language, and every other language had the main session's voice. A voice set before
+  becomes the entry of its language, and the setting is `others-voice.LANG`.
 
 ### Codex: what ran, not what the settings seem to say
 

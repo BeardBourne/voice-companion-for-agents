@@ -34,9 +34,11 @@ BOOL_SETTINGS = {
     "now_playing_title": "macOS Now Playing shows the first sentence being read",
 }
 VOICE_LANGUAGES = ("en", "ja", "zh", "zh-Hant", "ko", "es", "fr", "de", "pt", "it")
-# `vc voice others NAME` chooses the voice of other sessions, kept as the setting OTHERS_VOICE.
+# `vc voice others NAME` chooses the voice of other sessions for that voice's language, kept per language in the
+# setting OTHERS_VOICES; `vc config others_voice.LANG ID` names the language itself, as `voice.LANG` does.
 OTHERS = "others"
 OTHERS_VOICE = "others_voice"
+OTHERS_VOICES = "others_voices"
 # How a command is written where its words are read: `vc` in a terminal. A front end that runs a command inside
 # an agent's session, where the user types `/vc`, sets this first, so that the help and every line that names a
 # command say what to type there.
@@ -64,8 +66,9 @@ STATE_HELP = (
 # What only a Mac has, and what Linux has instead: `vc help` there lists the engines, which it needs, in this order.
 MAC_ONLY_HELP = ("setup", "setup quick-action", "setup reader")
 LINUX_ENGINE_HELP = (
-    ("setup piper", "install a voice: Piper, an open neural voice. Linux needs one, and this is the one to start with"),
-    ("setup kokoro", "or Kokoro, a larger open neural voice"),
+    ("setup piper", "install a voice: Piper, an open neural voice, with its voice Alba. Linux needs one, and this is the one "
+                    "to start with"),
+    ("setup kokoro", "or Kokoro, a larger open neural voice, with its voice Emma"),
     ("setup espeak", "or eSpeak NG, a small robotic voice that needs the espeak-ng program from your package manager"),
 )
 COMMAND_HELP = (
@@ -74,14 +77,19 @@ COMMAND_HELP = (
     ("previous | next", "what the keys do: once a sentence, twice quickly a paragraph"),
     ("keys [--session NAME]", "pin the media keys to a session; --last lets them follow the last reading"),
     ("voice [NAME]", "the voice: with a name, use it; without one, the voice each language gets"),
-    ("voice others [NAME]", "the voice of other sessions' pings and lines; auto is the main session's voice"),
+    ("voice others [NAME]", "the voice of other sessions' pings and lines in that voice's language; auto is the main "
+                            "session's voice, LANG auto for one language"),
+    ("voice catalogue [ENGINE]", "the voices of Kokoro and Piper you can add, with their size, page and terms; "
+                                 "a language after it, such as en, keeps that language's"),
+    ("voice add ID", "download one voice, and its engine first where it is not installed; --yes to terms not known as open"),
+    ("voice remove ID", "delete one voice; the settings that named it go back to auto"),
     ("speed [NUMBER]", "how fast it speaks: NUMBER words a minute, or a multiple of the normal speed such as 1.5x"),
     ("faster | slower", "step the speed: 0.5x to 0.9x by tenths, 1x, 1.1x, 1.25x, 1.5x, 1.75x, 2x the normal speed"),
     ("say [TEXT]", "read any text aloud; --clipboard, --selection, --now, or pipe it in"),
     ("test", "speak one test sentence"),
     ("setup", "one-time: add Siri voices and the media keys"),
-    ("setup kokoro", "optional: install Kokoro, an open neural voice"),
-    ("setup piper", "optional: install Piper, an open neural voice"),
+    ("setup kokoro", "optional: install Kokoro, an open neural voice, with one voice"),
+    ("setup piper", "optional: install Piper, an open neural voice, with one voice"),
     ("setup espeak", "optional: install eSpeak NG, a robotic voice"),
     ("setup quick-action", "optional: read selected text in any app from the Services menu"),
     ("setup reader", "optional: install the Mac app that reads what you select"),
@@ -347,18 +355,20 @@ def print_voice_ladder():
     print("Choose one with `%s`. `%s` lists the voices of a language, and `%s` goes back to the best one. "
           "For one language alone: `%s`." % (as_typed("voice NAME"), as_typed("voice en"), as_typed("voice auto"),
                                               as_typed("config voice.ja NAME")))
-    others = config.get(OTHERS_VOICE) or voices.AUTO
-    if others == voices.AUTO:
-        print("Other sessions speak in the main session's voice; `%s` gives them one of their own."
-              % as_typed("voice others NAME"))
+    others = config.get(OTHERS_VOICES) or {}
+    if not others:
+        print("Other sessions speak in the main session's voice; `%s` gives them one of their own, in that voice's "
+              "language." % as_typed("voice others NAME"))
     else:
-        print("Other sessions speak in %s; `%s` gives them the main session's voice again."
-              % (voices.label(others), as_typed("voice others auto")))
+        print("Other sessions have a voice of their own in %s (`%s`); `%s` gives them the main session's voice again."
+              % (", ".join(sorted(others)), as_typed("voice others"),
+                 as_typed("voice others auto")))
     for name, engine in sorted(engines.ENGINES.items()):
         if name == "fake":
             continue
         if engines.installed(name):
-            print(f"{engine['title']} is installed: `{as_typed('voice ' + name)}` lists its voices.")
+            print(f"{engine['title']} is installed: `{as_typed('voice ' + name)}` lists your voices of it, "
+                  f"`{as_typed('voice catalogue ' + name)}` those you can add.")
         else:
             print(f"{engine['title']}, {engine['about']}, is "
                   + ("optional" if sys.platform == "darwin" else "not installed")
@@ -372,16 +382,17 @@ def voice_choices():
     `languages` has one entry per language of VOICE_LANGUAGES: `voice`, the voice it gets now; `chosen_by`,
     the setting that chose it (`voice.es`, or `voice` for the voice of all), or null when it is the
     default; and `voices`, what could read it: the installed system voices best first, as the default picks
-    them (a smaller copy of the same voice left out), then the voices of the engines that are installed or
-    could be on this machine. A voice's `label` is a menu's line as it stands ("Mónica, Enhanced, es-ES": no
-    parentheses), and its `id` is what `vc config voice.LANG ID` takes; `installed` is true when it can read now.
-    An engine voice has its `license` (null where its source does not state one) and its `source`, its page. A
-    voice the engine offers no more is listed where a setting still reads with it. `engines` says of each engine
+    them (a smaller copy of the same voice left out), then the voices of the installed engines that the user has
+    (engines.own: not an engine's whole catalogue, which `vc voice catalogue` gives). A voice's `label` is a menu's
+    line as it stands ("Mónica, Enhanced, es-ES", "Piper Cori, High, en-GB": no parentheses), and its `id` is what
+    `vc config voice.LANG ID` takes; `installed` is true when it can read now. An engine voice has its `license`
+    (the words that say its terms) and its `source`, its page. `engines` says of each engine
     whether it is installed and the disk that removing it frees (`disk_bytes`), or can be on this machine and how much it
     downloads, or why not; `downloads` is what its setup downloads, from where and under which licence (see
     engines.terms), with `line` the sentence that says it, and `licenses` the address of the full list.
-    `others` is the voice of the other sessions: its `voice` is the id of the voice's row where a language lists
-    it, and null when they have the main session's voice; `label` is its line.
+    Each language's `others` is the voice of the other sessions for it (the setting `others_voices`): its `voice` is
+    the id of the voice's row where the language lists it, and null when they have the main session's voice; `label`
+    is its line.
     """
     from voice_companion import engines
     from voice_companion.engines import install
@@ -403,16 +414,17 @@ def voice_choices():
                       "installed": installed, "supported": why is None, "why": why,
                       "download_bytes": sum(size for _what, _source, size in plan),
                       "disk_bytes": install.removal_bytes(name) if installed else 0,
-                      "downloads": engines.terms(name), "licenses": engines.LICENSES_URL})
-    offered = [engine["name"] for engine in found if engine["installed"] or engine["supported"]]
-    others = (config.get(OTHERS_VOICE) or voices.AUTO).strip()
-    others_row = None
+                      "downloads": engines.terms(name), "licenses": engines.LICENSES_URL,
+                      "samples": engine.get("samples")})
+    offered = [engine["name"] for engine in found if engine["installed"]]
     languages = []
     for language in VOICE_LANGUAGES:
         base = language.split("-")[0]
         used = voices.resolve_voice(general, language, overrides)
-        # The voice of the Other Sessions, where it reads this language (see voices.for_others).
-        others_used = voices._named(others, base) if others != voices.AUTO else None
+        # The voice of the Other Sessions for this language, where one is set and reads it (see voices.for_others).
+        others = (voices.others_entry(config.get(OTHERS_VOICES), language) or "").strip()
+        others_used = voices._named(others, base) if others else None
+        others_row = None
         key = language if language in overrides else base
         own = overrides.get(key)
         chosen_by = None
@@ -439,30 +451,26 @@ def voice_choices():
                          "license": None, "source": None})
             if others_row is None and others_used in (voice.identifier, voices._target(voice)):
                 others_row = rows[-1]
-        engine_rows = [row for name in offered for row in engines.voices(name, language)]
-        retired = engines.find(used) if engines.is_engine_voice(used) else None
-        if retired and all(row["id"] != used for row in engine_rows):
-            engine_rows.append(retired)  # a voice the engine offers no more, whose files are here, read by a setting
+        engine_rows = [row for name in offered for row in engines.own(name, language)]
         for row in engine_rows:
             name = engines.split(row["id"])[0]
             license, source = engines.voice_terms(row["id"])
-            rows.append({"id": row["id"], "label": "%s %s, %s" % (engines.ENGINES[name]["title"], row["name"],
-                                                                 row["language"]), "quality": "engine",
+            rows.append({"id": row["id"], "label": engines.menu_label(row), "quality": "engine",
                          "language": row["language"], "engine": name,
                          "installed": engines.installed(name) and engines.downloaded(row["id"]),
                          "used": used == row["id"], "license": license, "source": source})
             if others_row is None and others_used == row["id"]:
                 others_row = rows[-1]
-        languages.append({"language": language, "voice": used, "chosen_by": chosen_by, "voices": rows})
-    if others == voices.AUTO:
-        chosen = {"voice": None, "label": None}
-    elif others_row is not None:
-        chosen = {"voice": others_row["id"], "label": others_row["label"]}
-    else:  # a voice no language here lists, or one that cannot be used now: its line in a menu's form all the same
-        row = engines.find(others)
-        chosen = {"voice": others, "label": "%s %s, %s" % (engines.ENGINES[engines.split(others)[0]]["title"], row["name"],
-                                                            row["language"]) if row else voices.label(others)}
-    return {"languages": languages, "engines": found, "others": chosen}
+        if not others:
+            chosen = {"voice": None, "label": None}
+        elif others_row is not None:
+            chosen = {"voice": others_row["id"], "label": others_row["label"]}
+        else:  # a voice the list does not have, or one that cannot read now: its line in a menu's form all the same
+            row = engines.find(others)
+            chosen = {"voice": others, "label": engines.menu_label(row) if row else voices.label(others)}
+        languages.append({"language": language, "voice": used, "chosen_by": chosen_by, "voices": rows,
+                          "others": chosen})
+    return {"languages": languages, "engines": found}
 
 
 def _voice_filter(needle, tags):
@@ -481,7 +489,7 @@ def _voice_filter(needle, tags):
 def _voice_lines(needle):
     """(the lines that list the installed voices a filter keeps, whether any voice matched)."""
     from voice_companion import engines
-    engine_voices = [(name, voice) for name in sorted(engines.ENGINES) for voice in engines.voices(name)]
+    engine_voices = [(name, voice) for name in sorted(engines.ENGINES) for voice in engines.own(name)]
     try:
         import AVFoundation
         listed = AVFoundation.AVSpeechSynthesisVoice.speechVoices()
@@ -508,9 +516,9 @@ def _voice_lines(needle):
                 rows.append((language, name, identifier))
         lines += [f"{name:<22} {language:<6} {identifier}" for language, name, identifier in sorted(rows)]
     lines += [f"{name:<22} {language:<6} {identifier}" for language, name, identifier, _engine in sorted(engine_rows)]
-    missing = sorted({engine for _l, _n, _i, engine in engine_rows if not engines.installed(engine)})
-    lines += [f"The {engines.ENGINES[engine]['title']} voices need `{as_typed('setup ' + engine)}` first."
-              for engine in missing]
+    if needle in ("kokoro", "piper"):
+        lines.append("`%s` lists the voices of %s you can add." % (as_typed("voice catalogue " + needle),
+                                                                   engines.ENGINES[needle]["title"]))
     return lines, bool(rows or engine_rows or names)
 
 
@@ -589,8 +597,12 @@ def voice_command(args):
 
     A name that is no voice is taken as a filter: a language, a part of a name or an engine's name
     lists the voices it matches, so that the list is one command away from the choice.
-    `vc voice others` is the voice of other sessions (see others_voice_command).
+    `vc voice others` is the voice of other sessions (see others_voice_command); `vc voice catalogue`, `add` and
+    `remove` are the voices that can be added (VOICE_ACTIONS).
     """
+    words = [word for word in args.name if word.strip()]
+    if words and words[0].lower() in VOICE_ACTIONS:
+        return VOICE_ACTIONS[words[0].lower()](args, words[1:])
     if getattr(args, "json", False):
         print(json.dumps(voice_choices(), ensure_ascii=False))
         return 0
@@ -609,32 +621,275 @@ def voice_command(args):
 
 
 def others_voice_command(name):
-    """`vc voice others` says the voice of other sessions. `vc voice others NAME` uses that voice for them.
+    """`vc voice others` says the voice of other sessions in each language that has one. `vc voice others NAME` uses that
+    voice for them in its own language; `vc voice others auto` gives them the main session's voice in every language
+    again, and `vc voice others LANG auto` in that one.
 
-    The session the voice is with is the main session; every other one is one of the other sessions, and
-    speaks through it: its pings, the line of what waits there, and the reply Play reads after a ping.
-    Those lines are read by this voice, so that the user hears they come from elsewhere; `auto` gives
-    them the main session's voice again. Any voice can be named, of `say`, Siri or an engine. It reads
-    the lines of its own language: a line in another language is read as it would be without it.
+    The session the voice is with is the main session; every other one is one of the other sessions, and speaks
+    through it: its pings, the line of what waits there, and the reply Play reads after a ping. Those lines are read
+    in the voice set for their language (the setting `others_voices`, language -> voice), so that the user hears they
+    come from elsewhere; a language with none has the main session's voice. Any voice can be named, of `say`, Siri or
+    an engine: it goes under its own language (voices.language_key), which is the only language it can read.
     """
+    config = vc_state.load_config()
+    chosen = dict(config.get(OTHERS_VOICES) or {})
     if not name:
-        chosen = vc_state.load_config().get(OTHERS_VOICE) or voices.AUTO
-        if chosen == voices.AUTO:
-            print("Other sessions speak in the main session's voice. `%s` gives them a voice of their own."
-                  % as_typed("voice others NAME"))
-        else:
-            print("Other sessions speak in %s. `%s` gives them the main session's voice again."
-                  % (voices.label(chosen), as_typed("voice others auto")))
+        if not chosen:
+            print("Other sessions speak in the main session's voice. `%s` gives them a voice of their own, in that "
+                  "voice's language." % as_typed("voice others NAME"))
+            return 0
+        for language, voice in sorted(chosen.items()):
+            print("%s: other sessions speak in %s." % (language, voices.label(voice)))
+        print("Every other language: the main session's voice. `%s` gives them the main session's voice again; `%s` "
+              "for one language." % (as_typed("voice others auto"), as_typed("voice others LANG auto")))
         return 0
+    if name == voices.AUTO:
+        vc_state.save_config({OTHERS_VOICES: {}})
+        print("Other sessions speak in the main session's voice again.")
+        return 0
+    words = name.split()
+    if len(words) == 2 and words[1].lower() == voices.AUTO and _language_tag(words[0]):
+        return _others_for_language(_language_tag(words[0]), voices.AUTO)
     ok, problem = voices.check_voice(name)
-    if ok:
-        vc_state.save_config({OTHERS_VOICE: name})
-        if name == voices.AUTO:
-            print("Other sessions speak in the main session's voice again.")
-        else:
-            print("Other sessions now speak in %s." % voices.label(name))
+    if not ok:
+        return _no_voice_named(name, problem, "voice others NAME")
+    language = voices.language_key(name)
+    if not language:
+        print("The language of %s is not known, so it cannot be told which lines it reads. Name its language: `%s`."
+              % (voices.label(name), as_typed("config others_voice.LANG %s" % name)))
+        return 1
+    return _others_for_language(language, name)
+
+
+def _others_for_language(language, value):
+    """The voice of other sessions for one language (`vc config others_voice.LANG ID`, `vc voice others ID`): a voice,
+    or `auto` for the main session's voice. The voice must read that language."""
+    chosen = dict(vc_state.load_config().get(OTHERS_VOICES) or {})
+    if value == voices.AUTO:
+        chosen.pop(language, None)
+        vc_state.save_config({OTHERS_VOICES: chosen})
+        print("%s: other sessions speak in the main session's voice again." % language)
         return 0
-    return _no_voice_named(name, problem, "voice others NAME")
+    ok, problem = voices.check_voice(value, language)
+    if not ok:
+        print(_spelled(problem) if "`vc " in problem
+              else problem + " Run `%s` to list them." % as_typed("voice " + language))
+        return 1
+    chosen[language] = value
+    vc_state.save_config({OTHERS_VOICES: chosen})
+    print("%s: other sessions now speak in %s." % (language, voices.label(value)))
+    return 0
+
+
+# --- the voices that can be added: `vc voice catalogue`, `add`, `remove` ---------------------------------------------
+
+NOT_PART = "Voices are not part of Voice Companion: you download them and use them under their own licences."
+
+
+def _engine_facts(name):
+    """What `vc voice catalogue --json` says of an engine besides its voices: whether it is installed, or can be and why
+    not; its sample page; what setting it up takes before its first voice (`setup_bytes`), and what that downloads, from
+    where and under which licence (`downloads`, the engine's sentences, without the voice's), with the full list."""
+    from voice_companion import engines
+    from voice_companion.engines import install
+    why = None
+    try:
+        getattr(install, name + "_supported")()
+    except install.SetupError as refusal:
+        why = str(refusal)
+    first = engines.first_voice(name)
+    setup_bytes = sum(size for _what, _source, size in getattr(install, name + "_plan")(first)) \
+        - install.voice_bytes(first)
+    return {"name": name, "title": engines.ENGINES[name]["title"], "installed": engines.installed(name),
+            "supported": why is None, "why": why, "samples": engines.ENGINES[name]["samples"],
+            "setup_bytes": setup_bytes, "downloads": engines.engine_parts(name), "licenses": engines.LICENSES_URL}
+
+
+def voice_catalogue(engine=None, language=None):
+    """What `vc voice catalogue --json` prints: {"engines": [...], "note"}. Each engine as _engine_facts says it, with
+    `catalogue` (for Piper: when its list was fetched, how old it is, and why the network was not reached, if it was
+    not; `error` when there is no list at all), `languages` (the languages of all its voices) and `voices`, those of
+    `language` (all with none): id, engine, name, language, quality, label (a menu's line), size_bytes, page (where
+    its terms are), license (the words that say them), terms ("open", "restricted", "unknown"), line (the sentence
+    setup says of it) and here (it is one of the user's voices)."""
+    from voice_companion import engines
+    from voice_companion.engines import catalogue
+    found = []
+    for name in ("kokoro", "piper"):
+        if engine and engine != name:
+            continue
+        facts = _engine_facts(name)
+        facts["catalogue"] = None
+        try:
+            rows, listed = catalogue.voices(name)
+        except catalogue.CatalogueError as error:
+            rows, facts["catalogue"] = [], {"fetched": None, "age_seconds": None, "revision": None,
+                                            "offline": None, "error": str(error)}
+        else:
+            if listed is not None:
+                facts["catalogue"] = {"fetched": listed["fetched"], "age_seconds": int(listed["age"]),
+                                      "revision": listed.get("revision"), "offline": listed["offline"], "error": None}
+        facts["languages"] = sorted({row["language"] for row in rows})
+        facts["voices"] = [row for row in rows if catalogue._speaks(row["language"], language)]
+        found.append(facts)
+    return {"engines": found, "note": NOT_PART}
+
+
+def _catalogue_words(words):
+    """(engine, language, problem) from the words after `vc voice catalogue`: an engine's name, a language, or both."""
+    engine = language = None
+    for word in words:
+        if word.lower() in ("kokoro", "piper") and engine is None:
+            engine = word.lower()
+        elif _language_tag(word) and language is None:
+            language = _language_tag(word)
+        else:
+            return None, None, "`%s` is neither kokoro, piper nor a language. Type `%s` for the voices of both." % (
+                word, as_typed("voice catalogue"))
+    return engine, language, None
+
+
+def voice_catalogue_command(args, words):
+    """`vc voice catalogue [ENGINE] [LANGUAGE] [--json]`: the voices that can be added, with their size, their page and
+    their terms, and whether they are here; the engine's sample page to hear them first."""
+    from voice_companion.engines import catalogue, install
+    engine, language, problem = _catalogue_words(words)
+    if problem:
+        print(problem)
+        return 1
+    found = voice_catalogue(engine, language)
+    if getattr(args, "json", False):
+        print(json.dumps(found, ensure_ascii=False))
+        return 0
+    listed = 0
+    for facts in found["engines"]:
+        state = facts["catalogue"] or {}
+        if state.get("error"):
+            print("%s: %s" % (facts["title"], state["error"]))
+            continue
+        voices_here = facts["voices"]
+        listed += len(voices_here)
+        head = "%s: %d voice%s%s" % (facts["title"], len(voices_here), "" if len(voices_here) == 1 else "s",
+                                     " for " + language if language else "")
+        if state.get("fetched") is not None:
+            head += " (its list %s%s)" % (catalogue.age_words(state["age_seconds"]),
+                                         ": the network was not reached" if state.get("offline") else "")
+        print(head + ". Hear them first: %s" % facts["samples"])
+        if not facts["installed"]:
+            print("  Not installed: the first voice you add installs it, about %s more%s." % (
+                install.megabytes(facts["setup_bytes"]),
+                "" if facts["supported"] else ", but " + facts["why"][:1].lower() + facts["why"][1:]))
+        for row in voices_here:
+            terms = row["license"] if row["terms"] == "open" else "%s, %s" % (row["license"], row["page"])
+            print("  %-34s %-28s %7s  %-4s  %s" % (row["id"], row["label"].split(" ", 1)[1],
+                                                 install.megabytes(max(row["size_bytes"], 1000000)),
+                                                 "here" if row["here"] else "", terms))
+    if listed:
+        print("`%s` downloads one, `%s` deletes it. %s" % (as_typed("voice add ID"), as_typed("voice remove ID"),
+                                                          NOT_PART))
+    elif not any((facts["catalogue"] or {}).get("error") for facts in found["engines"]):
+        print("No voice of %s speaks %s." % (_either([facts["title"] for facts in found["engines"]]), language))
+    return 0 if listed or not any((facts["catalogue"] or {}).get("error") for facts in found["engines"]) else 1
+
+
+def terms_notice(row):
+    """What is said before a voice whose terms are not open is downloaded: its terms, its page, and that voices are not
+    part of Voice Companion. The app's dialog says the same (the app's addVoiceQuestion)."""
+    from voice_companion import engines
+    shown = engines.label(row["id"])
+    if row["terms"] == "restricted":
+        first = "%s is %s. Read its page before you use it: %s" % (shown, row["license"], row["page"])
+    elif row["license"] == engines.UNKNOWN_TERMS:
+        first = "The terms of %s are not known here: see its page, %s" % (shown, row["page"])
+    else:
+        first = "%s: %s, %s" % (shown, row["license"], row["page"])
+    return first + "\n" + NOT_PART
+
+
+def _resolved(word):
+    """The id of one of the user's voices from what was typed: the id with the engine's name, or the id alone where one
+    engine has it."""
+    from voice_companion import engines
+    if engines.split(word)[0]:
+        return word
+    mine = [row["id"] for name in ("kokoro", "piper") for row in engines.own(name) if row["id"].split(":", 1)[1] == word]
+    return mine[0] if len(mine) == 1 else word
+
+
+def voice_add_command(args, words):
+    """`vc voice add ID [--yes] [--dry-run]`: download one voice; where its engine is not installed, its setup runs first,
+    with that voice (it says what it downloads, from where and under which licence, as `vc setup NAME` does). A voice
+    whose terms are not open asks first: yes at a terminal, else `--yes`. Its progress is setup's lines; a signal to
+    end (the app's Cancel) ends it and deletes what was half-downloaded."""
+    from voice_companion import engines
+    from voice_companion.engines import catalogue, install
+    if len(words) != 1:
+        print("Name one voice: `%s`. `%s` lists them." % (as_typed("voice add ID"), as_typed("voice catalogue")))
+        return 1
+    try:
+        row = catalogue.lookup(words[0])
+    except catalogue.CatalogueError as error:
+        print(str(error))
+        return 1
+    if row is None:
+        print("%s is not a voice of Kokoro or Piper. `%s` lists them." % (words[0], as_typed("voice catalogue")))
+        return 1
+    voice, name = row["id"], row["engine"]
+    if row["here"]:
+        print("%s is already one of your voices." % engines.label(voice))
+        return 0
+    if row["terms"] != "open" and not args.yes and not args.dry_run:
+        print(terms_notice(row))
+        if not sys.stdin.isatty():
+            print("Run `%s` to download it all the same." % as_typed("voice add %s --yes" % voice))
+            return 1
+        try:
+            answer = input("Download it? Type yes to go on: ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Nothing was downloaded.")
+            return 1
+    if not args.dry_run:
+        import signal
+
+        def cancel(_signum, _frame):
+            raise install.Cancelled("The download was cancelled. Nothing was added.")
+
+        signal.signal(signal.SIGTERM, cancel)
+    try:
+        if engines.installed(name):
+            install.add_voice(voice, dry_run=args.dry_run)
+        else:
+            if row["terms"] != "open" and args.dry_run:
+                print("It would ask first: " + terms_notice(row).split("\n")[0])
+            {"kokoro": install.install_kokoro, "piper": install.install_piper}[name](dry_run=args.dry_run, voice=voice)
+    except install.SetupError as error:
+        print(str(error))
+        if not engines.installed(name):
+            print("Nothing was installed. Voice Companion keeps using the voices it had.")
+        return 1
+    if not args.dry_run:
+        print("`%s` reads with it; `%s` for one language only." % (
+            as_typed("voice " + voice), as_typed("config voice.%s %s" % (row["language"].split("-")[0], voice))))
+    return 0
+
+
+def voice_remove_command(args, words):
+    """`vc voice remove ID [--dry-run]`: delete one of the user's voices (install.remove_voice)."""
+    from voice_companion import engines
+    from voice_companion.engines import install
+    if len(words) != 1:
+        print("Name one voice: `%s`. `%s` lists yours." % (as_typed("voice remove ID"), as_typed("voice")))
+        return 1
+    voice = _resolved(words[0])
+    if engines.split(voice)[0] not in ("kokoro", "piper"):
+        print("%s is not a voice of Kokoro or Piper. `%s` lists your voices." % (words[0], as_typed("voice")))
+        return 1
+    return install.remove_voice(voice, dry_run=args.dry_run)
+
+
+VOICE_ACTIONS = {"catalogue": voice_catalogue_command, "add": voice_add_command, "remove": voice_remove_command}
 
 
 def _no_voice_named(name, problem, typed):
@@ -725,7 +980,8 @@ def print_config(profile):
         print(f"voice.{language}={chosen}")
     for language, speed in sorted((config.get("rates") or {}).items()):
         print(f"rate.{language}={speed}")
-    print(f"{OTHERS_VOICE}={config.get(OTHERS_VOICE) or voices.AUTO}")
+    for language, chosen in sorted((config.get(OTHERS_VOICES) or {}).items()):
+        print(f"{OTHERS_VOICE}.{language}={chosen}")
     for key in BOOL_SETTINGS:
         print(f"{key}={'on' if config.get(key) else 'off'}")
     for key, (_default, kind, _what) in profile.settings.items():
@@ -846,7 +1102,24 @@ def set_config(args, profile):
         vc_state.save_config({"voices": chosen})
         print(f"voice.{language}={value or voices.AUTO}")
         return 0
-    elif key in ("voice", OTHERS_VOICE):
+    elif key.startswith(OTHERS_VOICE + "."):
+        # The voice of other sessions for one language: `vc config others_voice.es Mónica`, or `auto`.
+        language = _language_tag(args.key.split(".", 1)[1])
+        if not language:
+            print("Name a language by its code, for example others_voice.ja, others_voice.es or others_voice.zh-Hant.")
+            return 1
+        if args.value is None:
+            print(f"{OTHERS_VOICE}.{language}={(config.get(OTHERS_VOICES) or {}).get(language, voices.AUTO)}")
+            return 0
+        return _others_for_language(language, args.value.strip() or voices.AUTO)
+    elif key == OTHERS_VOICE:
+        # The voice of other sessions without a language: the one of the voice named (see others_voice_command).
+        if args.value is None:
+            for language, voice in sorted((config.get(OTHERS_VOICES) or {}).items()):
+                print(f"{OTHERS_VOICE}.{language}={voice}")
+            return 0
+        return others_voice_command(args.value.strip())
+    elif key == "voice":
         if args.value is None:
             print(f"{key}={config[key]}")
             return 0
@@ -1082,12 +1355,11 @@ def doctor(args, profile):
     ok, problem = voices.check_voice(config.get("voice"))
     line(ok, "voice: %s" % voices.label(config.get("voice")),
          _spelled(problem) + " Set another with `%s`." % as_typed("voice"))
-    others = config.get(OTHERS_VOICE) or voices.AUTO
-    if others != voices.AUTO:
-        ok, problem = voices.check_voice(others)
-        line(ok, "voice of other sessions: %s" % voices.label(others),
+    for language, others in sorted((config.get(OTHERS_VOICES) or {}).items()):
+        ok, problem = voices.check_voice(others, language)
+        line(ok, "voice of other sessions in %s: %s" % (language, voices.label(others)),
              _spelled(problem) + " Set another with `%s`, or `%s`." % (as_typed("voice others NAME"),
-                                                                       as_typed("voice others auto")))
+                                                                       as_typed("voice others %s auto" % language)))
     try:
         vc_state.ensure_dirs()
         writable = os.access(vc_state.VC_HOME, os.W_OK)
@@ -1107,7 +1379,7 @@ def doctor(args, profile):
     for name, engine in sorted(engines.ENGINES.items()):
         if name == "fake":
             continue
-        wanted = [value for value in [config.get("voice"), config.get(OTHERS_VOICE)]
+        wanted = [value for value in [config.get("voice")] + list((config.get(OTHERS_VOICES) or {}).values())
                   + list((config.get("voices") or {}).values()) if engines.split(value)[0] == name]
         if engines.installed(name):
             state_word = "running" if engines.running(name) else "starts with the next reading"
@@ -1205,19 +1477,9 @@ def setup_engine(args):
         return 1
     if args.remove:
         return install.remove(name, dry_run=args.dry_run)
-    if engines.installed(name) and not args.force and name == "piper" and install.piper_missing():
-        # A voice joined this copy after the engine was installed: only its files are downloaded.
-        try:
-            install.add_piper_voices(dry_run=args.dry_run)
-        except install.SetupError as error:
-            print(str(error))
-            return 1
-        if not args.dry_run:
-            print("`%s` lists the voices." % as_typed("voice piper"))
-        return 0
     if engines.installed(name) and not args.force and not args.dry_run:
-        print("%s is already installed. `%s` installs it again." % (
-            engines.ENGINES[name]["title"], as_typed("setup %s --force" % name)))
+        print("%s is already installed. `%s` adds a voice, and `%s` installs it again." % (
+            engines.ENGINES[name]["title"], as_typed("voice add ID"), as_typed("setup %s --force" % name)))
         return 0
     recipes = {"kokoro": install.install_kokoro, "piper": install.install_piper,
                "espeak": install.install_espeak}
@@ -1237,8 +1499,8 @@ def setup_engine(args):
     if (vc_state.load_config().get("voice") or voices.AUTO) == voices.AUTO and chosen:
         vc_state.save_config({"voice": chosen})
         print("English text is now read by %s." % voices.label(chosen))
-    print("Choose another voice with `%s`; `%s` lists them." % (as_typed("voice %s:NAME" % name),
-                                                                as_typed("voice " + name)))
+    print("`%s` lists the voices you can add, and `%s` adds one." % (as_typed("voice catalogue " + name),
+                                                                   as_typed("voice add ID")))
     if sys.platform == "darwin":
         print("`%s` goes back to your Mac's own voices." % as_typed("voice auto"))
     else:
@@ -1610,6 +1872,9 @@ def build_parser(profile=None):
     voice_parser = sub.add_parser("voice")
     voice_parser.add_argument("name", nargs="*", help="the voice to use; the voices are listed when left out")
     voice_parser.add_argument("--json", action="store_true", help="what a voice menu shows, as one JSON object")
+    voice_parser.add_argument("--yes", action="store_true",
+                              help="for `voice add`: download a voice whose terms are not known as open without asking")
+    voice_parser.add_argument("--dry-run", action="store_true", help="for `voice add` and `voice remove`: say what would be done")
 
     speed_parser = sub.add_parser("speed")
     speed_parser.add_argument("number", nargs="?", help="words a minute, or a multiple of that such as 1.5x")

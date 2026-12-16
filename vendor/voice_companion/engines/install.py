@@ -83,9 +83,20 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
-def fetch(url, target, sha256, size=None, say=None, name=None):
-    """Download a file and keep it only if its SHA-256 is the expected one. `name` heads each progress line."""
-    if os.path.exists(target) and sha256_of(target) == sha256:
+def md5_of(path):
+    digest = hashlib.md5(usedforsecurity=False) if sys.version_info >= (3, 9) else hashlib.md5()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(CHUNK), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def fetch(url, target, sha256, size=None, say=None, name=None, md5=None, steps=4, least=50 * CHUNK):
+    """Download a file and keep it only if it is the expected one: by its SHA-256, or, where none is known (a Piper
+    voice of the catalogue that this copy does not pin), by its size and MD5 as the catalogue gives them. `name`
+    heads each progress line, "      NAME: 25% of 63 MB", said `steps` times for a file larger than `least` bytes."""
+    if os.path.exists(target) and (sha256_of(target) == sha256 if sha256 else
+                                   md5 and os.path.getsize(target) == size and md5_of(target) == md5):
         return target
     os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
     partial = target + ".part"
@@ -100,18 +111,30 @@ def fetch(url, target, sha256, size=None, say=None, name=None):
                     break
                 out.write(block)
                 done += len(block)
-                if say and total > 50 * CHUNK and done * 4 // total > shown:
-                    shown = done * 4 // total
-                    say("      %s%d%% of %s" % (name + ": " if name else "", min(100, shown * 25), megabytes(total)))
+                if say and total > least and done * steps // total > shown:
+                    shown = done * steps // total
+                    say("      %s%d%% of %s" % (name + ": " if name else "", min(100, shown * 100 // steps),
+                                                megabytes(total)))
     except (OSError, urllib.error.URLError, ValueError) as error:
         _unlink(partial)
         raise SetupError("Could not download %s: %s" % (url, error))
-    actual = sha256_of(partial)
-    if actual != sha256:
-        _unlink(partial)
-        raise SetupError(
-            "The download of %s is not the expected file (SHA-256 %s...). Nothing was installed." % (url, actual[:16])
-        )
+    except BaseException:
+        _unlink(partial)  # cancelled: nothing half-written stays
+        raise
+    if sha256:
+        actual = sha256_of(partial)
+        if actual != sha256:
+            _unlink(partial)
+            raise SetupError(
+                "The download of %s is not the expected file (SHA-256 %s...). Nothing was installed." % (url, actual[:16])
+            )
+    else:
+        got = os.path.getsize(partial)
+        actual = md5_of(partial) if md5 else None
+        if not md5 or (size is not None and got != size) or actual != md5:
+            _unlink(partial)
+            raise SetupError("The download of %s is not the expected file (%d bytes, MD5 %s...). Nothing was "
+                             "installed." % (url, got, (actual or "not checked")[:16]))
     os.replace(partial, target)
     return target
 
@@ -147,12 +170,12 @@ def _kept(error, name, downloads, had):
     return text
 
 
-def _say_terms(name, say):
-    """Say, before anything is downloaded, that the engine is not part of Voice Companion, and what its setup
-    downloads, from where and under which licence (engines.terms), with the address of the full list."""
+def _say_terms(name, say, voice=None):
+    """Say, before anything is downloaded, that the engine is not part of Voice Companion, and what its setup with
+    this voice downloads, from where and under which licence (engines.terms), with the address of the full list."""
     say("%s is not part of Voice Companion: you download it and use it under its own licences."
         % engines.ENGINES[name]["title"])
-    for part in engines.terms(name):
+    for part in engines.terms(name, voice):
         say("  " + part["line"])
     say("All the licences: %s" % engines.LICENSES_URL)
 
@@ -271,15 +294,27 @@ def _requirements():
     return KOKORO_REQUIREMENTS_LINUX
 
 
-def kokoro_plan():
-    """What installing Kokoro downloads: [(what, source, bytes), ...]."""
-    files = kokoro_files()
-    model = sum(entry["size"] for entry in files["files"].values())
+def _kokoro_parts(voice=None):
+    """The files a setup of Kokoro downloads: the model, its tokenizer and one voice (`voice`, an id with or without
+    the engine's name; None: engines.first_voice), as [(path in the repository, entry)]. Raises SetupError for a
+    voice that is not Kokoro's."""
+    voice_id = (voice or engines.first_voice("kokoro")).split(":")[-1]
+    files = kokoro_files()["files"]
+    if "voices/%s.bin" % voice_id not in files:
+        raise SetupError("Kokoro has no voice named %s. `vc voice catalogue kokoro` lists them." % voice_id)
+    return [(path, entry) for path, entry in files.items()
+            if not path.startswith("voices/") or path == "voices/%s.bin" % voice_id]
+
+
+def kokoro_plan(voice=None):
+    """What installing Kokoro with one voice (see _kokoro_parts) downloads: [(what, source, bytes), ...]."""
+    parts = _kokoro_parts(voice)
+    voice_id = (voice or engines.first_voice("kokoro")).split(":")[-1]
     return [
         ("Python %s runtime" % RUNTIME["version"], "github.com", _runtime()["size"]),
         ("speech packages", "pypi.org and github.com", KOKORO_PACKAGES_BYTES),
-        ("Kokoro model and %d voices" % sum(1 for path in files["files"] if path.startswith("voices/")),
-         "huggingface.co", model),
+        ("Kokoro model and the voice %s" % engines.display_name(engines.find("kokoro:" + voice_id)),
+         "huggingface.co", sum(entry["size"] for _path, entry in parts)),
     ]
 
 
@@ -332,12 +367,14 @@ def _free_bytes(path):
     return shutil.disk_usage(probe).free
 
 
-def install_kokoro(say=print, dry_run=False):
-    """Install the Kokoro engine. Raises SetupError with a message for the user."""
+def install_kokoro(say=print, dry_run=False, voice=None):
+    """Install the Kokoro engine with one voice: `voice`, or else its default for English (engines.first_voice).
+    A reinstall keeps the voices the user had (engines.own). Raises SetupError with a message for the user."""
     name = "kokoro"
     home = engines.home(name)
     downloads = os.path.join(engines.ENGINES_DIR, "downloads")
-    plan = kokoro_plan()
+    voice = "kokoro:" + (voice or engines.first_voice(name)).split(":")[-1]
+    plan = kokoro_plan(voice)
     if not dry_run:
         kokoro_supported()
         _sound_ready()  # before anything is downloaded
@@ -347,7 +384,7 @@ def install_kokoro(say=print, dry_run=False):
         say("  %-32s %7s  from %s" % (what, megabytes(size), source))
     say("It goes into %s and takes about 1 GB of disk." % home)
     say("Nothing outside %s changes." % state.VC_HOME)
-    _say_terms(name, say)
+    _say_terms(name, say, voice)
     if dry_run:
         return 0
     if _free_bytes(engines.ENGINES_DIR) < KOKORO_DISK_BYTES:
@@ -360,6 +397,7 @@ def install_kokoro(say=print, dry_run=False):
     kept = home + ".before"
     _remove_tree(kept)
     had = engines.installed(name)
+    keep = [row["id"].split(":", 1)[1] for row in engines.own(name)] if had else []
     if had:
         os.rename(home, kept)
     else:
@@ -389,10 +427,10 @@ def install_kokoro(say=print, dry_run=False):
               "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", _requirements()],
              1800, "Installing the speech packages")
 
-        say("3/5  Model and voices")
+        say("3/5  Model and voice")
         files = kokoro_files()
         base = "https://huggingface.co/%s/resolve/%s/" % (files["repository"], files["revision"])
-        for path, entry in sorted(files["files"].items(), key=lambda item: -item[1]["size"]):
+        for path, entry in sorted(_kokoro_parts(voice), key=lambda item: -item[1]["size"]):
             # The model has `onnx/model.onnx` upstream; here it is just the model.
             local = "model.onnx" if path == "onnx/model.onnx" else path
             cached = os.path.join(downloads, entry["sha256"][:16] + "-" + os.path.basename(path))
@@ -411,8 +449,8 @@ def install_kokoro(say=print, dry_run=False):
         shutil.copytree(found, os.path.join(home, "espeak-ng-data"))
 
         say("5/5  Trying it out")
-        result = _run([engines.python(name), engines.SERVER, "--engine", name, "--selftest"], 600,
-                      "The engine's first test").strip()
+        result = _run([engines.python(name), engines.SERVER, "--engine", name, "--selftest",
+                       "--voice", voice.split(":", 1)[1]], 600, "The engine's first test").strip()
         if not result.startswith("ok"):
             raise SetupError("The engine's first test did not make sound: %s" % result[:200])
     except SetupError as error:
@@ -421,16 +459,21 @@ def install_kokoro(say=print, dry_run=False):
     except (OSError, tarfile.TarError, ValueError) as error:
         undo()
         raise SetupError(_kept("Setup stopped: %s" % error, name, downloads, had))
+    _keep_voices(kept, home, os.path.join("model", "voices"), [voice_id + ".bin" for voice_id in keep])
     state.write_json(engines.manifest_path(name), {
         "engine": name,
         "model": files["repository"],
         "revision": files["revision"],
         "python": RUNTIME["version"],
         "installed": int(time.time()),
+        # the voices the user has (engines.own): the one this setup brought, and those a reinstall kept
+        "voices": [voice.split(":", 1)[1]] + [voice_id for voice_id in keep if voice_id != voice.split(":", 1)[1]
+                                              and os.path.exists(os.path.join(home, "model", "voices", voice_id + ".bin"))],
     })
     _remove_tree(kept)  # only now: the new engine is complete
     shutil.rmtree(downloads, ignore_errors=True)
-    say("Kokoro is installed (%s, %d seconds)." % (result, time.time() - began))
+    say("Kokoro is installed with the voice %s (%s, %d seconds)." % (
+        engines.display_name(engines.find(voice)), result, time.time() - began))
     return 0
 
 
@@ -450,14 +493,18 @@ def _piper_requirements():
     return PIPER_REQUIREMENTS_LINUX
 
 
-def piper_plan():
-    """What installing Piper downloads: [(what, source, bytes), ...]."""
-    files = piper_files()
-    voices = sum(entry["size"] for entry in files["files"].values())
+def piper_plan(voice=None, files=None):
+    """What installing Piper with one voice downloads: [(what, source, bytes), ...]. `voice` is an id with or without
+    the engine's name (None: engines.first_voice, Alba); `files` its files as catalogue.piper_files gives them, which
+    a voice that is not pinned needs (the catalogue knows its size)."""
+    from voice_companion.engines import catalogue
+    voice = "piper:" + (voice or engines.first_voice("piper")).split(":")[-1]
+    files = files if files is not None else catalogue.piper_files(voice.split(":", 1)[1])
     return [
         ("Python %s runtime" % RUNTIME["version"], "github.com", _runtime()["size"]),
         ("speech packages", "pypi.org", PIPER_PACKAGES_BYTES),
-        ("%d voices" % (len(files["files"]) // 2), "huggingface.co", voices),
+        ("the voice %s" % engines.display_name(engines.described(voice)), "huggingface.co",
+         sum(size for _url, _file, size, _sha, _md5 in files)),
     ]
 
 
@@ -484,86 +531,38 @@ def piper_supported():
     raise SetupError("The Piper engine is packaged for macOS and Linux so far.")
 
 
-def piper_missing():
-    """The pinned files of Piper's voices that the installed engine lacks: [(path, entry), ...].
-
-    A voice that joined the table after the engine was installed is not on the machine yet. A file
-    whose size is not the pinned one counts as missing too: it is a download that broke off.
-    """
-    files = piper_files()
-    voices = os.path.join(engines.home("piper"), "voices")
-    missing = []
-    for path, entry in sorted(files["files"].items()):
-        target = os.path.join(voices, os.path.basename(path))
-        try:
-            whole = os.path.getsize(target) == entry["size"]
-        except OSError:
-            whole = False
-        if not whole:
-            missing.append((path, entry))
-    return missing
-
-
-def add_piper_voices(say=print, dry_run=False):
-    """Add the voices this copy offers that the installed Piper lacks, and nothing else.
-
-    Only their files are downloaded, each checked by its size and SHA-256 before it is used, and
-    they go into place once every one of them is here, so that no model is there without its
-    settings. The engine itself stays as it is, and so does every voice it had; a server that
-    runs reads a new voice the first time it is asked for it. Raises SetupError.
-    """
-    missing = piper_missing()
-    if not missing:
-        return 0
-    names = sorted({engines.PIPER_NAMES.get(os.path.basename(path).split(".")[0], os.path.basename(path))
-                    for path, _entry in missing})
-    total = sum(entry["size"] for _path, entry in missing)
-    say("Piper is installed. Adding the voices it lacks: %s, about %s from huggingface.co." % (
-        ", ".join(names), megabytes(total)))
-    if dry_run:
-        return 0
-    files = piper_files()
-    base = "https://huggingface.co/%s/resolve/%s/" % (files["repository"], files["revision"])
-    downloads = os.path.join(engines.ENGINES_DIR, "downloads")
-    voices = os.path.join(engines.home("piper"), "voices")
+def _keep_voices(kept, home, folder="voices", names=None):
+    """Move the voice files the engine had and the new one lacks into the new engine: setting an engine up again takes
+    no voice of the user's away. `folder` is where the engine keeps them (Piper: voices, Kokoro: model/voices);
+    `names`, the files to keep (None: every one)."""
+    old = os.path.join(kept, folder)
     try:
-        fetched = [(fetch(base + path, os.path.join(downloads, entry["sha256"][:16] + "-" + os.path.basename(path)),
-                          entry["sha256"], entry["size"], say), os.path.basename(path))
-                   for path, entry in missing]
-        os.makedirs(voices, mode=0o700, exist_ok=True)
-        for cached, name in fetched:
-            os.replace(cached, os.path.join(voices, name))
-    except OSError as error:
-        raise SetupError("Adding the voices stopped: %s. The voices Piper had are unchanged." % error)
-    finally:
-        shutil.rmtree(downloads, ignore_errors=True)
-    say("Added %s." % ", ".join(names))
-    return 0
-
-
-def _keep_voices(kept, home):
-    """Move the voice files the engine had and the new one lacks, such as a voice this copy offers no
-    more, into the new engine: setting Piper up again takes no voice away."""
-    old = os.path.join(kept, "voices")
-    try:
-        names = os.listdir(old)
+        found = os.listdir(old)
     except OSError:
         return
-    for name in names:
-        target = os.path.join(home, "voices", name)
-        if not os.path.exists(target):
+    os.makedirs(os.path.join(home, folder), mode=0o700, exist_ok=True)
+    for name in found:
+        target = os.path.join(home, folder, name)
+        if (names is None or name in names) and not os.path.exists(target):
             try:
                 os.replace(os.path.join(old, name), target)
             except OSError:
                 pass
 
 
-def install_piper(say=print, dry_run=False):
-    """Install the Piper engine. Raises SetupError with a message for the user."""
+def install_piper(say=print, dry_run=False, voice=None):
+    """Install the Piper engine with one voice: `voice`, or else Alba (engines.first_voice). A reinstall keeps the
+    voices the user had. Raises SetupError with a message for the user."""
+    from voice_companion.engines import catalogue
     name = "piper"
     home = engines.home(name)
     downloads = os.path.join(engines.ENGINES_DIR, "downloads")
-    plan = piper_plan()
+    voice = "piper:" + (voice or engines.first_voice(name)).split(":")[-1]
+    try:
+        files = catalogue.piper_files(voice.split(":", 1)[1])
+    except catalogue.CatalogueError as error:
+        raise SetupError(str(error))
+    plan = piper_plan(voice, files)
     if not dry_run:
         piper_supported()
         _sound_ready()  # before anything is downloaded
@@ -571,9 +570,9 @@ def install_piper(say=print, dry_run=False):
     say("Piper is an open neural voice that runs on this machine. Setting it up downloads about %s:" % megabytes(total))
     for what, source, size in plan:
         say("  %-32s %7s  from %s" % (what, megabytes(size), source))
-    say("It goes into %s and takes about 0.6 GB of disk." % home)
+    say("It goes into %s and takes about 0.5 GB of disk." % home)
     say("Nothing outside %s changes." % state.VC_HOME)
-    _say_terms(name, say)
+    _say_terms(name, say, voice)
     if dry_run:
         return 0
     if _free_bytes(engines.ENGINES_DIR) < PIPER_DISK_BYTES:
@@ -612,20 +611,18 @@ def install_piper(say=print, dry_run=False):
               "--require-hashes", "--no-deps", "--only-binary", ":all:", "-r", _piper_requirements()],
              1800, "Installing the speech packages")
 
-        say("3/4  Voices")
-        files = piper_files()
-        base = "https://huggingface.co/%s/resolve/%s/" % (files["repository"], files["revision"])
+        say("3/4  Voice")
         voices = os.path.join(home, "voices")
         os.makedirs(voices, mode=0o700, exist_ok=True)
-        for path, entry in sorted(files["files"].items()):
-            cached = os.path.join(downloads, entry["sha256"][:16] + "-" + os.path.basename(path))
-            voice = os.path.basename(path).split(".")[0]
-            fetch(base + path, cached, entry["sha256"], entry["size"], say, engines.PIPER_NAMES.get(voice, voice))
-            _place(cached, os.path.join(voices, os.path.basename(path)))
+        title = engines.display_name(engines.described(voice))
+        for url, file_name, size, sha256, md5 in files:
+            cached = os.path.join(downloads, (sha256 or md5)[:16] + "-" + file_name)
+            fetch(url, cached, sha256, size, say, title, md5=md5)
+            _place(cached, os.path.join(voices, file_name))
 
         say("4/4  Trying it out")
-        result = _run([engines.python(name), engines.SERVER, "--engine", name, "--selftest"], 900,
-                      "The engine's first test").strip()
+        result = _run([engines.python(name), engines.SERVER, "--engine", name, "--selftest",
+                       "--voice", voice.split(":", 1)[1]], 900, "The engine's first test").strip()
         if not result.startswith("ok"):
             raise SetupError("The engine's first test did not make sound: %s" % result[:200])
     except SetupError as error:
@@ -634,17 +631,18 @@ def install_piper(say=print, dry_run=False):
     except (OSError, tarfile.TarError, ValueError) as error:
         undo()
         raise SetupError(_kept("Setup stopped: %s" % error, name, downloads, had))
+    pinned = piper_files()
     state.write_json(engines.manifest_path(name), {
         "engine": name,
-        "model": files["repository"],
-        "revision": files["revision"],
+        "model": pinned["repository"],
+        "revision": pinned["revision"],
         "python": RUNTIME["version"],
         "installed": int(time.time()),
     })
     _keep_voices(kept, home)
     _remove_tree(kept)
     shutil.rmtree(downloads, ignore_errors=True)
-    say("Piper is installed (%s, %d seconds)." % (result, time.time() - began))
+    say("Piper is installed with the voice %s (%s, %d seconds)." % (title, result, time.time() - began))
     return 0
 
 
@@ -827,20 +825,25 @@ def _end_its_reading(name):
     return ended
 
 
-def _forget_voices(name):
-    """Set back to auto the settings that name a voice of this engine: `voice`, `voices.LANG` and `others_voice`.
-    Return their names, as `vc config` shows them."""
+def _forget_voices(name, only=None):
+    """Set back to auto the settings that name a voice of this engine (with `only`, that one voice): `voice`,
+    `voices.LANG` and `others_voices.LANG`. Return their names, as `vc config` shows them (`voice.es`,
+    `others_voice.en`)."""
     config = state.load_config()
     changes, named = {}, []
-    for key in ("voice", "others_voice"):
-        if engines.split(config.get(key))[0] == name:
-            changes[key] = "auto"
-            named.append(key)
-    chosen = dict(config.get("voices") or {})
-    kept = {language: voice for language, voice in chosen.items() if engines.split(voice)[0] != name}
-    if kept != chosen:
-        changes["voices"] = kept
-        named[1:1] = ["voice." + language for language in sorted(set(chosen) - set(kept))]
+
+    def names(voice):
+        return engines.split(voice)[0] == name and (only is None or (voice or "").strip() == only)
+
+    if names(config.get("voice")):
+        changes["voice"] = "auto"
+        named.append("voice")
+    for key, word in (("voices", "voice."), ("others_voices", "others_voice.")):
+        chosen = dict(config.get(key) or {})
+        kept = {language: voice for language, voice in chosen.items() if not names(voice)}
+        if kept != chosen:
+            changes[key] = kept
+            named += [word + language for language in sorted(set(chosen) - set(kept))]
     if changes:
         state.save_config(changes)
     return named
@@ -856,7 +859,7 @@ def remove(name, say=print, dry_run=False):
     3. its server is stopped, that one only (engines.stop);
     4. its folders go, and with them the disk they took; a link that is not followed is taken away alone, and the
        path of what it leads to is said, for the user to delete if they wish;
-    5. `voice`, `voices.LANG` and `others_voice` that name one of its voices are set back to auto.
+    5. `voice`, `voices.LANG` and `others_voices.LANG` that name one of its voices are set back to auto.
     It says what it did and how much disk it freed. 0 when it is gone, or was never there; 1, with a sentence that
     says what to do, when something of it could not be deleted.
     """
@@ -912,6 +915,130 @@ def remove(name, say=print, dry_run=False):
             say("Took away the link %s; what it led to, %s, stays." % (link, target))
     if named:
         say("These settings named its voices and are auto again: %s." % ", ".join(named))
+    return 0
+
+
+# --- one voice at a time ------------------------------------------------------------
+
+class Cancelled(SetupError):
+    """The user stopped a download (`vc voice add` was asked to end): what was half-downloaded is deleted."""
+
+
+def _voice_downloads(voice):
+    """What adding one voice to its installed engine downloads, and where each file goes:
+    [(url, file name, size, sha256 or None, md5 or None)], the folder. Piper: the model and its settings (see
+    catalogue.piper_files); Kokoro: the voice's file, pinned in kokoro-files.json. Raises SetupError."""
+    from voice_companion.engines import catalogue
+    name, voice_id = engines.split(voice)
+    if name == "piper":
+        try:
+            files = catalogue.piper_files(voice_id)
+        except catalogue.CatalogueError as error:
+            raise SetupError(str(error))
+        return sorted(files, key=lambda part: not part[1].endswith(".json")), os.path.join(engines.home(name), "voices")
+    if name == "kokoro":
+        pinned = kokoro_files()
+        entry = pinned["files"].get("voices/%s.bin" % voice_id)
+        if entry is None:
+            raise SetupError("Kokoro has no voice named %s. `vc voice catalogue kokoro` lists them." % voice_id)
+        base = "https://huggingface.co/%s/resolve/%s/" % (pinned["repository"], pinned["revision"])
+        return ([(base + "voices/%s.bin" % voice_id, voice_id + ".bin", entry["size"], entry["sha256"], None)],
+                os.path.join(engines.home(name), "model", "voices"))
+    raise SetupError("%s is not a voice of Kokoro or Piper." % voice)
+
+
+def voice_bytes(voice):
+    """What downloading one voice takes, in bytes (its files only). Raises SetupError."""
+    files, _folder = _voice_downloads(voice)
+    return sum(size for _url, _file, size, _sha, _md5 in files)
+
+
+def _keep_record(add=(), drop=()):
+    """Write Kokoro's record of the voices the user has (engines.own): what it lists now, with `add` and without
+    `drop`. An engine installed before the record was kept gets one, from the voices it keeps listing."""
+    record = engines.kokoro_record()
+    if record is None:
+        record = [row["id"].split(":", 1)[1] for row in engines.own("kokoro")]
+    record = [voice_id for voice_id in record if voice_id not in drop] + [voice_id for voice_id in add
+                                                                          if voice_id not in record]
+    state.write_json(engines.manifest_path("kokoro"), dict(engines.manifest("kokoro"), voices=record))
+
+
+def add_voice(voice, say=print, dry_run=False):
+    """`vc voice add ID` for an installed engine: download that one voice, its files only, each checked by its size and
+    digest before it is used, and put them in place once all of them are here (Piper's settings before its model, so
+    that no model is there without them). The engine stays as it is, and so does every voice it had; a server that
+    runs reads the new voice the first time it is asked for it. Kokoro's record of the user's voices gets it.
+
+    The progress lines are setup's: "      NAME: 45% of 114 MB" for each twentieth of a file of a megabyte or more.
+    Cancelled (from a signal the caller turns into it) deletes what was half-downloaded. Raises SetupError."""
+    name, voice_id = engines.split(voice)
+    title = engines.display_name(engines.described(voice))
+    shown = engines.label(voice)
+    files, folder = _voice_downloads(voice)
+    if engines.downloaded(voice):
+        if name == "kokoro" and not engines.has(voice):
+            if not dry_run:
+                _keep_record(add=[voice_id])
+            say("%s was already on this machine: it is now one of your voices." % shown)
+        else:
+            say("%s is already one of your voices." % shown)
+        return 0
+    total = sum(size for _url, _file, size, _sha, _md5 in files)
+    say("Adding %s: about %s from huggingface.co." % (shown, megabytes(total) if total >= 1e6 else "1 MB"))
+    say("  " + engines.voice_part(voice)["line"])
+    if dry_run:
+        return 0
+    downloads = os.path.join(engines.ENGINES_DIR, "downloads", "voice")
+    try:
+        fetched = [(fetch(url, os.path.join(downloads, (sha256 or md5)[:16] + "-" + file_name), sha256, size, say,
+                          title, md5=md5, steps=20, least=CHUNK), file_name)
+                   for url, file_name, size, sha256, md5 in files]
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        for cached, file_name in fetched:
+            os.replace(cached, os.path.join(folder, file_name))
+        if name == "kokoro":
+            _keep_record(add=[voice_id])
+    except OSError as error:
+        raise SetupError("Adding %s stopped: %s. The voices you had are unchanged." % (shown, error))
+    finally:
+        shutil.rmtree(downloads, ignore_errors=True)
+    say("Added %s." % shown)
+    return 0
+
+
+def remove_voice(voice, say=print, dry_run=False):
+    """`vc voice remove ID`: delete one voice's files, take it from Kokoro's record, and set back to auto every setting
+    that names it (`voice`, `voices.LANG`, `others_voices.LANG`). The engine stays, also when this was its last voice:
+    `vc setup NAME --remove` removes the engine. 0 when the voice is gone or was not here; 1 when a file of it could
+    not be deleted."""
+    name, voice_id = engines.split(voice)
+    shown = engines.label(voice)
+    path = engines.voice_file(voice)
+    present = [found for found in (path, path + ".json" if name == "piper" else None) if found and os.path.lexists(found)]
+    recorded = name == "kokoro" and engines.has(voice)
+    if not present and not recorded:
+        say("%s is not one of your voices." % shown)
+        return 0
+    freed = sum(disk_bytes(found) for found in present)
+    if dry_run:
+        say("Would delete %s (%s) and set back to auto the settings that name it." % (shown, space(freed)))
+        return 0
+    if name == "kokoro":
+        _keep_record(drop=[voice_id])
+    for found in present:
+        _unlink(found)
+    named = _forget_voices(name, voice)
+    left = [found for found in present if os.path.lexists(found)]
+    if left:
+        say("%s could not be removed completely: %s is still there. Delete it by hand." % (shown, left[0]))
+        return 1
+    say("Removed %s and freed %s." % (shown, space(freed)))
+    if named:
+        say("These settings named it and are auto again: %s." % ", ".join(named))
+    if engines.installed(name) and not engines.own(name):
+        say("%s has no voice now, and stays installed: `vc voice add` adds one, `vc setup %s --remove` removes it."
+            % (engines.ENGINES[name]["title"], name))
     return 0
 
 

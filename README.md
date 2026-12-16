@@ -66,18 +66,23 @@ next reply is read aloud; the first time, the voice also says how to stop a
 reading and how to change what is read.
 
 **On Linux, set up a voice once.** In Claude Code, type `/vc setup piper`; or,
-before any session, run the plugin's own copy in a terminal (0.2.6 is the
+before any session, run the plugin's own copy in a terminal (0.2.7 is the
 version that `claude plugin list` shows; use the one it shows you):
 
 ```sh
-~/.claude/plugins/cache/voice-companion/voice-companion/0.2.6/bin/vc setup piper
+~/.claude/plugins/cache/voice-companion/voice-companion/0.2.7/bin/vc setup piper
 ```
 
-Piper reads English and Spanish. It downloads about 309 MB, takes about 0.6 GB
-of disk, and needs x86_64 or arm64 with glibc 2.28 or newer. For a small voice
+Voice Companion ships no engine and no voice. A setup downloads an engine with
+one voice, and says what it downloads, from where and under which licence before
+it starts. Piper comes with Alba, who reads English: it downloads about 188 MB
+(183 MB on arm64), takes about 0.5 GB of disk, and needs x86_64 or arm64 with
+glibc 2.28 or newer. `/vc voice add` brings any other voice, one at a time, such
+as Davefx for Spanish (63 MB): see [More voices](#more-voices). For a small voice
 that speaks every language, robotically: `sudo apt install espeak-ng`, then
-`/vc setup espeak`. `/vc setup kokoro` reads English, Spanish, French, Italian,
-Portuguese and Hindi, downloads about 508 MB and takes about 1 GB. The engine's
+`/vc setup espeak`. `/vc setup kokoro` comes with Emma, downloads about 486 MB
+(480 MB on arm64) and takes about 1 GB; its voices read English, Spanish, French,
+Italian, Portuguese and Hindi. The engine's
 [docs/engines.md](https://github.com/BeardBourne/voice-companion-engine/blob/main/docs/engines.md)
 says what each installs.
 
@@ -90,12 +95,14 @@ says what each installs.
   not. The Siri voices themselves are downloaded in System Settings,
   Accessibility, Spoken Content, System Voice, Manage Voices.
 - **A neural voice.** `/vc setup piper` installs
-  [Piper](https://github.com/OHF-Voice/piper1-gpl) (English and Spanish, about
-  309 MB), and `/vc setup kokoro` installs
-  [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (English, Spanish, French,
-  Italian, Portuguese and Hindi, about 508 MB, macOS 14 or newer). Both need
-  Apple silicon: on an Intel Mac or an older macOS the setup says so and installs
-  nothing. Other languages keep the Mac's voices, and `--remove` deletes an engine.
+  [Piper](https://github.com/OHF-Voice/piper1-gpl) with one voice, Alba, for
+  English (about 178 MB), and `/vc setup kokoro` installs
+  [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) with one voice, Emma (about
+  476 MB, macOS 14 or newer; its voices read English, Spanish, French, Italian,
+  Portuguese and Hindi). `/vc voice add` brings more, one at a time (see
+  [More voices](#more-voices)). Both need Apple silicon: on an Intel Mac or an
+  older macOS the setup says so and installs nothing. Other languages keep the
+  Mac's voices, and `--remove` deletes an engine.
 
 The plugin carries its own copy of the speech engine, a separate project,
 [voice-companion-engine](https://github.com/BeardBourne/voice-companion-engine),
@@ -275,8 +282,8 @@ start. No hold lasts longer than ten minutes, and there is no switch for it.
 
 ## Keys and commands
 
-Type these in Claude Code. They run at once, without a model turn; only `setup`,
-which takes longer, runs as a normal turn. Capitals and a full stop at the end do
+Type these in Claude Code. They run at once, without a model turn; only `setup`
+and `voice add`, which download and take longer, run as a normal turn. Capitals and a full stop at the end do
 not matter, so a dictated "/vc Less." works, and so does `vc` and one command
 without the slash, such as `vc help`. A word that is no command, or a command with
 words it does not take, gets one line that points to `/vc help`.
@@ -296,12 +303,15 @@ words it does not take, gets one line that points to `/vc help`.
 | `/vc previous`, `/vc next` | What the keys below do, for a key of your own |
 | `/vc keys [--session NAME]` | Which session the media keys act on. They act on the reading that sounds or is paused, and otherwise follow the last reading; `--session NAME` pins them to a session for whenever nothing else is read or paused, until that session has been quiet for an hour, `--last` lets them follow the last reading again, and alone it says which |
 | `/vc voice [NAME]` | Use a voice; without a name, the voice each language gets |
-| `/vc voice others [NAME]` | A voice of their own for other sessions' pings and lines; `auto` gives them the main session's voice |
+| `/vc voice others [NAME]` | A voice of their own for other sessions' pings and lines, in that voice's language; alone, what they speak in each language that has one. `auto` gives every language the main session's voice again, `/vc voice others LANG auto` one language |
+| `/vc voice catalogue [kokoro \| piper] [LANGUAGE]` | The voices you can add, with their size, page and terms, and which you have. Hear them first on [Piper's samples page](https://rhasspy.github.io/piper-samples/) and [Kokoro's demo](https://huggingface.co/spaces/hexgrad/Kokoro-TTS) |
+| `/vc voice add ID` | Download one voice, and its engine first where it is missing; the agent says the size first (`--dry-run`). A voice whose terms are restricted or not known stops with its terms and its page, and is downloaded with `--yes` only after you agreed |
+| `/vc voice remove ID` | Delete one voice; the settings that named it go back to automatic. The engine stays: `/vc setup NAME --remove` removes it |
 | `/vc speed [NUMBER]` | How fast it speaks: `/vc speed 1.5x` is a multiple of the normal speed, `/vc speed 204` the normal speed in words a minute |
 | `/vc faster`, `/vc slower` | Step the speed through 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75 and 2 times the normal speed |
 | `/vc say TEXT` | Read any text aloud |
 | `/vc test` | Speak one test sentence |
-| `/vc setup [piper \| kokoro \| espeak \| quick-action]` | Add Siri voices and the media keys on a Mac (about 17 MB), a voice (Piper, about 309 MB; Kokoro, about 508 MB; eSpeak NG on Linux, from your package manager), or the Services entry on a Mac. `/vc setup piper --remove` or `kokoro --remove` removes that voice again, sets every voice that was one of its back to automatic, and says how much disk that freed |
+| `/vc setup [piper \| kokoro \| espeak \| quick-action]` | Add Siri voices and the media keys on a Mac (about 17 MB), an engine with one voice (Piper with Alba, about 178 MB on a Mac and 183 to 188 MB on Linux; Kokoro with Emma, about 476 MB on a Mac and 480 to 486 MB on Linux; eSpeak NG on Linux, from your package manager), or the Services entry on a Mac. `/vc setup piper --remove` or `kokoro --remove` removes that engine again, sets every voice that was one of its back to automatic, and says how much disk that freed |
 | `/vc doctor` | Check the installation, and list the sessions |
 
 The speed is the speed of everything this plugin reads: replies, updates, steps, pings and
@@ -388,19 +398,23 @@ engine's bridge is asked first, so it can read a selection instead.) When the vo
 becomes that session's last ten replies, read from its transcript, so Previous and
 Next go through its own replies, those it finished while you were elsewhere too.
 
-Other sessions can speak in a voice of their own, so you hear at once that a line
-comes from elsewhere:
+Other sessions can speak in a voice of their own, one for each language, so you
+hear at once that a line comes from elsewhere:
 
 ```text
 /vc voice others piper:en_GB-cori-medium
+/vc voice others
+/vc voice others es auto
 /vc voice others auto
 ```
 
 Their pings, the lines of what waits there and the reply Play reads after a ping
 then have that voice; the main session keeps yours. Any voice will do: one of
 your Mac's, a Siri voice, or a Piper, Kokoro or eSpeak voice (`/vc voice en` lists
-them). It reads the lines of its own language; a line in another language keeps
-the voice it would have had. `auto`, the default, gives them the main session's voice.
+them). A voice is set for its own language, the only one it reads, and a language
+with no voice of their own has the main session's. `/vc voice others` alone says
+each language that has one; `auto`, the default, gives every language the main
+session's voice again, and `/vc voice others es auto` gives it to one language.
 
 `/vc doctor` lists the sessions and marks the main session. The voice is
 released when its session ends, `/clear` and `/resume` keep it in the same window,
@@ -456,7 +470,7 @@ was asked: not a helper agent's, not one from an earlier turn, not one asked whi
 Confirm was off, and not the question that ends a read-back, which is answered as
 above. The question must be the last sentence of the reply: after "Shall I add a
 test? Let me know." a plain yes is read back. A command or a skill you type after it
-passes it over, while a `/vc` line other than `/vc setup` does not. While another
+passes it over, while a `/vc` line other than `/vc setup` and `/vc voice add` does not. While another
 session's question that came since still waits for you, a question its turn ended
 on or a permission it waits for, your plain yes may be meant for that one, so it is
 read back; once you have answered that one, the plain yes counts again. It counts
@@ -518,6 +532,29 @@ round. The few phrases of the rules, such as "Table on screen.", also exist in
 Japanese, Chinese, Korean, Spanish, French, German, Portuguese and Italian, and
 the labels "Update." and "Final reply." in Japanese and Simplified Chinese.
 
+### More voices
+
+Piper and Kokoro have many more voices than the one a setup brings: Piper's
+catalogue has about 190, in some 60 languages. Hear them first on
+[Piper's samples page](https://rhasspy.github.io/piper-samples/) and
+[Kokoro's demo](https://huggingface.co/spaces/hexgrad/Kokoro-TTS), then add the
+ones you like, one at a time:
+
+```text
+/vc voice catalogue piper es
+/vc voice add piper:es_ES-davefx-medium
+/vc voice remove piper:es_ES-davefx-medium
+```
+
+The catalogue gives each voice's size, its page and its terms, and which you have.
+`/vc voice add` downloads that voice alone, and its engine first where it is not
+installed; the agent says the size before it starts. Voices are not part of Voice
+Companion: you use each under its own licence, which its page gives. A voice whose
+terms are restricted or not known stops with its terms and its page, and is
+downloaded only after you agree. `/vc voice remove` deletes one voice and sets every
+setting that named it back to automatic; the engine stays. `/vc voice` and the voice
+menus list only the voices you have.
+
 ## Settings
 
 The commands above set the ladder, Brief, Confirm, the voice and its speed. The
@@ -534,7 +571,7 @@ a rare need, such as turning the media keys off.
 | `decline-words` | cancel, no, never mind | The replies that drop it at once, or say no, the same way |
 | `voice` | auto | A voice name, an identifier or an engine voice such as `kokoro:bf_emma`, or `auto` |
 | `voice.LANG` | auto | A voice for one language, for example `voice.ja` |
-| `others-voice` | auto | The voice of other sessions' pings and lines, as `/vc voice others` sets it; `auto` is the main session's voice |
+| `others-voice.LANG` | auto | The voice of other sessions' pings and lines in one language, for example `others-voice.es`, as `/vc voice others` sets it for its voice's language; `auto` is the main session's voice |
 | `rate` | 204 | The normal speed in words per minute, 90 to 400 |
 | `speed` | 1 | The multiple of the normal speed that the voice speaks at, 0.5 to 4, as `/vc speed 1.5x`, `/vc faster` and `/vc slower` set it. The voice gets the two together: 204 at 1.5 is 306 words per minute |
 | `languages` | on | Read each reply with a voice of its own language |
@@ -559,8 +596,10 @@ one; the `vc` command and the speak tool still speak.
 - Everything happens on your machine. There is no server, account or API key,
   and nothing is downloaded unless you ask: PyObjC from pypi.org with `/vc setup`;
   with `/vc setup piper` or `/vc setup kokoro`, a Python runtime from github.com,
-  speech packages from pypi.org (and github.com for Kokoro) and the voices from
-  huggingface.co. `/vc setup espeak` downloads nothing.
+  speech packages from pypi.org (and github.com for Kokoro) and one voice from
+  huggingface.co; with `/vc voice add`, that voice from huggingface.co. Piper's list
+  of voices comes from huggingface.co when `/vc voice catalogue` or `/vc voice add`
+  needs it, at most once an hour. `/vc setup espeak` downloads nothing.
 - Replies are not kept. The list used for replay lives in memory and is gone
   when the session ends; when the voice comes to a session, the list is made again
   from that session's transcript. With Brief on, a reply waits on disk until its turn ends

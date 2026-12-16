@@ -66,12 +66,12 @@ KOKORO_DEFAULTS = {
 KOKORO_WPM = 175.0
 
 # --- Piper -------------------------------------------------------------------
-# The voices this copy offers. Piper's own catalogue is much larger; these are
-# the ones the installer pins, so a voice costs one download and no surprise.
-# Alba is a Scottish speaker, Cori an English one (Cori Samuel, a LibriVox
-# reader): two British voices that differ a little, for the voice of all and
-# the voice of other sessions; Alba reads an English text by default. Davefx
-# (es-ES, CC0), a man's voice, reads a Spanish text.
+# Every voice of Piper's catalogue can be added (engines/catalogue.py reads it). These three are pinned
+# besides, with the SHA-256 of their files at one revision of the voice repository (piper-files.json):
+# Alba is a Scottish speaker, Cori an English one (Cori Samuel, a LibriVox reader): two British voices
+# that differ a little, for the voice of all and the voice of other sessions. Alba is the voice a setup
+# of Piper downloads when none is picked, and reads an English text by default. Davefx (es-ES, CC0), a
+# man's voice, reads a Spanish text where the user has added it.
 PIPER_LANGUAGES = {
     "en_GB-alba-medium": "en-GB",
     "en_GB-cori-medium": "en-GB",
@@ -81,13 +81,8 @@ PIPER_NAMES = {"en_GB-alba-medium": "Alba", "en_GB-cori-medium": "Cori", "es_ES-
 PIPER_VOICES = ("en_GB-alba-medium", "en_GB-cori-medium", "es_ES-davefx-medium")
 PIPER_DEFAULTS = {"en": "en_GB-alba-medium", "es": "es_ES-davefx-medium"}
 PIPER_MALE = ("es_ES-davefx-medium",)  # the others are women's voices
-# The voices this copy offered once and offers no more, with their name and
-# language. Such a voice is not listed, not downloaded and no language's default;
-# where its files are still on the machine and it was chosen by name, it reads on.
-# Lessac's recordings are licensed for research only. Claude's model card names
-# no dataset and no speaker, so the rights in its recordings cannot be traced to
-# their source.
-PIPER_RETIRED = {"en_US-lessac-medium": ("Lessac", "en-US"), "es_MX-claude-high": ("Claude", "es-MX")}
+# A Piper voice comes in up to four qualities; a line names the quality unless it is medium, the usual one.
+PIPER_QUALITIES = {"x_low": "Extra Low", "low": "Low", "medium": "Medium", "high": "High"}
 # Words per minute at length_scale 1.0; the `rate` setting is in words per minute.
 PIPER_WPM = 200.0
 
@@ -109,14 +104,17 @@ ESPEAK_DEFAULTS = {
     "en": "en-us", "es": "es", "fr": "fr", "it": "it", "pt": "pt-br", "hi": "hi", "ja": "ja",
 }
 
+# `samples` is the engine's page where its voices can be heard before one is downloaded.
 ENGINES = {
     "kokoro": {
         "title": "Kokoro",
         "about": "an open neural voice that runs on this machine",
+        "samples": "https://huggingface.co/spaces/hexgrad/Kokoro-TTS",
     },
     "piper": {
         "title": "Piper",
         "about": "an open neural voice that runs on this machine",
+        "samples": "https://rhasspy.github.io/piper-samples/",
     },
     "espeak": {
         "title": "eSpeak NG",
@@ -132,12 +130,13 @@ if os.environ.get("VC_FAKE_ENGINE"):
 
 
 # --- what a setup downloads, from where, under which licence --------------------
-# Voice Companion ships neither Kokoro nor Piper: `vc setup NAME` downloads it at
-# the user's request, and the user uses it under its own licences. Each part is
-# (what, where it comes from, its licence, its page), read at the sources: the
-# model cards on Hugging Face, the packages' metadata on PyPI, the projects on
-# GitHub. A licence that the source does not state is None, and the line sends
-# the reader to its page instead. docs/engines.md lists them all (LICENSES_URL).
+# Voice Companion ships no engine and no voice: `vc setup NAME` downloads an engine
+# with one voice, `vc voice add ID` one voice more, at the user's request, and the
+# user uses them under their own licences. Each part is (what, where it comes
+# from, its licence, its page), read at the sources: the model cards on Hugging
+# Face, the packages' metadata on PyPI, the projects on GitHub. A licence that the
+# source does not state is None, and the line sends the reader to its page
+# instead. docs/engines.md lists them all (LICENSES_URL).
 LICENSES_URL = ("https://github.com/BeardBourne/voice-companion-engine/blob/main/docs/engines.md"
                 "#licenses-of-what-is-installed")
 _PYTHON_RUNTIME = ("A Python runtime (python-build-standalone)", "GitHub", None,
@@ -165,38 +164,118 @@ ENGINE_TERMS = {
         _PYTHON_RUNTIME,
     ),
 }
-# Each Piper voice has a licence of its own, in the MODEL_CARD beside it.
-_PIPER_PAGE = "https://huggingface.co/rhasspy/piper-voices/tree/main/"
+# Each Piper voice has terms of its own, in the MODEL_CARD beside its files in the voice repository: its page
+# (voice_page). The ones read at the source, as (the words a line says them in, their kind): "open", a licence
+# under which anyone may use the voice; "restricted", one that limits who may use it; "unknown", terms that
+# could not be traced. Lessac's recordings, the Blizzard 2013 corpus, are licensed for research only, and so is
+# every quality made from them. Claude's model card names no dataset and no speaker. Every other voice's line
+# is UNKNOWN_TERMS, with its page, and its terms count as unknown. A voice whose terms are not open is
+# downloaded only after the user said yes to them, once (`vc voice add`, and the app's dialog).
+PIPER_REPOSITORY = "https://huggingface.co/rhasspy/piper-voices/"
+_LESSAC = ("for research use only (Blizzard 2013 licence)", "restricted")
 PIPER_VOICE_TERMS = {
-    "en_GB-alba-medium": ("CC BY 4.0", _PIPER_PAGE + "en/en_GB/alba/medium"),
-    "en_GB-cori-medium": ("CC BY 4.0", _PIPER_PAGE + "en/en_GB/cori/medium"),
-    "es_ES-davefx-medium": ("CC0", _PIPER_PAGE + "es/es_ES/davefx/medium"),
+    "en_GB-alba-medium": ("CC BY 4.0", "open"),
+    "en_GB-cori-medium": ("CC BY 4.0", "open"),
+    "es_ES-davefx-medium": ("CC0", "open"),
+    "en_US-lessac-low": _LESSAC,
+    "en_US-lessac-medium": _LESSAC,
+    "en_US-lessac-high": _LESSAC,
+    "es_MX-claude-high": ("its origin and terms are unclear: read its page", "unknown"),
 }
+UNKNOWN_TERMS = "see its page"
 
 
-def terms(name):
+def terms(name, voice=None):
     """What setting up an engine downloads, from where and under which licence, as parts:
-    {"what", "from", "license" (None: see the page), "page", "line"}; `line` is the sentence that says it."""
-    parts = list(ENGINE_TERMS.get(name, ()))
+    {"what", "from", "license" (None: see the page), "page", "line"}; `line` is the sentence that says it.
+    `voice` is the one voice the setup brings (an id, with or without the engine's name); None is the voice a
+    setup brings when none is picked (first_voice). Kokoro's first part names the model and its voices."""
+    found = engine_parts(name)
     if name == "piper":
-        parts[1:1] = [("The voice " + PIPER_NAMES[voice_id], "Hugging Face") + PIPER_VOICE_TERMS[voice_id]
-                      for voice_id in PIPER_VOICES]
+        found[1:1] = [voice_part(voice if voice and ":" in voice else "piper:" + (voice or PIPER_DEFAULTS["en"]))]
+    return found
+
+
+def engine_parts(name):
+    """The parts of an engine's setup that are not a voice, as terms() gives them."""
     found = []
-    for what, source, license, page in parts:
+    for what, source, license, page in ENGINE_TERMS.get(name, ()):
         line = "%s, from %s: %s." % (what, source, license or "see " + page)
         found.append({"what": what, "from": source, "license": license, "page": page, "line": line})
     return found
 
 
+def voice_part(voice):
+    """The part of a download that is one engine voice, as terms() gives each part, with `terms`, the kind of its
+    terms. The line names the voice, says where it comes from and its licence; where the licence is not open, it
+    gives the page too: "The voice Lessac, from Hugging Face: for research use only (Blizzard 2013 licence), <page>."."""
+    license, page = voice_terms(voice)
+    kind = terms_kind(voice)
+    what = "The voice " + display_name(described(voice))
+    words = license if kind == "open" else "%s, %s" % (license, page)
+    return {"what": what, "from": "Hugging Face", "license": license, "page": page, "terms": kind,
+            "line": "%s, from Hugging Face: %s." % (what, words)}
+
+
 def voice_terms(voice):
-    """(licence, page) of an engine voice: what it is used under and where it comes from; (None, None) for any
-    other voice. A voice whose licence is not known has None and its page."""
+    """(licence, page) of an engine voice: the words that say what it is used under, and its page, where its terms are
+    (for Piper, its MODEL_CARD); (None, None) for any other voice. A voice whose terms were not read at the source has
+    UNKNOWN_TERMS ("see its page")."""
     name, voice_id = split(voice)
     if name == "kokoro":
         return ENGINE_TERMS["kokoro"][0][2], ENGINE_TERMS["kokoro"][0][3]
     if name == "piper":
-        return PIPER_VOICE_TERMS.get(voice_id, (None, _PIPER_PAGE))
+        return PIPER_VOICE_TERMS.get(voice_id, (UNKNOWN_TERMS,))[0], voice_page(voice)
     return None, None
+
+
+def terms_kind(voice):
+    """"open", "restricted" or "unknown": whether anyone may use an engine voice under its terms (PIPER_VOICE_TERMS).
+    Kokoro's voices are open (Apache-2.0, as its model card says). Any other voice is "unknown"."""
+    name, voice_id = split(voice)
+    if name == "kokoro":
+        return "open"
+    if name == "piper":
+        return PIPER_VOICE_TERMS.get(voice_id, (None, "unknown"))[1]
+    return "unknown"
+
+
+def piper_folder(voice_id):
+    """The folder of a Piper voice in the voice repository, as its catalogue lays them out: "en/en_GB/alba/medium"
+    for en_GB-alba-medium (language family, language, speaker, quality)."""
+    language, _dash, rest = voice_id.partition("-")
+    speaker, _dash, quality = rest.rpartition("-")
+    return "/".join((language.split("_")[0], language, speaker, quality))
+
+
+def voice_page(voice):
+    """The page of an engine voice, where its terms are: for Piper the voice's MODEL_CARD in the voice repository,
+    in the folder of its files as the catalogue lists them (piper_folder where the catalogue is not at hand); for
+    Kokoro the model's card. None for any other voice."""
+    name, voice_id = split(voice)
+    if name == "kokoro":
+        return ENGINE_TERMS["kokoro"][0][3]
+    if name != "piper":
+        return None
+    from voice_companion.engines import catalogue
+    folder = catalogue.piper_folder_of(voice_id) or piper_folder(voice_id)
+    return PIPER_REPOSITORY + "blob/main/" + folder + "/MODEL_CARD"
+
+
+def display_name(row):
+    """A voice's name as a line says it: "Alba", and for a Piper voice of another quality than medium the quality
+    too, "Cori, High", so that two qualities of one speaker are told apart."""
+    quality = row.get("quality")
+    if quality and quality != "medium":
+        return "%s, %s" % (row["name"], PIPER_QUALITIES.get(quality, quality))
+    return row["name"]
+
+
+def first_voice(name):
+    """The voice a setup of the engine downloads when none is picked: the default for English (Piper Alba,
+    Kokoro Emma). None for an engine that has no download."""
+    chosen = {"piper": PIPER_DEFAULTS, "kokoro": KOKORO_DEFAULTS}.get(name, {}).get("en")
+    return "%s:%s" % (name, chosen) if chosen else None
 
 
 def _base(language):
@@ -281,15 +360,36 @@ def _kokoro_voice(voice_id):
     }
 
 
+def _piper_voice(voice_id, entry=None):
+    """The row of a Piper voice: from the pinned table, else from its catalogue entry (`entry`, or the copy of the
+    catalogue, engines/catalogue.py), else from its id alone ("en_US-lessac-medium": Lessac, en-US, medium), which
+    is how its files are named. `quality` is its quality."""
+    language, _dash, rest = voice_id.partition("-")
+    speaker, _dash, quality = rest.rpartition("-")
+    row = {"id": "piper:" + voice_id, "name": speaker.replace("_", " ").title(),
+           "language": language.replace("_", "-"), "gender": None, "spoken": True, "quality": quality}
+    if voice_id in PIPER_NAMES:
+        row.update(name=PIPER_NAMES[voice_id], language=PIPER_LANGUAGES[voice_id],
+                   gender="male" if voice_id in PIPER_MALE else "female")
+        return row
+    if entry is None:
+        from voice_companion.engines import catalogue
+        entry = catalogue.piper_entry(voice_id)
+    if entry:
+        row.update(name=str(entry.get("name") or speaker).replace("_", " ").title(),
+                   language=str((entry.get("language") or {}).get("code") or language).replace("_", "-"),
+                   quality=str(entry.get("quality") or quality))
+    return row
+
+
 def voices(name, language=None):
-    """The voices of an engine that can be used now, as dictionaries."""
+    """The voices of an engine's own table, as dictionaries: Kokoro's list (the voices it can speak), and the Piper
+    voices this copy pins. What can be added is in engines/catalogue.py; what the user has is own()."""
     if name == "kokoro":
         rows = [_kokoro_voice(voice_id) for voice_id in KOKORO_VOICES]
         rows = [row for row in rows if row["spoken"]]
     elif name == "piper":
-        rows = [{"id": "piper:" + voice_id, "name": PIPER_NAMES[voice_id], "language": PIPER_LANGUAGES[voice_id],
-                 "gender": "male" if voice_id in PIPER_MALE else "female", "spoken": True}
-                for voice_id in PIPER_VOICES]
+        rows = [_piper_voice(voice_id) for voice_id in PIPER_VOICES]
     elif name == "espeak":
         rows = [{"id": "espeak:" + voice_id, "name": label, "language": language,
                  "gender": "neutral", "spoken": True}
@@ -305,25 +405,117 @@ def voices(name, language=None):
 
 
 def find(voice):
-    """The table row for an engine voice id, or None."""
+    """The row of an engine voice id, or None: Kokoro's list; for Piper the pinned table, the catalogue's copy, or
+    the files of the voice where they are on this machine."""
     name, voice_id = split(voice)
     if not name:
         return None
-    if name == "kokoro" and voice_id in KOKORO_VOICES:
-        return _kokoro_voice(voice_id)
-    if name == "piper" and voice_id in PIPER_RETIRED and downloaded(voice):
-        voice_name, language = PIPER_RETIRED[voice_id]
-        return {"id": "piper:" + voice_id, "name": voice_name, "language": language, "gender": "female",
-                "spoken": True}
+    if name == "kokoro":
+        return _kokoro_voice(voice_id) if voice_id in KOKORO_VOICES else None
+    if name == "piper":
+        from voice_companion.engines import catalogue
+        if voice_id in PIPER_NAMES or catalogue.piper_entry(voice_id) or downloaded(voice):
+            return _piper_voice(voice_id)
+        return None
     for row in voices(name):
         if row["id"] == "%s:%s" % (name, voice_id):
             return row
     return None
 
 
+def described(voice):
+    """The row of an engine voice for a line that names it: find(), else for Piper what its id says."""
+    name, voice_id = split(voice)
+    row = find(voice)
+    if row is None and name == "piper" and _ID.match(voice or ""):
+        row = _piper_voice(voice_id, entry={})
+    return row or {"id": voice, "name": voice_id, "language": "?"}
+
+
 def language_of(voice):
     row = find(voice)
     return row["language"] if row else None
+
+
+# --- the voices the user has -----------------------------------------------------
+# A Piper voice is the user's when its files are in the engine's folder: a setup downloads one, `vc voice add`
+# one more, `vc voice remove` deletes them. Kokoro's voice files are small, and an engine installed before voices
+# were added one at a time has all of them on disk, so a file there is not enough: a Kokoro voice is the user's
+# when its file is here and it is in the engine's record of the voices the user has (the `voices` of its
+# installed.json, which setup writes with the voice it brought and `vc voice add` and `remove` keep), or a
+# setting names it. An engine installed before that record has none; it keeps every voice it could read with:
+# those a setting names and each language's default (KOKORO_DEFAULTS), which `auto` reads with where no Mac
+# voice does.
+
+def voice_file(voice):
+    """Where the file of an engine voice is kept (Piper's model; its settings are beside it, `.json` added)."""
+    name, voice_id = split(voice)
+    if name == "piper":
+        return os.path.join(home(name), "voices", voice_id + ".onnx")
+    if name == "kokoro":
+        return os.path.join(home(name), "model", "voices", voice_id + ".bin")
+    return None
+
+
+def kokoro_record():
+    """The Kokoro voices the user has added, as ids without the engine's name; None for an engine installed before
+    the record was kept."""
+    record = manifest("kokoro").get("voices")
+    return [str(voice_id) for voice_id in record] if isinstance(record, list) else None
+
+
+def _named_by_settings(name):
+    """The voice ids of an engine that a setting names: `voice`, `voices.LANG` and `others_voices.LANG`."""
+    config = state.load_config()
+    named = [config.get("voice")] + list((config.get("voices") or {}).values()) + list(
+        (config.get("others_voices") or {}).values())
+    return [split(voice)[1] for voice in named if isinstance(voice, str) and split(voice)[0] == name]
+
+
+def own(name, language=None):
+    """The voices of an engine the user has, as rows (see above), in the order of the engine's table, then by id.
+    None of an engine that is not installed. eSpeak's voices and the stand-in's are all there when they are."""
+    if name not in ("kokoro", "piper"):
+        return voices(name, language) if installed(name) else []
+    if not installed(name):
+        return []
+    if name == "piper":
+        try:
+            files = os.listdir(os.path.join(home(name), "voices"))
+        except OSError:
+            files = []
+        found = [entry[:-len(".onnx")] for entry in files
+                 if entry.endswith(".onnx") and _ID.match("piper:" + entry[:-len(".onnx")])]
+        ids = [voice_id for voice_id in PIPER_VOICES if voice_id in found] + sorted(
+            voice_id for voice_id in found if voice_id not in PIPER_VOICES)
+        rows = [_piper_voice(voice_id) for voice_id in ids]
+    else:
+        record = kokoro_record()
+        wanted = set(_named_by_settings(name)) | set(KOKORO_DEFAULTS.values() if record is None else record)
+        rows = [_kokoro_voice(voice_id) for voice_id in KOKORO_VOICES
+                if voice_id in wanted and downloaded("kokoro:" + voice_id)]
+        rows = [row for row in rows if row["spoken"]]
+    if language:
+        rows = [row for row in rows if _base(row["language"]) == _base(language)]
+    return rows
+
+
+def has(voice):
+    """True when the user has this engine voice: it is one of own()."""
+    name, _voice_id = split(voice)
+    return bool(name) and any(row["id"] == voice for row in own(name))
+
+
+def auto_voice(name, language="en"):
+    """The voice of an installed engine that `auto` reads a language with: the engine's default for it where the user
+    has that voice, else the first voice the user has of the language; None when they have none."""
+    chosen = default_voice(name, language)
+    if chosen and usable(chosen):
+        return chosen
+    for row in own(name, language):
+        if usable(row["id"]):
+            return row["id"]
+    return None
 
 
 def default_voice(name, language="en"):
@@ -345,20 +537,23 @@ def label(voice):
     row = find(voice)
     if not row:
         return voice
-    return "%s %s (%s)" % (ENGINES[split(voice)[0]]["title"], row["name"], row["language"])
+    return "%s %s (%s)" % (ENGINES[split(voice)[0]]["title"], display_name(row), row["language"])
+
+
+def menu_label(row):
+    """An engine voice's line in a menu, as `vc voice --json` gives it: "Piper Alba, en-GB", "Piper Cori, High, en-GB"
+    (no parentheses)."""
+    return "%s %s, %s" % (ENGINES[split(row["id"])[0]]["title"], display_name(row), row["language"])
 
 
 def downloaded(voice):
-    """True when the files of an engine voice are on this machine.
-
-    Piper has one model a voice, which its installer downloads. An engine installed before a voice
-    joined the table lacks it until `vc setup piper` adds the voices it lacks. The other engines
-    have every voice of theirs once they are installed.
-    """
-    name, voice_id = split(voice)
-    if name != "piper":
+    """True when the file of an engine voice is on this machine: Piper's model with its settings, a Kokoro voice's
+    file (see own() for which of those are the user's). eSpeak's and the stand-in's voices need no file."""
+    name, _voice_id = split(voice)
+    if name not in ("piper", "kokoro"):
         return True
-    return os.path.exists(os.path.join(home(name), "voices", voice_id + ".onnx"))
+    path = voice_file(voice)
+    return os.path.exists(path) and (name != "piper" or os.path.exists(path + ".json"))
 
 
 def usable(voice):
@@ -385,9 +580,10 @@ def check(voice):
         return False, "%s cannot speak %s yet; its pronunciation data is not part of the engine." % (
             ENGINES[name]["title"], row["language"])
     if not installed(name):
-        return False, "The %s engine is not installed. Run `vc setup %s` first." % (ENGINES[name]["title"], name)
+        return False, "The %s engine is not installed. Run `vc voice add %s:%s` to install it with this voice." % (
+            ENGINES[name]["title"], name, voice_id)
     if not downloaded(voice):
-        return False, "%s is not on this machine yet. Run `vc setup %s` to add it." % (label(voice), name)
+        return False, "%s is not on this machine yet. Run `vc voice add %s:%s` to add it." % (label(voice), name, voice_id)
     return True, ""
 
 

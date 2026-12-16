@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Codex: what ran, not what the settings seem to say
+
+- `vc codex`, `vc doctor` and `vc codex install` no longer say that Codex trusts the hooks because its settings
+  hold trust entries at their places: those may be left from other hooks, as on a first real install, where
+  `vc codex install` said "Codex trusts them already." and Codex had not. Each hook that runs now notes where its
+  session runs, at most once a minute for each place, and the three commands say what is known: "Codex ran them in
+  the terminal (today 00:12). Not seen yet: the Codex app, VS Code." A run counts only after the hooks file was
+  last written. Until one runs, they say how to trust the hooks (in a plain `codex`, then once more in each
+  profile) and that nothing can be seen before.
+- For a Codex plugin of the add-on they say the same of its hooks at the plugin's version.
+
 ## 0.2.6
 
 2026-12-17. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update

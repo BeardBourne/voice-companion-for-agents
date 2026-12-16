@@ -3,7 +3,7 @@
 
   vc codex install   writes the hooks into Codex's hooks file, $CODEX_HOME/hooks.json (~/.codex/hooks.json)
   vc codex remove    takes them out again, and nothing else
-  vc codex           says what is installed, and whether Codex trusts it (and so does `vc doctor`)
+  vc codex           says what is installed, and where Codex has run it (and so does `vc doctor`)
 
 Codex runs a hook only once the user trusts it, and keeps that trust as a hash of the hook: of its command, for a
 hook in the hooks file; of the whole plugin, for a plugin's hooks, so that every update of a plugin asks for trust
@@ -17,6 +17,14 @@ file. While the hooks file has ours, the hooks of the plugin, if Codex has it in
 
 Codex keeps trust in the settings file it ran with: a session started with `--profile NAME` keeps it in that
 profile's file, which the desktop app and VS Code do not read. The words the user is shown say so.
+
+Whether Codex trusts the hooks cannot be read from its settings: an entry there may be another hook's, trusted at
+the same place in the file before, whose hash no longer fits. So nothing here says that Codex trusts them. What is
+known is what ran: each hook of ours that Codex runs notes, in RUNS, when it ran and where (the place of its
+session, places.py), at most once a minute for each place (note_run). A run counts only when it came after the
+hooks file was last written here. `vc codex`, `vc doctor` and the end of `vc codex install` say where Codex ran
+them and where it was not seen yet (proof_lines); a run in one place says nothing of another, since a profile keeps
+its own trust. Until one runs, they say how to trust them, and that nothing can be seen before.
 """
 import json
 import os
@@ -31,6 +39,13 @@ FOLDER = os.path.join(vc_state.VC_HOME, "codex")
 LAUNCHER = os.path.join(FOLDER, "vc-hook")
 ADDON = os.path.join(FOLDER, "add-on")
 RECORD = os.path.join(FOLDER, "installed.json")
+RUNS = os.path.join(FOLDER, "runs.json")
+# A place's run is noted at most this often, so that a busy session costs one small read a hook.
+NOTE_EVERY = 60.0
+# The places a reader looks for, said as not seen yet until a hook ran there.
+PLACES = ("the terminal", "the Codex app", "VS Code")
+# The route of a hook: the hooks file this command writes, or a Codex plugin of this add-on at one version.
+HOOKS_FILE = "hooks-file"
 LAUNCHER_VERSION = 1
 # The events and the hook script each one runs (codex/hooks.py). Codex keeps the trust of each by its event and its
 # place in the file: change this list and every user is asked to trust the hooks again.
@@ -58,8 +73,9 @@ exit 0
 """
 
 TRUST_HOW = ("Codex runs them only once you trust them: start codex in a terminal, with no --profile, and choose "
-             "Trust all when it says the hooks need review. A session started with --profile keeps its own trust, "
-             "which the desktop app and VS Code do not read.")
+             "Trust all when it says the hooks need review; then once more in each profile you use, since a profile "
+             "keeps its own trust. This cannot see whether Codex trusts them until one of them has run.")
+NOT_RUN = "Codex has not run them since they were written."
 
 
 def codex_home(given=None):
@@ -184,19 +200,105 @@ def install(given_home=None):
     write_launcher()
     after = merged(data)
     changed = after != data
+    now = time.time()
+    before = vc_state.read_json(RECORD)
     if changed:
         _write_json(path, after)
-    vc_state.write_json(RECORD, {"hooks_file": path, "codex_home": home, "at": time.time()})
+    written = now if changed or before.get("hooks_file") != path else _written(before)
+    vc_state.write_json(RECORD, {"hooks_file": path, "codex_home": home, "at": now, "written": written})
     head = ("Voice Companion's hooks are in %s, for %d events." % (path, len(EVENTS)) if changed else
             "Voice Companion's hooks were in %s already." % path)
-    lines = [head, TRUST_HOW,
+    lines = [head,
              "They name a launcher that stays where it is, %s, so an update of the add-on asks for no new trust." %
-             LAUNCHER,
-             "Take them out with: vc codex remove"]
-    trust = trusted(path, home)
-    if trust and trust[0] == trust[1]:
-        lines[1] = "Codex trusts them already."
+             LAUNCHER]
+    lines += proof_lines(HOOKS_FILE, written) or [NOT_RUN, TRUST_HOW]
+    lines.append("Take them out with: vc codex remove")
     return 0, "\n".join(lines)
+
+
+def _written(record):
+    """When `vc codex install` last wrote the hooks file, as its record says; 0 when it says nothing."""
+    for field in ("written", "at"):
+        value = record.get(field)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+    return 0.0
+
+
+# --- what ran ------------------------------------------------------------------------------------------------------
+
+def note_run(route, place, now=None):
+    """A hook of ours ran under Codex, by `route`, in a session at `place`: note when. Return True when noted.
+
+    At most once a minute for each place, so that it costs a hook one small read. Never fails.
+    """
+    now = time.time() if now is None else now
+    try:
+        runs = vc_state.read_json(RUNS)
+        runs = runs if isinstance(runs, dict) else {}
+        seen = runs.get(route) if isinstance(runs.get(route), dict) else {}
+        last = seen.get(place or "")
+        if isinstance(last, (int, float)) and 0 <= now - last < NOTE_EVERY:
+            return False
+        seen[place or ""] = now
+        runs[route] = seen
+        os.makedirs(FOLDER, mode=0o700, exist_ok=True)
+        vc_state.write_json(RUNS, runs)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def plugin_route(version=None):
+    """The route of the hooks of a Codex plugin of this add-on: each version is trusted anew, so it is one of its own."""
+    return "plugin " + (version or _version())
+
+
+def _version():
+    try:
+        with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as handle:
+            return str(json.load(handle).get("version") or "unknown")
+    except (OSError, ValueError, AttributeError):
+        return "unknown"
+
+
+def runs_since(route, since):
+    """Where Codex ran the hooks of `route` after `since`, and when last: {place: time}."""
+    runs = vc_state.read_json(RUNS)
+    seen = runs.get(route) if isinstance(runs, dict) and isinstance(runs.get(route), dict) else {}
+    return {place: float(at) for place, at in seen.items()
+            if isinstance(at, (int, float)) and not isinstance(at, bool) and at > since}
+
+
+def _when(stamp, now=None):
+    """A time as a person says it: "today 00:12", "yesterday 23:40", "Dec 15 10:02"."""
+    now = time.time() if now is None else now
+    day, today = time.localtime(stamp), time.localtime(now)
+    clock = time.strftime("%H:%M", day)
+    if day[:3] == today[:3]:
+        return "today " + clock
+    if day[:3] == time.localtime(now - 86400)[:3]:
+        return "yesterday " + clock
+    return "%s %d %s" % (time.strftime("%b", day), day.tm_mday, clock)
+
+
+def _place(place):
+    return place or "a place it could not tell"
+
+
+def proof_lines(route, since, now=None, what="them"):
+    """Where Codex ran the hooks after `since`: "Codex ran them in the terminal (today 00:12)." and the places not
+    seen yet. [] when nothing ran since."""
+    seen = runs_since(route, since)
+    if not seen:
+        return []
+    ran = ", ".join("%s (%s)" % (_place(place), _when(at, now))
+                    for place, at in sorted(seen.items(), key=lambda item: -item[1]))
+    lines = ["Codex ran %s in %s." % (what, ran)]
+    missing = [place for place in PLACES if place not in seen]
+    if missing:
+        lines.append("Not seen yet: %s." % ", ".join(missing))
+    return lines
 
 
 def remove(given_home=None):
@@ -217,7 +319,7 @@ def remove(given_home=None):
         said.append("Voice Companion's hooks are out of %s." % path)
     else:
         said.append("%s has no hooks of Voice Companion's." % path)
-    for leftover in (RECORD, ADDON, LAUNCHER):
+    for leftover in (RECORD, ADDON, LAUNCHER, RUNS):
         try:
             os.unlink(leftover)
         except OSError:
@@ -237,33 +339,7 @@ def installed_hooks_file():
     return path if found else None
 
 
-# --- trust ---------------------------------------------------------------------------------------------------------
-
-def _snake(event):
-    return re.sub(r"(?<!^)(?=[A-Z])", "_", event).lower()
-
-
-def trust_entries(config_text):
-    """The hooks Codex's settings say are trusted: {key: True} for each `[hooks.state."KEY"]` with a trusted hash that
-    is not turned off. Read line by line: only the tables Codex writes there are looked at."""
-    found, current, fields = {}, None, {}
-
-    def close():
-        if current is not None:
-            found[current] = bool(fields.get("trusted_hash")) and fields.get("enabled") != "false"
-
-    for line in (config_text or "").splitlines():
-        header = re.match(r'^\s*\[\s*hooks\.state\.\"((?:[^"\\]|\\.)*)\"\s*\]\s*$', line)
-        if header or re.match(r"^\s*\[", line):
-            close()
-            current, fields = (header.group(1).replace('\\"', '"').replace("\\\\", "\\"), {}) if header else (None, {})
-            continue
-        pair = re.match(r'^\s*([A-Za-z_]+)\s*=\s*"?([^"#]*)"?', line)
-        if current is not None and pair:
-            fields[pair.group(1)] = pair.group(2).strip()
-    close()
-    return found
-
+# --- Codex's settings ----------------------------------------------------------------------------------------------
 
 def _config(home):
     try:
@@ -271,25 +347,6 @@ def _config(home):
             return handle.read()
     except OSError:
         return ""
-
-
-def ours_in_file(path):
-    """The trust keys of Voice Companion's hooks in a hooks file: "<file>:<event>:<entry>:<handler>"."""
-    data = _read_hooks(path) or {}
-    hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
-    keys = []
-    for event, groups in hooks.items():
-        for index, group in enumerate(groups if isinstance(groups, list) else ()):
-            if _ours(group):
-                keys.append("%s:%s:%d:0" % (path, _snake(event), index))
-    return keys
-
-
-def trusted(path, home):
-    """(how many of Voice Companion's hooks in the file Codex's main settings trust, how many there are)."""
-    keys = ours_in_file(path)
-    entries = trust_entries(_config(home))
-    return sum(1 for key in keys if entries.get(key)), len(keys)
 
 
 def plugin_ids(home):
@@ -306,11 +363,13 @@ def doctor_lines():
     path = installed_hooks_file()
     plugins = plugin_ids(home) if os.path.isdir(home) else []
     if path:
-        count, total = trusted(path, home)
         found.append((None, "Codex: hooks in %s, through %s" % (path, LAUNCHER), None))
-        found.append((count == total, "Codex trusts them (%d of %d)" % (count, total),
-                      "Start codex in a terminal, with no --profile, and choose Trust all when it says the hooks "
-                      "need review."))
+        proof = proof_lines(HOOKS_FILE, _written(record))
+        if proof:
+            found.append((True, proof[0].rstrip("."), None))
+            found.extend((None, line.rstrip("."), None) for line in proof[1:])
+        else:
+            found.append((False, NOT_RUN.rstrip("."), TRUST_HOW))
         root = (open(ADDON, encoding="utf-8").read().strip() if os.path.isfile(ADDON) else "")
         found.append((os.path.isfile(os.path.join(root, "bin", "vc-hook")), "the launcher finds the add-on in %s" %
                       (root or "no folder"), "Type vc codex install again from the add-on's folder."))
@@ -318,12 +377,17 @@ def doctor_lines():
             found.append((None, "Codex plugin %s: its hooks stand down while the hooks file has these" %
                           ", ".join(plugins), None))
     elif plugins:
-        entries = trust_entries(_config(home))
-        for plugin in plugins:
-            trusted_count = sum(1 for key, ok in entries.items() if key.startswith(plugin + ":") and ok)
-            found.append((trusted_count > 0, "Codex plugin %s: %d of its hooks trusted" % (plugin, trusted_count),
-                          "Start codex in a terminal, with no --profile, and choose Trust all. A plugin's hooks need "
-                          "trusting again after every update; vc codex install avoids that."))
+        found.append((None, "Codex plugin %s, version %s" % (", ".join(plugins), _version()), None))
+        proof = proof_lines(plugin_route(), 0, what="its hooks")
+        if proof:
+            found.append((True, proof[0].rstrip("."), None))
+            found.extend((None, line.rstrip("."), None) for line in proof[1:])
+        else:
+            found.append((False, "Codex has not run its hooks at this version",
+                          "Start codex in a terminal, with no --profile, and choose Trust all when it says the hooks "
+                          "need review; then once more in each profile you use. This cannot see whether Codex trusts "
+                          "them until one has run, and every update of the plugin asks again; vc codex install "
+                          "avoids that."))
     elif os.path.isdir(home):
         found.append((None, "Codex: Voice Companion is not set up there; type vc codex install", None))
     return found

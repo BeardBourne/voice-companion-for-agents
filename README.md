@@ -613,7 +613,13 @@ sh voice-companion-for-agents/bin/vc codex install
 **Codex runs the hooks only once you trust them.** Start `codex` in a terminal, with no `--profile`, and choose
 "Trust all and continue" when it says "Hooks need review". Codex keeps that trust in the settings file the
 session ran with: a session started with `--profile NAME` keeps its own, which the desktop app and VS Code do not
-read, so trust them in a plain `codex` session. `vc codex` and `vc doctor` say whether Codex trusts them.
+read, so trust them in a plain `codex` session, and once more in each profile you use.
+
+Nothing can show whether Codex trusts the hooks before one of them runs: an entry in Codex's settings may be left
+from other hooks that stood at the same place. So each hook that runs notes where its session runs, and `vc codex`,
+`vc doctor` and the end of `vc codex install` say what is known, for example "Codex ran them in the terminal
+(today 00:12). Not seen yet: the Codex app, VS Code." A run counts only after the hooks file was last written, and
+a run in one place says nothing of another. Until one runs, they say how to trust them.
 
 The hooks all name one launcher that stays in place, `~/.voice-companion/codex/vc-hook`, which finds the add-on
 and runs it. So an update of the add-on, a `git pull` or Claude Code updating its plugin, asks for no new trust.

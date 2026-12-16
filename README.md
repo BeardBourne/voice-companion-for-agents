@@ -71,7 +71,7 @@ version that `claude plugin list` shows; use the one it shows you):
 ~/.claude/plugins/cache/voice-companion/voice-companion/0.2.3/bin/vc setup piper
 ```
 
-Piper reads English and Spanish. It downloads about 435 MB, takes about 0.7 GB
+Piper reads English and Spanish. It downloads about 309 MB, takes about 0.6 GB
 of disk, and needs x86_64 or arm64 with glibc 2.28 or newer. For a small voice
 that speaks every language, robotically: `sudo apt install espeak-ng`, then
 `/vc setup espeak`. `/vc setup kokoro` reads English, Spanish, French, Italian,
@@ -89,7 +89,7 @@ says what each installs.
   Accessibility, Spoken Content, System Voice, Manage Voices.
 - **A neural voice.** `/vc setup piper` installs
   [Piper](https://github.com/OHF-Voice/piper1-gpl) (English and Spanish, about
-  435 MB), and `/vc setup kokoro` installs
+  309 MB), and `/vc setup kokoro` installs
   [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (English, Spanish, French,
   Italian, Portuguese and Hindi, about 508 MB, macOS 14 or newer). Both need
   Apple silicon: on an Intel Mac or an older macOS the setup says so and installs
@@ -289,12 +289,12 @@ words it does not take, gets one line that points to `/vc help`.
 | `/vc previous`, `/vc next` | What the keys below do, for a key of your own |
 | `/vc keys [--session NAME]` | Which session the media keys act on. They act on the reading that sounds or is paused, and otherwise follow the last reading; `--session NAME` pins them to a session for whenever nothing else is read or paused, until that session has been quiet for an hour, `--last` lets them follow the last reading again, and alone it says which |
 | `/vc voice [NAME]` | Use a voice; without a name, the voice each language gets |
-| `/vc voice others [NAME]` | A voice of their own for other sessions' pings and lines; `auto` gives them the same voice |
+| `/vc voice others [NAME]` | A voice of their own for other sessions' pings and lines; `auto` gives them the main session's voice |
 | `/vc speed [NUMBER]` | How fast it speaks: `/vc speed 1.5x` is a multiple of the normal speed, `/vc speed 204` the normal speed in words a minute |
 | `/vc faster`, `/vc slower` | Step the speed through 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75 and 2 times the normal speed |
 | `/vc say TEXT` | Read any text aloud |
 | `/vc test` | Speak one test sentence |
-| `/vc setup [piper \| kokoro \| espeak \| quick-action]` | Add Siri voices and the media keys on a Mac (about 17 MB), a voice (Piper, about 435 MB; Kokoro, about 508 MB; eSpeak NG on Linux, from your package manager), or the Services entry on a Mac |
+| `/vc setup [piper \| kokoro \| espeak \| quick-action]` | Add Siri voices and the media keys on a Mac (about 17 MB), a voice (Piper, about 309 MB; Kokoro, about 508 MB; eSpeak NG on Linux, from your package manager), or the Services entry on a Mac. `/vc setup piper --remove` or `kokoro --remove` removes that voice again, sets every voice that was one of its back to automatic, and says how much disk that freed |
 | `/vc doctor` | Check the installation, and list the sessions |
 
 The speed is the speed of everything this plugin reads: replies, updates, steps, pings and
@@ -346,7 +346,7 @@ Shortcuts, Services, Text. Voice Companion never sets the key for you, and
 
 ## Several sessions
 
-One session has the voice: the session you last acted in. Your message moves it
+One session has the voice, the main session: the session you last acted in. Your message moves it
 there at once and silently, and the media keys follow; so does an answer you give
 there to what waited for you (a permission, a question, a plan). Claude Code tells
 a plugin nothing of which session is in front, so what you do there is the sign.
@@ -360,7 +360,7 @@ task, prompts that come back by themselves (a `/loop`, a timer or a scheduled ta
 when it fires), the first message of a session the desktop app starts or hands a
 task to, and scripted runs never move it.
 
-Every other session pings through the same voice, so two sessions never talk over
+The other sessions ping through that one voice, so two sessions never talk over
 each other: a ping when its turn ends, and the line of anything that waits for
 you there, after its name ("Voice companion engine waits for you. Approval needed:
 run the tests."). A ping cuts no reading: it comes at the next pause, after the
@@ -385,12 +385,12 @@ comes from elsewhere:
 ```
 
 Their pings, the lines of what waits there and the reply Play reads after a ping
-then have that voice; the session you are in keeps yours. Any voice will do: one of
+then have that voice; the main session keeps yours. Any voice will do: one of
 your Mac's, a Siri voice, or a Piper, Kokoro or eSpeak voice (`/vc voice en` lists
 them). It reads the lines of its own language; a line in another language keeps
-the voice it would have had. `auto`, the default, gives every session the same voice.
+the voice it would have had. `auto`, the default, gives them the main session's voice.
 
-`/vc doctor` lists the sessions and marks the one that has the voice. The voice is
+`/vc doctor` lists the sessions and marks the main session. The voice is
 released when its session ends, `/clear` and `/resume` keep it in the same window,
 and a session that goes quiet for 24 hours loses it. While nobody has it, a session
 that starts takes it, and so does your next message.
@@ -522,7 +522,7 @@ a rare need, such as turning the media keys off.
 | `decline-words` | cancel, no, never mind | The replies that drop it at once, or say no, the same way |
 | `voice` | auto | A voice name, an identifier or an engine voice such as `kokoro:bf_emma`, or `auto` |
 | `voice.LANG` | auto | A voice for one language, for example `voice.ja` |
-| `others-voice` | auto | The voice of other sessions' pings and lines, as `/vc voice others` sets it; `auto` is the same voice |
+| `others-voice` | auto | The voice of other sessions' pings and lines, as `/vc voice others` sets it; `auto` is the main session's voice |
 | `rate` | 204 | The normal speed in words per minute, 90 to 400 |
 | `speed` | 1 | The multiple of the normal speed that the voice speaks at, 0.5 to 4, as `/vc speed 1.5x`, `/vc faster` and `/vc slower` set it. The voice gets the two together: 204 at 1.5 is 306 words per minute |
 | `languages` | on | Read each reply with a voice of its own language |

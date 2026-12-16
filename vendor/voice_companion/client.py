@@ -61,6 +61,9 @@ HANDOVER_TIMEOUT = 120.0
 STEP_HANDOVER = 1.0
 # How long a controller may take to say which version it is.
 PROBE_TIMEOUT = 1.5
+# How long `vc on` waits for the controller to take the switch: it answers once "VC on." is in its list, and the
+# first reading of a new controller lists the voices, which on a busy machine takes seconds (see turn_on in cli.py).
+SWITCH_TIMEOUT = 6.0
 # A caller the user waits for, such as a front-end that is not in the background,
 # sets this to a number of seconds: no single wait is then longer than that.
 PATIENCE = None
@@ -68,6 +71,11 @@ PATIENCE = None
 
 def _wait(default):
     return default if PATIENCE is None else min(default, float(PATIENCE))
+
+
+def switch_timeout():
+    """How long `vc on` waits for the controller to take the switch: SWITCH_TIMEOUT, or less where the user waits."""
+    return _wait(SWITCH_TIMEOUT)
 
 
 def probe(session_id, timeout=PROBE_TIMEOUT):
@@ -327,13 +335,14 @@ def relist(session_id, readings, voice, rate):
         return {"ok": False, "error": str(error)}
 
 
-def command(session_id, cmd, **kwargs):
-    """Send a command to a session's controller, if it speaks our version.
+def command(session_id, cmd, timeout=2.0, **kwargs):
+    """Send a command to a session's controller, if it speaks our version, and wait `timeout` seconds for its answer.
 
     A controller of another version is sent nothing it might misread. Only
     the one thing that must always work does: `interrupt` and `off` end it,
     which stops the sound at once. Anything else is refused with an answer
-    that says whose controller it is.
+    that says whose controller it is. A controller that does not answer in
+    time raises OSError (socket.timeout), as one that is gone does.
     """
     payload = {"cmd": cmd}
     payload.update(kwargs)
@@ -347,7 +356,7 @@ def command(session_id, cmd, **kwargs):
                     pass
                 return {"ok": True, "foreign": True}
             return {"ok": False, "error": "version", "theirs": theirs}
-    return request(session_id, payload)
+    return request(session_id, payload, timeout=timeout)
 
 
 def live_sessions():

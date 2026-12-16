@@ -16,6 +16,7 @@ never by the ladder, and it is used only while its engine is installed.
 """
 import collections
 import functools
+import hashlib
 import os
 import re
 import subprocess
@@ -101,8 +102,26 @@ def _is_novelty(identifier, name):
 # --- what is installed ---------------------------------------------------------
 
 # A voice can be downloaded while a controller runs for hours, so the lists below are asked again once
-# they are this old; within it a reading asks macOS nothing (asking takes about 50 ms, `say -v ?` more).
+# they are this old; within it a reading asks macOS nothing.
 VOICE_LIST_SECONDS = 15
+# Asking costs most of a second (`say -v ?` about 0.6 s, AVFoundation 0.2 s, seconds on a busy Mac), and every
+# `vc` command, controller and voice menu that needs a voice used to ask again. So the lists are kept between starts,
+# in the home (kept_path), and a process that starts takes them from there while they are still good (see _kept):
+# nothing where macOS keeps its voices has changed since they were asked (_stamp), those places had been still for
+# SETTLE_SECONDS when they were asked, so that no download was under way, and they are younger than KEPT_SECONDS.
+# A list asked while something there had just changed is kept only VOICE_LIST_SECONDS, as one in memory is.
+KEPT_SECONDS = 600
+SETTLE_SECONDS = 120
+KEPT_FORMAT = 1
+# Where macOS keeps its voices. One downloaded in System Settings (Siri, Premium, Enhanced) is an asset in a folder
+# of its own under AssetsV2, which appears when the download begins and goes when the voice is removed; older and
+# third-party voices are in the Speech/Voices folders; an app can bring voices of its own; and the voice settings
+# name the voice macOS picks for a language. The number is how deep a folder's folders are looked at.
+_VOICE_PLACES = (("/System/Library/AssetsV2", 3), ("/Library/Speech/Voices", 1), ("~/Library/Speech/Voices", 1),
+                 ("/System/Library/Speech/Voices", 1), ("/Applications", 0), ("~/Applications", 0),
+                 ("~/Library/Preferences/com.apple.speech.voice.prefs.plist", 0))
+# The languages whose system default is kept (_system_default), besides those of the installed voices.
+_DEFAULT_LANGUAGES = ("en", "zh-CN", "zh-TW")
 
 
 def _fresh_for(seconds):
@@ -122,9 +141,55 @@ def _fresh_for(seconds):
         return cached
     return wrap
 
-@_fresh_for(VOICE_LIST_SECONDS)
-def installed():
-    """Voices AVFoundation can speak, or an empty tuple without PyObjC."""
+
+def kept_path():
+    """The file the lists are kept in between starts: system-voices.json in the home, or VC_SYSTEM_VOICES, which the
+    tests point at one file for the whole run, so that the processes of every test share what the first one asked."""
+    from voice_companion import state
+    return os.environ.get("VC_SYSTEM_VOICES") or os.path.join(state.VC_HOME, "system-voices.json")
+
+
+def _stamp():
+    """(a digest of the places where macOS keeps its voices, the time the newest of them changed): a voice added or
+    removed changes the digest. Looking takes a few milliseconds; asking takes most of a second."""
+    digest = hashlib.sha1(os.uname().version.encode("utf-8"))
+    newest = 0.0
+
+    def look(path, depth):
+        nonlocal newest
+        try:
+            found = os.stat(path, follow_symlinks=False)
+        except OSError:
+            digest.update(b"-" + path.encode("utf-8", "replace"))
+            return
+        digest.update(b"%s %d\n" % (path.encode("utf-8", "replace"), found.st_mtime_ns))
+        newest = max(newest, found.st_mtime)
+        if depth <= 0:
+            return
+        try:
+            with os.scandir(path) as entries:
+                folders = sorted(entry.path for entry in entries if entry.is_dir(follow_symlinks=False))
+        except OSError:
+            return
+        for folder in folders:
+            look(folder, depth - 1)
+
+    for place, depth in _VOICE_PLACES:
+        look(os.path.expanduser(place), depth)
+    return digest.hexdigest(), newest
+
+
+def _has_avfoundation():
+    """True when this Python could load AVFoundation (PyObjC), without loading it: the Siri voices need it."""
+    import importlib.util
+    try:
+        return importlib.util.find_spec("AVFoundation") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _ask_installed():
+    """Voices AVFoundation can speak, asked now, or an empty tuple without PyObjC."""
     try:
         import AVFoundation
         voices = AVFoundation.AVSpeechSynthesisVoice.speechVoices()
@@ -143,9 +208,8 @@ def installed():
     return tuple(found)
 
 
-@_fresh_for(VOICE_LIST_SECONDS)
-def _system_default(language):
-    """The identifier macOS itself would pick for a language, if any."""
+def _ask_default(language):
+    """The identifier macOS itself would pick for a language, asked now, if any."""
     try:
         import AVFoundation
         voice = AVFoundation.AVSpeechSynthesisVoice.voiceWithLanguage_(language)
@@ -154,9 +218,8 @@ def _system_default(language):
     return str(voice.identifier()) if voice is not None else None
 
 
-@_fresh_for(VOICE_LIST_SECONDS)
-def say_voices():
-    """Voices `say` lists: {lower-cased name: (name, language tag)}."""
+def _ask_say():
+    """Voices `say` lists, asked now: {lower-cased name: (name, language tag)}."""
     try:
         out = subprocess.run(
             ["/usr/bin/say", "-v", "?"],
@@ -174,6 +237,114 @@ def say_voices():
             name = match.group(1).strip()
             found[name.lower()] = (name, "%s-%s" % (match.group(2), match.group(3)))
     return found
+
+
+def _ask_defaults():
+    """The identifier macOS would pick for each language ladder() asks about: a language without its region, or
+    Chinese by region. Asked now; empty without AVFoundation voices."""
+    voices = installed()
+    if not voices:
+        return {}
+    languages = set(_DEFAULT_LANGUAGES)
+    languages.update(_base(voice.language) for voice in voices)
+    return {language: _ask_default(language) for language in sorted(languages)}
+
+
+# Each list: the function that asks for it, how it is written to the file and read from it, and whether it needs
+# AVFoundation.
+_PARTS = {
+    "installed": ("_ask_installed", lambda found: [list(voice) for voice in found],
+                  lambda rows: tuple(Voice(*row) for row in rows), True),
+    "say": ("_ask_say", lambda table: {key: list(row) for key, row in table.items()},
+            lambda table: {key: tuple(row) for key, row in table.items()}, False),
+    "defaults": ("_ask_defaults", dict, dict, True),
+}
+
+
+def _kept(name, stamp, avfoundation, now=None):
+    """The list `name` kept in kept_path() when it is still good, else None.
+
+    Good means: asked under the same stamp, by a Python that could load AVFoundation as this one can when the list
+    needs it, less than KEPT_SECONDS ago, and less than VOICE_LIST_SECONDS ago when the places had changed less than
+    SETTLE_SECONDS before it was asked (a voice that was being downloaded then may not have been listed)."""
+    from voice_companion import state
+    part = state.read_json(kept_path()).get(name)
+    now = time.time() if now is None else now
+    try:
+        asked = float(part["asked"])
+        if (part.get("format") != KEPT_FORMAT or part.get("stamp") != stamp[0]
+                or (_PARTS[name][3] and part.get("avfoundation") != avfoundation)
+                or not 0 <= now - asked < KEPT_SECONDS):
+            return None
+        if asked - float(part["changed"]) < SETTLE_SECONDS and now - asked >= VOICE_LIST_SECONDS:
+            return None
+        return _PARTS[name][2](part["value"])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _keep(name, value, stamp, avfoundation):
+    """Add the list `name` to kept_path(), in a folder that is there already: keeping a list never makes the home."""
+    from voice_companion import state
+    path = kept_path()
+    if not os.path.isdir(os.path.dirname(path) or "."):
+        return
+    kept = state.read_json(path)
+    kept[name] = {"format": KEPT_FORMAT, "asked": time.time(), "stamp": stamp[0], "changed": stamp[1],
+                  "avfoundation": avfoundation, "value": _PARTS[name][1](value)}
+    try:
+        state.write_json(path, kept)
+    except OSError:
+        pass  # asked again next time, as before there was a file
+
+
+@_fresh_for(1.0)
+def _looked():
+    """(the stamp, whether AVFoundation can be loaded): looked at once for the lists a process asks for together."""
+    return _stamp(), _has_avfoundation()
+
+
+@_fresh_for(VOICE_LIST_SECONDS)
+def _listed(name):
+    """One of the system's lists, "installed", "say" or "defaults": as kept when it is still good, else asked now
+    and kept. Off macOS it is asked, which takes no time there (no `say`, no AVFoundation), and nothing is kept."""
+    ask = globals()[_PARTS[name][0]]
+    if sys.platform != "darwin":
+        return ask()
+    stamp, avfoundation = _looked()
+    found = _kept(name, stamp, avfoundation)
+    if found is None:
+        found = ask()
+        _keep(name, found, stamp, avfoundation)
+    return found
+
+
+def installed():
+    """Voices AVFoundation can speak, or an empty tuple without PyObjC."""
+    return _listed("installed")
+
+
+def _system_default(language):
+    """The identifier macOS itself would pick for a language, if any. One that was not kept is asked now."""
+    defaults = _listed("defaults")
+    if language in defaults:
+        return defaults[language]
+    return _ask_default(language) if installed() else None  # no AVFoundation voice: no default either
+
+
+def say_voices():
+    """Voices `say` lists: {lower-cased name: (name, language tag)}."""
+    return _listed("say")
+
+
+def _forget():
+    """Forget what this process holds in memory: the next call looks at the kept lists, or asks."""
+    _listed.cache_clear()
+    _looked.cache_clear()
+
+
+for _listing in (installed, _system_default, say_voices):
+    _listing.cache_clear = _forget
 
 
 def say_voice_names():

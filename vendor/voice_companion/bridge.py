@@ -289,6 +289,7 @@ class Bridge:
         # voice back into a reading that has ended makes it `reading` again.
         self.phase = "none"
         self.session = None  # the session whose controller holds the readings
+        self.started = None  # the session whose controller a key started just now, until that key is sent
         self.ids = []  # the readings it added to that controller since the last read
         self.count = 0
         self.name = "bridge-%d-%x" % (os.getpid(), int(time.time()))
@@ -717,7 +718,10 @@ class Bridge:
             return None
         config = state.load_config()
         session = ownership.owner() or say.SESSION
-        return session if client.ensure_controller(session, config.get("voice"), state.speech_rate(config)) else None
+        if not client.ensure_controller(session, config.get("voice"), state.speech_rate(config)):
+            return None
+        self.started = session  # its first answer is waited for longer: see key
+        return session
 
     def key(self, command):
         """A key, as a button on screen presses it: what that media key does, on whatever is sounding.
@@ -742,8 +746,12 @@ class Bridge:
         fields = {"at": time.time()} if name in ("previous", "next") else {}
         if name == "play":
             fields["ask"] = False
+        # A controller started for this key says where things stand or reads a reply before it answers, and the
+        # first time it lists the voices and loads what it reads with: seconds on a busy machine.
+        started, self.started = self.started == session, None
         try:
-            answer = client.command(session, KEYS[name], **fields)
+            answer = client.command(session, KEYS[name], timeout=client.switch_timeout() if started else 2.0,
+                                    **fields)
         except (OSError, ValueError):
             raise Problem("The playback controller is not there.")
         if isinstance(answer, dict) and answer.get("error") == "version":

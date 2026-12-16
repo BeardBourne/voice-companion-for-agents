@@ -67,6 +67,12 @@ DICTATION_POLLS = 2
 # look lasts this long, because the built-in dictation takes two readings of the CPU,
 # a little over a second, to be recognised.
 FIRST_LOOK_SECONDS = float(os.environ.get("VC_MIC_FIRST_LOOK") or "2.0")
+# The first look is counted in time spent looking. When the controller stood still between two looks, busy with
+# something else while looks were wanted, as one is while it prepares its first reading (three seconds on a busy
+# machine), that time counts as this long at most: it used the first look up, the dictation's readings began again
+# after it, and a dictation in use from the first look was taken for a person. A pause in which nothing was to be
+# looked at (nothing played, waited or was held) counts whole, as before.
+LOOK_STEP = 2 * POLL_SECONDS
 # A microphone that is still in use after this long, with nothing about it changed, is
 # background listening and not a person: Apple's speech service stayed listed for two
 # minutes after one dictation, and a program such as a noise filter keeps the
@@ -585,8 +591,9 @@ class Watch:
     none does, or when the same keys have held it for HOLD_CEILING.
 
     What is already in use when the controller first looks (in the first
-    FIRST_LOOK_SECONDS) is background: a wake word, a filter that keeps the
-    microphone open. It is ignored until it has stopped once.
+    FIRST_LOOK_SECONDS, where a standing still counts as LOOK_STEP at most) is
+    background: a wake word, a filter that keeps the microphone open. It is ignored
+    until it has stopped once.
 
     After a gap in the looks (GAP_SECONDS), what was seen before is forgotten. A
     hold that was on then ends once nothing has been seen for LAPSED_SECONDS from
@@ -597,6 +604,7 @@ class Watch:
         self.ceiling = HOLD_CEILING if ceiling is None else ceiling
         self.gap = gap
         self.began = None
+        self.looked = 0.0  # the time spent looking since the first look (see LOOK_STEP)
         self.ignored = set()
         self.seen = {}
         self.members = frozenset()
@@ -605,8 +613,9 @@ class Watch:
         self.last = None
         self.lapsed = None  # the first look after a gap that outlived a hold, until the hold is found or over
 
-    def update(self, users, now):
-        """Take one look. Return "hold", "free", "ceiling" or None."""
+    def update(self, users, now, stood_still=False):
+        """Take one look. Return "hold", "free", "ceiling" or None. `stood_still`: looks were wanted since the last
+        one, and the controller was busy with something else (see LOOK_STEP)."""
         users = set(users)
         if self.last is not None and now - self.last > self.gap:
             # Nothing was playing, waiting or held, so nobody looked, or the Mac slept: what was seen then
@@ -619,10 +628,13 @@ class Watch:
             self.seen.clear()
             self.holding = False
             self.members = frozenset()
+        if self.last is not None:
+            step = max(0.0, now - self.last)
+            self.looked += min(step, LOOK_STEP) if stood_still else step
         self.last = now
         if self.began is None:
             self.began = now
-        if now - self.began < FIRST_LOOK_SECONDS:
+        if self.looked < FIRST_LOOK_SECONDS:
             self.ignored |= users
         else:
             self.ignored &= users  # one that is not there has stopped once, and counts again

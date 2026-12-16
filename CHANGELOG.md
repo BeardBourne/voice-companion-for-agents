@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.2.8
+
+2026-12-17. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### `/vc on` always answers, and the voice menu opens sooner
+
+Engine 1befd2f, protocol 11 as before.
+
+- `/vc on`, and `/vc more` and `/vc less` where they turn the voice on, always say what they did and never leave the
+  voice off. Where playback was slow to answer, as a new controller is while it lists the voices on a busy machine,
+  the command could end with nothing printed. It now waits up to 6 seconds, then turns the switch on itself and says
+  `Voice Companion is on. Playback did not answer in time, so you may not hear "VC on."`.
+- `/vc play`, `pause`, `stop`, `previous` and `next` say `Playback did not answer in time. Try again in a moment.`
+  where they ended with an error, and `/vc next` that has to start a controller waits for its first answer.
+- The lists of the Mac's voices are kept between starts, in `~/.voice-companion/system-voices.json`: the list a
+  voice menu reads (`vc voice --json`) takes 0.14 s where it took 1.0 s, and a new session's first reading begins
+  about 0.6 s sooner. A voice downloaded or removed in System Settings is still seen by the next command at once
+  and by a session that is reading within 15 seconds. No list is kept longer than ten minutes.
+- A dictation that was in use before a session's first reading no longer holds that reading as if a person were
+  dictating when the controller took seconds to prepare it: the microphone's first look counts the time spent
+  looking.
+
+### For development
+
+- The tests run with the engine's runner: a pool of processes that takes the modules the longest first,
+  `--durations`, `--slowest N`, and `--changed [BASE]`, which runs only the modules a change can affect.
+
 ## 0.2.7
 
 2026-12-17. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update

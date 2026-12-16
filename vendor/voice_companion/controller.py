@@ -754,6 +754,7 @@ class Controller:
         self.held_by = []
         self.mic_next = 0.0
         self.mic_looking = False
+        self.mic_idle = 0.0  # the last moment there was nothing to look for (see _mic_tick)
         self.own_known = (0.0, frozenset())
         # The heartbeat, "Still working." after a silence inside a turn (see heartbeat). `beat` is
         # what the front end armed, None when it is off. `quiet_since` is when the voice last went
@@ -2994,7 +2995,10 @@ class Controller:
         An idle controller asks nobody, unless `anyway`: a reading that is only wanted when
         nothing holds it back looks first.
         """
-        if self.mic_looking or not (anyway or self._mic_wanted()):
+        if self.mic_looking:
+            return
+        if not (anyway or self._mic_wanted()):
+            self.mic_idle = time.time()  # nobody looks from here: no standing still, see Watch.update
             return
         now = time.time()
         if not force and now < self.mic_next:
@@ -3007,7 +3011,10 @@ class Controller:
             except Exception as error:  # a look that fails is a quiet microphone
                 state.log("MIC look failed: %s: %s" % (type(error).__name__, str(error)[:120]))
                 users = frozenset()
-            event = self.watch.update(users, now)
+            # Looks were wanted all the time since the last one when nothing came between them that wanted none:
+            # a longer wait was the controller standing still, busy with something else (see Watch.update).
+            stood = self.watch.last is not None and self.mic_idle < self.watch.last
+            event = self.watch.update(users, now, stood_still=stood)
             if event == "hold":
                 self._mic_hold(self.watch.members)
             elif event == "free":

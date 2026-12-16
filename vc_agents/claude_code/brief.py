@@ -128,12 +128,12 @@ RETIRED = ("Voice Companion reads your replies aloud by itself, so this older sp
            "Do not call it again and do not mention it; go on as if it had run.")
 _REASONS = {"deny": ONCE, "moved": MOVED, "retired": RETIRED}
 # Printed by `vc brief` after the line of the rung.
-CHOSEN = ("At the end of each turn the agent is asked once for a spoken version of its reply, which it gives "
-          "to the speak tool. A session that was open before this version of Voice Companion was installed has "
-          "no speak tool, so there replies are read as written: start a new session for Brief.")
+CHOSEN = ("At the end of each turn the agent is asked once for a short spoken version of its reply, which it "
+          "gives to the speak tool. A session that was open before this version of Voice Companion was installed "
+          "has no speak tool, so there a reply is read in full: start a new session to hear replies in brief.")
 # A note of `vc status` in a session where Brief did not work.
-NOT_HERE = ("Brief did not work in this session, so its replies are read as written. "
-            "Start a new session for Brief, or type /vc brief on to try again here.")
+NOT_HERE = ("Replies in brief did not work in this session, so they are read in full. "
+            "Start a new session for them, or type /vc brief on to try again here.")
 
 STATE = os.path.join(vc_state.VC_HOME, "brief-state.json")
 LOCK = os.path.join(vc_state.VC_HOME, "brief-state.lock")

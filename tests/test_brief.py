@@ -410,12 +410,12 @@ class DecisionTest(unittest.TestCase):
 class ModeTest(unittest.TestCase):
     def test_brief_is_a_switch_that_waits_at_ping(self):
         self.assertEqual(modes.describe({"brief": True, "ladder": "final"}),
-                         "Hear replies: only the spoken version of the final reply is read.")
+                         "You hear replies: the final reply of each turn, read in brief.")
         self.assertEqual(modes.describe({"brief": True, "ladder": "updates"}),
-                         "Hear updates: the spoken version of the final reply and the updates between tool calls "
-                         "are read.")
+                         "You hear replies and updates: the updates between tool calls and the final reply, read in "
+                         "brief.")
         self.assertFalse(modes.briefs({"brief": True, "ladder": "ping"}))  # pings ask the agent for nothing
-        self.assertIn("Brief is on, and waits for a rung above pings.", modes.describe({"brief": True, "ladder": "ping"}))
+        self.assertIn("Above pings, a reply is read in brief.", modes.describe({"brief": True, "ladder": "ping"}))
 
     def test_vc_brief_turns_it_on_and_tries_again_in_a_session_where_it_did_not_work(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -429,8 +429,8 @@ class ModeTest(unittest.TestCase):
                                   text=True, env=env, timeout=20)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(done.stdout.splitlines(),
-                             ["Hear updates: the spoken version of the final reply and the updates between tool "
-                              "calls are read.", brief.CHOSEN])
+                             ["You hear replies and updates: the updates between tool calls and the final reply, "
+                              "read in brief.", brief.CHOSEN])
             with open(os.path.join(home, "config.json"), encoding="utf-8") as handle:
                 self.assertIs(json.load(handle)["brief"], True)
             with open(os.path.join(home, "brief-state.json"), encoding="utf-8") as handle:

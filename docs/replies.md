@@ -177,9 +177,12 @@ How much of a turn is read is a ladder of four rungs, the setting `ladder`.
 | `ping` | the first paragraph of the reply when a turn ends (see Ping) |
 | `final` | the final reply |
 | `updates` (the default) | the final reply, and the updates between tool calls |
-| `steps` | all that, and the steps the agent takes |
+| `steps` (experimental; `/vc hear everything`) | all that, and the steps the agent takes |
 
-Questions, plans and permission prompts are read at every rung.
+Questions, plans and permission prompts are read at every rung. How a reply is
+read is a second setting, Brief: in full with it off, in brief with it on (see
+Brief). The commands, and the reader app's menu, Agent Replies, name the two
+apart: how much you hear, and how a reply is read.
 
 ## What the hooks pick up
 
@@ -388,7 +391,8 @@ plugin keeps no count.
 
 ## Steps
 
-At the rung of steps a turn is read in full: what the agent is doing is said
+The rung of steps, `/vc hear everything`, is experimental. At it a turn is read
+in full: what the agent is doing is said
 the moment it starts. What is said for each tool, and when:
 
 | What the agent does | What you hear |

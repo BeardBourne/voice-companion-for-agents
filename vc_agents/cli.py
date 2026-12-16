@@ -6,7 +6,9 @@ the settings that only an agent's replies need (the ladder, Brief and
 Confirm), which the engine reads, checks and saves; `vc more` and `vc less`,
 which move along the ladder from Ping to the steps and turn the voice on when it
 is off, and `vc hear`, which says where the ladder is, or sets it by name (pings,
-replies, updates, everything); `vc brief`, which turns the agent's spoken version on and off; `vc confirm`,
+replies, updates, everything, the last experimental), and with --json gives both settings to a
+program such as the reader apps' menu; `vc brief`, which turns the agent's spoken version on and
+off (a reply read in brief or in full); `vc confirm`,
 which turns the dictation check on and off (see confirm.py); `vc off`, which
 suggests Ping once; and the notes in the state that `vc` shows, and in
 `vc doctor`, about what is read, the hooks and the sessions. The voice follows
@@ -56,9 +58,12 @@ def _help_lines():
     Made when the help is shown, so that each command is written as it is typed there (engine.TYPED).
     """
     return (
-        engine.command_line("more | less", "how much you hear, a step at a time: pings, replies, updates, everything"),
-        engine.command_line("hear [WHAT]", "what you hear, by name: pings, replies, updates or everything; alone, what it is"),
-        engine.command_line("brief [on | off]", "the agent gives a short spoken version of each final reply"),
+        engine.command_line("more | less", "how much you hear, a step at a time: pings, replies, updates, "
+                                           "everything (experimental)"),
+        engine.command_line("hear [WHAT]", "how much you hear, by name: pings, replies, updates or everything "
+                                           "(experimental); alone, what it is"),
+        engine.command_line("brief [on | off]", "a reply is read in brief, the agent's short spoken version of it "
+                                                "(on), or in full (off)"),
         engine.command_line("confirm [on | off]", "the agent restates each new message and waits for your answer"),
         engine.command_line("stay", "the voice moves to this session and stays, whatever you do elsewhere"),
         engine.command_line("follow", "the voice follows you again, to where you send a message or answer"),
@@ -245,18 +250,31 @@ def _brief_chosen(args):
     print(brief.CHOSEN)
 
 
-# Said by `vc hear` alone, after what is heard.
-HEAR_HINT = "Type {hear} pings, replies, updates or everything to change it, or {more} or {less} to move a step."
-HEAR_REFUSAL = "It takes pings, replies, updates or everything."
+# Said by `vc hear` alone, after what is heard, and by `vc` (see _switches): how to change how much you hear.
+HEAR_HINT = ("To change how much you hear, type {hear} pings, replies, updates or everything (experimental), "
+             "or {more} or {less}.")
+# And how to change how a reply is read: in brief is Brief on, in full is Brief off.
+BRIEF_HINT = {False: "Type {brief} on to read a reply in brief.", True: "Type {brief} off to read a reply in full."}
+HEAR_REFUSAL = "It takes pings, replies, updates or everything (experimental)."
+# Said by `vc hear --json` with a level: the object says what is set, and setting it is `vc hear LEVEL`.
+JSON_ALONE = "`--json` says what is set: type {hear} --json alone."
 
 
 def hear(args):
     """`vc hear [pings | replies | updates | everything]`: what is heard; with a name, set it. Like `more` and `less`,
-    setting it turns the voice on when it is off."""
+    setting it turns the voice on when it is off. With --json and no name, both settings as one object (modes.state)
+    for a program such as the reader apps' menu, which shows them as How Much You Hear and How a Reply Is Read."""
     word = getattr(args, "what", None)
+    if getattr(args, "json", False):
+        if word is not None:
+            print(_typed(JSON_ALONE))
+            return 1
+        print(json.dumps(modes.state(settings.load())))
+        return 0
     if word is None:
-        print(modes.describe(settings.load()))
-        print(_typed(HEAR_HINT))
+        config = settings.load()
+        print(modes.describe(config))
+        print(_typed(HEAR_HINT + " " + BRIEF_HINT[bool(config.get("brief"))]))
         return 0
     rung = modes.rung_named(word.strip().lower())  # a capital letter is no other word
     if rung is None:
@@ -318,9 +336,9 @@ def _switches(config):
     typed = engine.as_typed
     if vc_state.is_disabled():
         return "The voice is off. Type %s to turn it on." % typed("on")
-    return ("Type %s or %s to change how much you hear (or %s pings, replies, updates or everything), %s to turn "
-            "the spoken version %s, %s to stop the voice, or %s for the commands."
-            % (typed("more"), typed("less"), typed("hear"), typed("brief"), "off" if config.get("brief") else "on",
+    brief = bool(config.get("brief"))
+    return ("%s Type %s to read a reply %s, %s to stop the voice, or %s for the commands."
+            % (_typed(HEAR_HINT), typed("brief off" if brief else "brief on"), "in full" if brief else "in brief",
                typed("off"), typed("help")))
 
 
@@ -336,7 +354,9 @@ class AgentProfile(engine.Profile):
     def add_parsers(self, sub):
         for name in ("more", "less", "stay", "follow") + tuple(ALIASES):
             sub.add_parser(name)
-        sub.add_parser("hear").add_argument("what", nargs="?", default=None)  # hear() says which words it takes
+        hear_parser = sub.add_parser("hear")
+        hear_parser.add_argument("what", nargs="?", default=None)  # hear() says which words it takes
+        hear_parser.add_argument("--json", action="store_true", help="both settings as one JSON object, for a menu")
         for name in ("brief", "confirm", "attended"):
             sub.add_parser(name).add_argument("state", nargs="?", choices=("on", "off"), default=None)
 

@@ -104,20 +104,25 @@ so installing the plugin is enough. Claude Code is the only agent so far;
 
 One ladder says how much of a turn you hear. `/vc more` and `/vc less` move one
 rung, `/vc hear` with a name sets one (`/vc hear pings`, `replies`, `updates` or
-`everything`; alone it says which is set), and `/vc` shows where you are. Pick the
-rung that fits where you are, and change it whenever you like.
+`everything`, which is experimental; alone it says which is set), and `/vc` shows
+where you are. Pick the rung that fits where you are, and change it whenever you
+like.
 
 | `/vc hear` | Rung (the setting `ladder`) | For | What you hear |
 |---|---|---|---|
 | `pings` | `ping` | being away from the screen | the first paragraph when a turn ends, and one line when something waits for you |
 | `replies` | `final` | listening along now and then | the final reply |
 | `updates` (the default) | `updates` | listening along, with the screen in view | the final reply, and the updates the agent writes between tool calls |
-| `everything` | `steps` | following every move | all that, and the steps the agent takes: true verbose |
+| `everything` (experimental) | `steps` | following every move | all that, and the steps the agent takes: true verbose |
 
 No rung asks a model for anything, and the agent is told nothing. `/vc brief` is a
-switch on top of the ladder: while it is on, the final reply you hear is a short
-spoken version the agent writes of it, which costs one short extra exchange with
-the agent per turn. At `ping` it waits, because a ping asks the agent for nothing.
+second setting, apart from the ladder: how a reply is read. Off, a reply is read in
+full, as the agent wrote it. On, it is read in brief: the final reply you hear is a
+short spoken version the agent writes of it, which costs one short extra exchange
+with the agent per turn. At `ping` it waits, because a ping asks the agent for nothing.
+The commands answer in those words, such as "You hear replies: the final reply of
+each turn, read in full.", and the reader app's menu shows the two settings the
+same way, as Agent Replies: How Much You Hear and How a Reply Is Read.
 And you can turn on [Confirm](#confirm), which checks what you dictated before
 the agent acts on it.
 
@@ -278,9 +283,9 @@ words it does not take, gets one line that points to `/vc help`.
 |---|---|
 | `/vc` | Show the state: what is read, and what is happening now. It says nothing aloud |
 | `/vc help` | This list, and the media keys |
-| `/vc more`, `/vc less` | Hear more or less of a turn, a step at a time: pings, replies, updates, everything; while the voice is off, this turns it on |
-| `/vc hear [pings \| replies \| updates \| everything]` | Hear that much, by name; alone, it says which is set. Setting one turns the voice on when it is off, as `more` and `less` do |
-| `/vc brief` | Turn Brief on or off: the agent's short spoken version of each final reply |
+| `/vc more`, `/vc less` | Hear more or less of a turn, a step at a time: pings, replies, updates, everything (experimental); while the voice is off, this turns it on |
+| `/vc hear [pings \| replies \| updates \| everything]` | Hear that much, by name (`everything` is experimental); alone, it says which is set and how a reply is read. Setting one turns the voice on when it is off, as `more` and `less` do. `/vc hear --json` gives both settings to a program, such as `{"hear": "updates", "brief": false}` |
+| `/vc brief` | Turn Brief on or off: a reply is read in brief, the agent's short spoken version of it, or in full |
 | `/vc confirm` | Turn Confirm on or off |
 | `/vc on`, `/vc off` | The master switch. The first `/vc off` suggests `/vc hear pings` |
 | `/vc stay` | The voice moves to this session and stays there, whatever you do elsewhere, with no turn of the agent |
@@ -515,8 +520,8 @@ a rare need, such as turning the media keys off.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `ladder` | updates | How much of a turn is read: `ping`, `final`, `updates` or `steps` |
-| `brief` | off | The agent gives a short spoken version of each final reply, which is what is read |
+| `ladder` | updates | How much of a turn is read: `ping`, `final`, `updates` or `steps` (experimental) |
+| `brief` | off | How a reply is read: on, in brief (the agent gives a short spoken version of each final reply, which is what is read); off, in full |
 | `confirm` | off | The agent restates each new message and waits for your answer before it acts |
 | `confirm-words` | yes, y, go ahead, do it, go on, correct, right, you're right, you are right, you're correct, you are correct | With Confirm on, the replies that confirm a restated message at once, or say yes to a question the agent just asked, with commas between them: `/vc config confirm-words yes, sure, go ahead`. The list replaces the default, and `/vc config confirm-words ""` brings it back |
 | `decline-words` | cancel, no, never mind | The replies that drop it at once, or say no, the same way |

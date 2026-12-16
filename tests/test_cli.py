@@ -28,6 +28,12 @@ sleep "${VC_SAY_SLEEP:-0}"
 """
 
 
+# What `vc hear` and the other commands say of each rung, with a reply read in full (Brief off).
+PINGS = "You hear pings only: the first paragraph when a turn ends, and one line when something waits for you."
+REPLIES = "You hear replies: the final reply of each turn, read in full."
+UPDATES = "You hear replies and updates: the updates between tool calls and the final reply, read in full."
+EVERYTHING = "You hear everything (experimental): the steps, the updates and the final reply, read in full."
+
 class CliTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -167,15 +173,17 @@ class CliTest(unittest.TestCase):
     def test_the_state_shows_the_rung_and_how_to_change_it(self):
         lines = self.vc().stdout.splitlines()
         self.assertEqual(lines[0], "enabled=True owner=none hear=updates brief=off")
-        self.assertEqual(lines[1], "Hear updates: the final reply and the updates between tool calls are read.")
+        self.assertEqual(lines[1], UPDATES)
         # The first-run line sends a new user here "to change what is read".
-        self.assertEqual(lines[2], "Type vc more or vc less to change how much you hear (or vc hear pings, replies, "
-                                   "updates or everything), vc brief to turn the spoken version on, vc off to stop "
-                                   "the voice, or vc help for the commands.")
+        self.assertEqual(lines[2], "To change how much you hear, type vc hear pings, replies, updates or everything "
+                                   "(experimental), or vc more or vc less. Type vc brief on to read a reply in brief, "
+                                   "vc off to stop the voice, or vc help for the commands.")
         self.vc("config", "ladder", "final")
-        self.assertEqual(self.vc().stdout.splitlines()[1], "Hear replies: only the final reply is read.")
+        self.assertEqual(self.vc().stdout.splitlines()[1], REPLIES)
         self.vc("config", "brief", "on")
-        self.assertEqual(self.vc().stdout.splitlines()[1], "Hear replies: only the spoken version of the final reply is read.")
+        self.assertEqual(self.vc().stdout.splitlines()[1], "You hear replies: the final reply of each turn, read in brief.")
+        self.assertTrue(self.vc().stdout.splitlines()[2].endswith(
+            "Type vc brief off to read a reply in full, vc off to stop the voice, or vc help for the commands."))
         self.vc("off")
         self.assertEqual(self.vc().stdout.splitlines()[2], "The voice is off. Type vc on to turn it on.")
 
@@ -183,38 +191,35 @@ class CliTest(unittest.TestCase):
         # The agent's Bash runs this `vc` inside the session, where the user types /vc.
         self.env["CLAUDE_CODE_SESSION_ID"] = "s-one"
         self.assertEqual(self.vc().stdout.splitlines()[2],
-                         "Type /vc more or /vc less to change how much you hear (or /vc hear pings, replies, "
-                         "updates or everything), /vc brief to turn the spoken version on, /vc off to stop the "
-                         "voice, or /vc help for the commands.")
-        self.assertIn("/vc %-26s%s" % ("brief [on | off]", "the agent gives"), self.vc("help").stdout)
+                         "To change how much you hear, type /vc hear pings, replies, updates or everything "
+                         "(experimental), or /vc more or /vc less. Type /vc brief on to read a reply in brief, "
+                         "/vc off to stop the voice, or /vc help for the commands.")
+        self.assertIn("/vc %-26s%s" % ("brief [on | off]", "a reply is read in brief"), self.vc("help").stdout)
         self.assertEqual(self.vc("status").stdout.strip(), "`status` is not a command. Type `/vc help` for the commands.")
 
     def test_more_and_less_turn_the_voice_on_and_say_so(self):
         # `/vc off` offers Ping "instead": Ping that stayed silent would be no way to listen.
-        for word, line in (("less", "Hear replies: only the final reply is read."),
-                           ("less", "Hear pings: the first paragraph when a turn ends, and one line when something waits "
-                                    "for you.")):
+        for word, line in (("less", REPLIES), ("less", PINGS)):
             self.assertEqual(self.vc("off").returncode, 0)
             done = self.vc(word)
             self.assertEqual((done.returncode, done.stdout.splitlines()[:2]), (0, [line, "Voice Companion is on."]), word)
             self.assertFalse(os.path.exists(os.path.join(self.home, "disabled")), word)
         # With the voice on, a step says nothing of the switch.
-        self.assertEqual(self.vc("more").stdout.strip(), "Hear replies: only the final reply is read.")
+        self.assertEqual(self.vc("more").stdout.strip(), REPLIES)
 
     def test_brief_turns_the_other_way_or_as_told_and_waits_at_ping(self):
         on = self.vc("brief")
         self.assertEqual(on.stdout.splitlines()[0],
-                         "Hear updates: the spoken version of the final reply and the updates between tool calls are read.")
+                         "You hear replies and updates: the updates between tool calls and the final reply, read in "
+                         "brief.")
         self.assertIs(self.config()["brief"], True)
         self.assertEqual(self.vc("brief", "on").returncode, 0)
         self.assertIs(self.config()["brief"], True)
-        self.assertEqual(self.vc("brief").stdout.strip(),
-                         "Hear updates: the final reply and the updates between tool calls are read.")
+        self.assertEqual(self.vc("brief").stdout.strip(), UPDATES)
         self.assertIs(self.config()["brief"], False)
         self.vc("config", "ladder", "ping")
-        self.assertEqual(self.vc("brief", "on").stdout.splitlines()[0],
-                         "Hear pings: the first paragraph when a turn ends, and one line when something waits for you. "
-                         "Brief is on, and waits for a rung above pings.")
+        self.assertEqual(self.vc("brief", "on").stdout.splitlines()[0], PINGS + " Above pings, a reply is read in brief.")
+        self.assertEqual(self.vc("brief", "off").stdout.strip(), PINGS)
 
     def test_the_state_says_nothing_aloud(self):
         self.use_stub_voice()
@@ -227,15 +232,12 @@ class CliTest(unittest.TestCase):
 
     def test_more_and_less_move_one_rung_and_stop_at_either_end(self):
         said = [self.vc("less").stdout.strip() for _ in range(3)]
-        self.assertEqual(said, ["Hear replies: only the final reply is read.",
-                                "Hear pings: the first paragraph when a turn ends, and one line when something waits for you.",
-                                "That is already the least that is read. Type vc off to stop the voice.\n"
-                                "Hear pings: the first paragraph when a turn ends, and one line when something waits for you."])
+        self.assertEqual(said, [REPLIES, PINGS, "That is already the least that is read. Type vc off to stop the voice.\n"
+                                + PINGS])
         self.assertEqual(self.config()["ladder"], "ping")
-        self.assertEqual(self.vc("more").stdout.strip(), "Hear replies: only the final reply is read.")
-        self.assertEqual(self.vc("more").stdout.strip(),
-                         "Hear updates: the final reply and the updates between tool calls are read.")
-        self.assertEqual(self.vc("more").stdout.strip(), "Hear everything: the final reply, the updates and the steps are read.")
+        self.assertEqual(self.vc("more").stdout.strip(), REPLIES)
+        self.assertEqual(self.vc("more").stdout.strip(), UPDATES)
+        self.assertEqual(self.vc("more").stdout.strip(), EVERYTHING)
         top = self.vc("more")
         self.assertEqual(top.returncode, 0)
         self.assertTrue(top.stdout.startswith("That is already the most that is read.\n"), top.stdout)
@@ -249,7 +251,7 @@ class CliTest(unittest.TestCase):
         hint = ("The steps of a task list need Claude Code's task tools, which are on by default only for some "
                 "Claude models. If you hear none, set CLAUDE_CODE_ENABLE_TODO_TOOLS=1 in the env of your Claude "
                 "Code settings.")
-        steps = "Hear everything: the final reply, the updates and the steps are read."
+        steps = EVERYTHING
         cases = (({"CLAUDE_CODE_ENTRYPOINT": "cli"}, [steps, hint]),
                  ({"CLAUDE_CODE_ENTRYPOINT": "claude-vscode"}, [steps, hint]),
                  ({"CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"}, [steps]),
@@ -268,24 +270,21 @@ class CliTest(unittest.TestCase):
     def test_help_names_the_ladder_and_brief(self):
         out = self.vc("help").stdout
         self.assertIn(engine.command_line("more | less", "how much you hear, a step at a time: pings, replies, updates, "
-                                                         "everything"), out)
-        self.assertIn(engine.command_line("hear [WHAT]", "what you hear, by name: pings, replies, updates or everything; "
-                                                         "alone, what it is"), out)
-        self.assertIn("vc brief [on | off]          the agent gives a short spoken version of each final reply", out)
+                                                         "everything (experimental)"), out)
+        self.assertIn(engine.command_line("hear [WHAT]", "how much you hear, by name: pings, replies, updates or "
+                                                         "everything (experimental); alone, what it is"), out)
+        self.assertIn(engine.command_line("brief [on | off]", "a reply is read in brief, the agent's short spoken version "
+                                                              "of it (on), or in full (off)"), out)
         self.assertNotIn("level", out)
         self.assertNotIn(" mode", out)
 
     def test_hear_says_what_is_heard_and_sets_it_by_name(self):
         self.assertEqual(self.vc("hear").stdout.splitlines(), [
-            "Hear updates: the final reply and the updates between tool calls are read.",
-            "Type vc hear pings, replies, updates or everything to change it, or vc more or vc less to move a step."])
-        for word, rung, said in (("pings", "ping", "Hear pings: the first paragraph when a turn ends, and one line when "
-                                                   "something waits for you."),
-                                 ("replies", "final", "Hear replies: only the final reply is read."),
-                                 ("everything", "steps", "Hear everything: the final reply, the updates and the steps "
-                                                         "are read."),
-                                 ("updates", "updates", "Hear updates: the final reply and the updates between tool "
-                                                        "calls are read.")):
+            UPDATES,
+            "To change how much you hear, type vc hear pings, replies, updates or everything (experimental), or vc more "
+            "or vc less. Type vc brief on to read a reply in brief."])
+        for word, rung, said in (("pings", "ping", PINGS), ("replies", "final", REPLIES),
+                                 ("everything", "steps", EVERYTHING), ("updates", "updates", UPDATES)):
             self.assertEqual(self.vc("hear", word).stdout.strip(), said, word)
             self.assertEqual(self.vc("config", "ladder").stdout.strip(), "ladder=" + rung, word)
             self.assertEqual(self.vc("hear").stdout.splitlines()[0], said, word)
@@ -295,7 +294,7 @@ class CliTest(unittest.TestCase):
         for word in ("most", "final", "steps"):  # the last two are names of the setting, not of what is heard
             wrong = self.vc("hear", word)
             self.assertEqual((wrong.returncode, wrong.stdout.strip()), (
-                1, "`hear` does not take `%s`. It takes pings, replies, updates or everything." % word))
+                1, "`hear` does not take `%s`. It takes pings, replies, updates or everything (experimental)." % word))
         self.assertEqual(self.vc("config", "ladder").stdout.strip(), "ladder=updates")  # nothing was set
         self.assertEqual(self.vc("hear", "PINGS").returncode, 0)  # a capital letter is no other word
         self.assertEqual(self.vc("config", "ladder").stdout.strip(), "ladder=ping")
@@ -306,6 +305,26 @@ class CliTest(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.home, "disabled")))
         self.assertIn("Voice Companion is on.", self.vc("hear", "replies").stdout)  # setting it is `more` and `less` too
         self.assertFalse(os.path.exists(os.path.join(self.home, "disabled")))
+
+    def test_hear_json_gives_both_settings_as_data_and_changes_nothing(self):
+        # For the reader apps' menu, Agent Replies: How Much You Hear is `hear`, How a Reply Is Read is `brief`.
+        def state():
+            done = self.vc("hear", "--json")
+            self.assertEqual(done.returncode, 0, done.stdout)
+            return json.loads(done.stdout)
+        self.assertEqual(state(), {"hear": "updates", "brief": False})
+        self.vc("hear", "everything")
+        self.vc("brief", "on")
+        self.assertEqual(state(), {"hear": "everything", "brief": True})
+        self.vc("hear", "pings")  # Brief waits at pings, and stays on
+        self.assertEqual(state(), {"hear": "pings", "brief": True})
+        self.vc("off")
+        self.assertEqual(state(), {"hear": "pings", "brief": True})
+        self.assertTrue(os.path.exists(os.path.join(self.home, "disabled")))  # asking turns nothing on
+        with_word = self.vc("hear", "replies", "--json")
+        self.assertEqual((with_word.returncode, with_word.stdout.strip()),
+                         (1, "`--json` says what is set: type vc hear --json alone."))
+        self.assertEqual(self.config()["ladder"], "ping")  # nothing was set
 
     def test_doctor_says_the_rung_and_brief(self):
         self.vc("config", "ladder", "final")

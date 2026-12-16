@@ -7,29 +7,38 @@ line when something waits for you, and Play reads the whole reply. Above it come
 reply alone; the final reply and the updates the agent writes between tool calls; and all
 that with the steps it takes, which is true verbose (see steps.py). `/vc more` and `/vc less`
 move one rung, `/vc hear` sets one by its name (HEAR: pings, replies, updates, everything), and
-each rung is one line of RUNGS: its name and what is read there.
+each rung is one line of RUNGS: its name and what is read there. The rung of the steps is
+experimental, and every line that names it says so.
 
 Brief is a switch: while it is on, at the end of each turn the agent is asked once for a
 spoken version of its final reply, which is what you hear of it (see claude_code/brief.py).
 It has no effect at the rung of ping, whose lines cost nothing and ask the agent for nothing.
 
+The reader apps show the two as one menu, Agent Replies: How Much You Hear (Pings Only,
+Replies, Replies and Updates, Everything (Experimental)) and How a Reply Is Read (In Full,
+In Brief: Brief off and on). The lines here use the menu's words (HEARD, and a reply "read
+in full" or "read in brief"), and `vc hear --json` gives the apps both settings (state).
+
 This module only names things and words them. What is read at each rung is the
 hooks' (see claude_code/reply_hook.py and claude_code/step_hook.py).
 """
 
-# The rungs of the ladder, least first: name -> what is read there.
+# The rungs of the ladder, least first: name -> what is read there, with the final reply read in {how}: full or brief.
 RUNGS = (
     ("ping", "the first paragraph when a turn ends, and one line when something waits for you"),
-    ("final", "only the final reply is read"),
-    ("updates", "the final reply and the updates between tool calls are read"),
-    ("steps", "the final reply, the updates and the steps are read"),
+    ("final", "the final reply of each turn, read in {how}"),
+    ("updates", "the updates between tool calls and the final reply, read in {how}"),
+    ("steps", "the steps, the updates and the final reply, read in {how}"),
 )
 LADDER = tuple(name for name, _what in RUNGS)
 DEFAULT_RUNG = "updates"
 # What each rung is called when it is heard, and typed: the four words of `vc hear`, in the order of the ladder.
 HEAR = ("pings", "replies", "updates", "everything")
-# With Brief on, the final reply on the ladder is the agent's spoken version of it.
-BRIEF_FINAL = "the spoken version of the final reply"
+# How a line names each rung: as the reader apps' menu does, "You hear replies and updates".
+HEARD = {"ping": "pings only", "final": "replies", "updates": "replies and updates",
+         "steps": "everything (experimental)"}
+# Said after the line of ping while Brief is on: it waits for a rung that reads a reply.
+BRIEF_WAITS = "Above pings, a reply is read in brief."
 
 
 def rung(config):
@@ -75,15 +84,19 @@ def step(config, by):
 
 
 def describe(config):
-    """The rung in one line of words, such as: Hear replies: only the final reply is read.
+    """The rung in one line of words, and how a reply is read there, such as:
+    You hear replies: the final reply of each turn, read in full.
 
-    With Brief on, the final reply is the agent's spoken version of it; at Ping, Brief waits.
+    With Brief on, the final reply is read in brief: the agent's spoken version of it. At Ping, Brief waits.
     """
     name = rung(config)
-    what = dict(RUNGS)[name]
-    if briefs(config):
-        what = what.replace("the final reply", BRIEF_FINAL, 1)
-    line = "Hear %s: %s." % (hearing(config), what)
+    line = "You hear %s: %s." % (HEARD[name], dict(RUNGS)[name].format(how="brief" if briefs(config) else "full"))
     if config.get("brief") and name == "ping":
-        line += " Brief is on, and waits for a rung above pings."
+        line += " " + BRIEF_WAITS
     return line
+
+
+def state(config):
+    """Both settings as data, for a program such as the reader apps' menu: what `vc hear --json` prints.
+    `hear` is the word of `vc hear` for the rung, and `brief` whether Brief is on (also at Ping, where it waits)."""
+    return {"hear": hearing(config), "brief": bool(config.get("brief"))}

@@ -43,12 +43,33 @@ class ModesTest(unittest.TestCase):
         self.assertIsNone(modes.step({"ladder": "ping"}, -1))
 
     def test_each_rung_is_said_in_words(self):
+        # In the words of the reader apps' menu: How Much You Hear, and How a Reply Is Read (in full, in brief).
         self.assertEqual(modes.describe({"ladder": "ping"}),
-                         "Hear pings: the first paragraph when a turn ends, and one line when something waits for you.")
-        self.assertEqual(modes.describe({"ladder": "final"}), "Hear replies: only the final reply is read.")
+                         "You hear pings only: the first paragraph when a turn ends, and one line when something waits "
+                         "for you.")
+        self.assertEqual(modes.describe({"ladder": "final"}), "You hear replies: the final reply of each turn, read in full.")
         self.assertEqual(modes.describe({"ladder": "updates"}),
-                         "Hear updates: the final reply and the updates between tool calls are read.")
-        self.assertEqual(modes.describe({"ladder": "steps"}), "Hear everything: the final reply, the updates and the steps are read.")
+                         "You hear replies and updates: the updates between tool calls and the final reply, read in full.")
+        self.assertEqual(modes.describe({"ladder": "steps"}),
+                         "You hear everything (experimental): the steps, the updates and the final reply, read in full.")
+
+    def test_with_brief_on_a_reply_is_read_in_brief_and_at_ping_it_waits(self):
+        self.assertEqual(modes.describe({"ladder": "final", "brief": True}),
+                         "You hear replies: the final reply of each turn, read in brief.")
+        self.assertEqual(modes.describe({"ladder": "updates", "brief": True}),
+                         "You hear replies and updates: the updates between tool calls and the final reply, read in "
+                         "brief.")
+        self.assertEqual(modes.describe({"ladder": "steps", "brief": True}),
+                         "You hear everything (experimental): the steps, the updates and the final reply, read in brief.")
+        self.assertEqual(modes.describe({"ladder": "ping", "brief": True}),
+                         "You hear pings only: the first paragraph when a turn ends, and one line when something waits "
+                         "for you. Above pings, a reply is read in brief.")
+
+    def test_the_state_is_both_settings_as_data(self):
+        self.assertEqual(modes.state({}), {"hear": "updates", "brief": False})
+        self.assertEqual(modes.state({"ladder": "steps", "brief": True}), {"hear": "everything", "brief": True})
+        self.assertEqual(modes.state({"ladder": "ping", "brief": True}), {"hear": "pings", "brief": True})  # Brief waits, on
+        self.assertEqual(modes.state({"ladder": "loud", "brief": 1}), {"hear": "updates", "brief": True})
 
     def test_what_is_not_a_rung_is_read_as_the_default(self):
         for config in ({"ladder": "verbose"}, {"ladder": 3}, {}):
@@ -132,10 +153,11 @@ class HearTest(unittest.TestCase):
         for word in ("ping", "final", "steps", "Pings", "", "most", None):
             self.assertIsNone(modes.rung_named(word), word)
 
-    def test_a_line_says_the_rung_by_its_name(self):
-        self.assertEqual(modes.describe({"ladder": "final"}), "Hear replies: only the final reply is read.")
-        self.assertEqual(modes.describe({"ladder": "steps"}),
-                         "Hear everything: the final reply, the updates and the steps are read.")
+    def test_a_line_says_the_rung_as_the_menu_names_it_and_everything_is_experimental(self):
+        self.assertEqual([modes.HEARD[rung] for rung in modes.LADDER],
+                         ["pings only", "replies", "replies and updates", "everything (experimental)"])
+        for rung in modes.LADDER:
+            self.assertTrue(modes.describe({"ladder": rung}).startswith("You hear %s: " % modes.HEARD[rung]), rung)
 
 if __name__ == "__main__":
     unittest.main()

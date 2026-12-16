@@ -538,7 +538,8 @@ class CommandTest(unittest.TestCase):
                                  % word.split()[0], word)
 
     def test_capitals_the_marks_of_dictation_and_the_slash_do_not_count(self):
-        briefed = "Hear updates: the spoken version of the final reply and the updates between tool calls are read."
+        briefed = ("You hear replies and updates: the updates between tool calls and the final reply, read in "
+                   "brief.")
         with helpers.temporary_home() as tmp:
             for line in ("/vc brief on.", "/vc Brief On", "/VC BRIEF ON", "/Vc brief on!", "/voice-companion:VC Brief On."):
                 result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": line}, tmp))
@@ -632,7 +633,8 @@ class CommandTest(unittest.TestCase):
             self.assertIn("type /vc hear pings instead", off["reason"])
             self.assertTrue(os.path.exists(os.path.join(tmp, "home", "disabled")))
             less = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": "/vc less"}, tmp))
-            self.assertEqual(less["reason"], "Hear replies: only the final reply is read.\nVoice Companion is on.")
+            self.assertEqual(less["reason"], "You hear replies: the final reply of each turn, read in full.\n"
+                                             "Voice Companion is on.")
             self.assertFalse(os.path.exists(os.path.join(tmp, "home", "disabled")))
             self.assertTrue(stand_in.commands("on"))
 
@@ -641,7 +643,8 @@ class CommandTest(unittest.TestCase):
             result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": "/vc"}, tmp))
             self.assertEqual(result["decision"], "block")
             self.assertIn("hear=updates brief=off", result["reason"])
-            self.assertIn("Hear updates: the final reply and the updates between tool calls are read.", result["reason"])
+            self.assertIn("You hear replies and updates: the updates between tool calls and the final reply, read in "
+                          "full.", result["reason"])
 
     def test_vc_alone_shows_the_state_and_says_nothing(self):
         # `/vc` is for settings; the spoken state is Next when there is nothing newer (the owner's word).
@@ -654,8 +657,8 @@ class CommandTest(unittest.TestCase):
             for prompt in ("/vc", "/voice-companion:vc"):
                 result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": prompt},
                                     tmp))
-                self.assertIn("Hear updates: the final reply and the updates between tool calls are read.",
-                              result["reason"])
+                self.assertIn("You hear replies and updates: the updates between tool calls and the final reply, "
+                              "read in full.", result["reason"])
             self.assertTrue(stand_in.no_more_readings(before, wait=1.0))
 
     def test_more_and_less_run_without_a_model_turn(self):
@@ -666,8 +669,9 @@ class CommandTest(unittest.TestCase):
                                      "prompt": "/vc " + word}, tmp))
                 self.assertEqual(result["decision"], "block", word)
                 said.setdefault(word, []).append(result["reason"])
-            self.assertEqual(said["less"], ["Hear replies: only the final reply is read."])
-            self.assertTrue(said["more"][1].startswith("Hear everything: the final reply, the updates and the steps"))
+            self.assertEqual(said["less"], ["You hear replies: the final reply of each turn, read in full."])
+            self.assertTrue(said["more"][1].startswith("You hear everything (experimental): the steps, the updates and "
+                                                       "the final reply"))
             with open(os.path.join(tmp, "home", "config.json"), encoding="utf-8") as handle:
                 self.assertEqual(json.load(handle), {"ladder": "steps"})
 

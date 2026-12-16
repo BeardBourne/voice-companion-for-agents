@@ -30,8 +30,11 @@ which `.claude-plugin/plugin.json` declares as the plugin's tool server.
 **What the plugin adds** sits between the hooks and the core, in `vc_agents/`:
 
 - `modes.py` names the ladder and the brief switch and words them: the rungs
-  ping, final, updates (the default) and steps. A rung is one line of its table,
-  and its setting, help and status come from it.
+  ping, final, updates (the default) and steps, which is experimental. A rung is
+  one line of its table, and its setting, help and status come from it. The lines
+  use the words of the reader app's menu, Agent Replies: how much you hear (pings
+  only, replies, replies and updates, everything) and how a reply is read (in full
+  with Brief off, in brief with it on); `state` is both settings as data.
 - `settings.py` holds the settings only an agent's replies need, with their
   defaults and the words they take. The engine reads, checks and saves them.
 - `cues.py` makes the labels said before a run of updates and before a final
@@ -78,7 +81,9 @@ which `.claude-plugin/plugin.json` declares as the plugin's tool server.
   rung.
 - `cli.py` is the `vc` command: the engine's, with `more`, `less` and `hear`, `brief`,
   `confirm`, `stay` and `follow`, and the notes about what is read and about hooks
-  in the state that `vc` shows, and the sessions in `vc doctor`.
+  in the state that `vc` shows, and the sessions in `vc doctor`. `vc hear --json`
+  prints `modes.state`, one object such as `{"hear": "updates", "brief": false}`,
+  which the reader apps read for their menu.
 
 None of it adds anything to the conversation with Brief off: the agent is told
 nothing. Brief asks it for one thing, once a turn, after its reply. Confirm,

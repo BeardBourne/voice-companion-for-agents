@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.2.6
+
+2026-12-17. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
 
 ### Codex, and where a session runs
 

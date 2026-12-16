@@ -66,11 +66,11 @@ next reply is read aloud; the first time, the voice also says how to stop a
 reading and how to change what is read.
 
 **On Linux, set up a voice once.** In Claude Code, type `/vc setup piper`; or,
-before any session, run the plugin's own copy in a terminal (0.2.5 is the
+before any session, run the plugin's own copy in a terminal (0.2.6 is the
 version that `claude plugin list` shows; use the one it shows you):
 
 ```sh
-~/.claude/plugins/cache/voice-companion/voice-companion/0.2.5/bin/vc setup piper
+~/.claude/plugins/cache/voice-companion/voice-companion/0.2.6/bin/vc setup piper
 ```
 
 Piper reads English and Spanish. It downloads about 309 MB, takes about 0.6 GB

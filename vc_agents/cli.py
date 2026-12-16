@@ -163,11 +163,12 @@ def _ago(stamp):
 # --- sessions ------------------------------------------------------------------
 
 def _session_lines():
-    """The sessions seen so far, newest first, one line each, for `vc doctor`; the one with the voice is marked."""
+    """The sessions seen so far, newest first, one line each, for `vc doctor`; the main session, the one with the voice,
+    is marked."""
     rows = ownership.sessions()
     if not rows:
         return ["no sessions seen yet"]
-    lines = ["sessions, newest first (* has the voice):"]
+    lines = ["sessions, newest first (* is the main session, the one with the voice):"]
     for number, row in enumerate(rows[:SESSIONS_SHOWN], 1):
         mark = "*" if row["owner"] else " "
         title = (" " + row["title"][:60]) if row["title"] else ""
@@ -381,8 +382,8 @@ class AgentProfile(engine.Profile):
                               "Type /reload-plugins, or start a new session."))
         found.append((None, "plugin: version %s, in %s" % (_plugin_version(), ROOT), None))
         owner = ownership.owner()
-        found.append((None, "voice owner: %s" % (
-            owner or "none yet; the next session that starts or that you send a message in takes it"), None))
+        found.append((None, "main session: %s" % (
+            owner or "none yet; the next session that starts or that you send a message in becomes it"), None))
         found.extend((None, line, None) for line in _session_lines())
         config = settings.load()
         found.append((None, "hear: %s, brief: %s" % (modes.hearing(config), "on" if config.get("brief") else "off"),

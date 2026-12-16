@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### The main session and the other sessions
+
+- The session the voice is with is the main session; every other one is one of the other sessions. `/vc doctor`
+  marks the main session and names it on a line of its own, where it said "voice owner". The README and the
+  `vc` skill use the two words, and `/vc voice others auto` gives the other sessions the main session's voice.
+- The README and the skill say that Piper offers Alba, Cori and Davefx, about 309 MB of downloads and 0.6 GB on
+  disk, that a setup says what it downloads, from where and under which licence before it starts, and that
+  `/vc setup piper --remove` or `kokoro --remove` removes the voice again and says how much disk that freed.
+
 ## 0.2.3
 
 2026-12-16. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update

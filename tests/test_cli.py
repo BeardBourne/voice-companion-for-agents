@@ -386,7 +386,8 @@ class CliTest(unittest.TestCase):
             "ownership.is_owner('s-one')\n"
         )
         out = self.vc("doctor").stdout
-        self.assertIn("info     sessions, newest first (* has the voice):", out)
+        self.assertIn("info     sessions, newest first (* is the main session, the one with the voice):", out)
+        self.assertIn("info     main session: s-one", out)
         beta = [line for line in out.splitlines() if "beta" in line][0]
         alpha = [line for line in out.splitlines() if "alpha" in line][0]
         self.assertTrue(beta.startswith("info       "), beta)

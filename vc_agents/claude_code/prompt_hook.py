@@ -34,6 +34,7 @@ sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 
 from voice_companion import ownership  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
+from vc_agents import harness  # noqa: E402
 from vc_agents import kinds  # noqa: E402
 from vc_agents import prompts  # noqa: E402
 from vc_agents import settings  # noqa: E402
@@ -194,6 +195,9 @@ def main():
         return 0
     if not isinstance(data, dict):
         return 0
+    if harness.codex(data):
+        from vc_agents.codex import hooks as codex_hooks
+        return codex_hooks.run("prompt", data)  # Codex runs this script too: its events are told apart there
     session_id = str(data.get("session_id") or "unknown")
     from vc_agents.claude_code import sessions
     sessions.use_language(session_id)  # the lines of this process, in the session's language

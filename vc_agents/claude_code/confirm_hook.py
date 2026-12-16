@@ -51,6 +51,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 
+from vc_agents import harness  # noqa: E402
 from vc_agents import confirm  # noqa: E402
 from vc_agents import settings  # noqa: E402
 from vc_agents.claude_code import brief  # noqa: E402
@@ -178,6 +179,9 @@ def main():
         return 0
     if not isinstance(data, dict) or data.get("agent_id"):
         return 0  # a helper agent's calls and events are not the conversation the user is in
+    if harness.codex(data):
+        from vc_agents.codex import hooks as codex_hooks
+        return codex_hooks.run("confirm", data)  # Codex runs this script too: its events are told apart there
     event = data.get("hook_event_name")
     if event not in ("UserPromptSubmit", "PreToolUse", "SessionStart"):
         return 0

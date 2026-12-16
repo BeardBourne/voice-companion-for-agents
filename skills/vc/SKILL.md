@@ -1,7 +1,7 @@
 ---
 name: vc
 description: Control Voice Companion, the plugin that reads replies aloud. Use when the user wants to turn the voice on or off, play, pause or stop a reading, go to the previous or next sentence or reading, hear more or less of a turn (more or less, or by name: pings, replies, updates, everything, the last experimental), turn Brief (a reply read in brief, the agent's spoken version of each final reply, or in full) on or off, turn Confirm (the dictation check) on or off, change the voice or the speed (faster, slower, or a multiple of the normal speed such as 1.5x), give other sessions a voice of their own, read some text aloud, test the sound, check the installation, or see what Voice Companion is doing now.
-argument-hint: more | less | hear [pings|replies|updates|everything] | brief [on|off] | confirm [on|off] | stay | follow | attended [on|off] | on | off | play | pause | stop | previous | next | keys [--session name] | voice [name] | voice others [name] | speed [number | 1.5x] | faster | slower | say TEXT | test | setup [kokoro | piper | espeak | quick-action | reader] | doctor | help
+argument-hint: more | less | hear [pings|replies|updates|everything] | brief [on|off] | confirm [on|off] | stay | follow | attended [on|off] | codex [install|remove] | on | off | play | pause | stop | previous | next | keys [--session name] | voice [name] | voice others [name] | speed [number | 1.5x] | faster | slower | say TEXT | test | setup [kokoro | piper | espeak | quick-action | reader] | doctor | help
 allowed-tools: Bash(vc *)
 ---
 

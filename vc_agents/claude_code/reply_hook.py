@@ -50,6 +50,7 @@ sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 # once a session really has something to say.
 from voice_companion import ownership  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
+from vc_agents import harness  # noqa: E402
 from vc_agents import kinds  # noqa: E402
 from vc_agents import modes  # noqa: E402
 from vc_agents import pings  # noqa: E402
@@ -1003,6 +1004,9 @@ def main():
         data = {}
     if not isinstance(data, dict):
         return
+    if harness.codex(data):
+        from vc_agents.codex import hooks as codex_hooks
+        return codex_hooks.run("reply", data)  # Codex runs this script too: its events are told apart there
     event = data.get("hook_event_name")
     if event not in ("Stop", "PreToolUse"):
         return

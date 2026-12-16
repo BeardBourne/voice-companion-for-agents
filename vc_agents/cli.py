@@ -68,6 +68,8 @@ def _help_lines():
         engine.command_line("stay", "the voice moves to this session and stays, whatever you do elsewhere"),
         engine.command_line("follow", "the voice follows you again, to where you send a message or answer"),
         engine.command_line("attended [on | off]", "read a background session that Claude Code calls unattended"),
+        engine.command_line("codex [install | remove]", "put the hooks in Codex's hooks file, or take them out; "
+                                                        "alone, what Codex has"),
     )
 
 
@@ -331,6 +333,12 @@ def _heard(args, rung):
     return 0
 
 
+def codex_command(args):
+    """`vc codex [install | remove]`: Voice Companion's hooks in Codex's own hooks file (see codex/install.py)."""
+    from vc_agents.codex import install as codex_install
+    return codex_install.command_line(args)
+
+
 def _switches(config):
     """What to type to change what is heard, for the state `vc` shows: the other modes, the ladder, the switch."""
     typed = engine.as_typed
@@ -345,7 +353,7 @@ def _switches(config):
 class AgentProfile(engine.Profile):
     settings = settings.SETTINGS
     commands = dict(more=more, less=less, hear=hear, brief=brief_command, confirm=confirm.command, off=off, stay=stay,
-                    follow=follow, here=stay, free=follow, attended=attended_command)
+                    follow=follow, here=stay, free=follow, attended=attended_command, codex=codex_command)
 
     @property
     def help_lines(self):
@@ -359,6 +367,9 @@ class AgentProfile(engine.Profile):
         hear_parser.add_argument("--json", action="store_true", help="both settings as one JSON object, for a menu")
         for name in ("brief", "confirm", "attended"):
             sub.add_parser(name).add_argument("state", nargs="?", choices=("on", "off"), default=None)
+        codex_parser = sub.add_parser("codex")
+        codex_parser.add_argument("action", nargs="?", choices=("install", "remove"), default=None)
+        codex_parser.add_argument("--codex-home", default=None, help="Codex's folder, if not ~/.codex or CODEX_HOME")
 
     def changed(self, name, value):
         if name == "confirm" and not value:
@@ -405,6 +416,11 @@ class AgentProfile(engine.Profile):
         found.append((None, "main session: %s" % (
             owner or "none yet; the next session that starts or that you send a message in becomes it"), None))
         found.extend((None, line, None) for line in _session_lines())
+        try:
+            from vc_agents.codex import install as codex_install
+            found.extend(codex_install.doctor_lines())
+        except Exception:
+            pass  # what Codex has is a courtesy of the checks: it never breaks them
         config = settings.load()
         found.append((None, "hear: %s, brief: %s" % (modes.hearing(config), "on" if config.get("brief") else "off"),
                       None))

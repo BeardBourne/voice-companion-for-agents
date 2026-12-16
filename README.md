@@ -31,6 +31,8 @@ spoken    The fix is in the session file. It took 350 milliseconds, down from 1.
 
 ## Install
 
+For OpenAI's Codex, see [Codex](#codex).
+
 You need:
 
 - [Claude Code](https://code.claude.com/docs/en/setup), on the machine you listen
@@ -351,6 +353,11 @@ Shortcuts, Services, Text. Voice Companion never sets the key for you, and
 
 ## Several sessions
 
+A session's name says where it runs, so a ping tells you where to go: "Fix login bug in VS Code
+replied", "in the terminal", "in the Claude app", or any other program by its own name. It is
+found once a session, from the programs that started its hooks; where nothing tells, the name
+is as it was.
+
 One session has the voice, the main session: the session you last acted in. Your message moves it
 there at once and silently, and the media keys follow; so does an answer you give
 there to what waited for you (a permission, a question, a plan). Claude Code tells
@@ -568,7 +575,7 @@ one; the `vc` command and the speak tool still speak.
 - `~/.voice-companion` holds your settings; which sessions exist, with their
   folder and title, and which has the voice; where each session stands (its name,
   whether it works, waits or is done, its last step and the line of what waits,
-  never a reply); counters and flags; a question that waits to be read at the end
+  never a reply), and the name of the program it runs in; counters and flags; a question that waits to be read at the end
   of a turn, with the words of the reply buttons under it, until your next message
   (after the turn's end it is only there to know that end if it comes twice);
   with Brief on, a reply until its spoken version comes, and whether that version
@@ -579,7 +586,77 @@ one; the `vc` command and the speak tool still speak.
   the turn that asked, and when a session's last turn ended on a question, with
   the words of the reply buttons under it until your next message in that session
   or until the session ends, never what you wrote or the question the agent asked.
+  For Codex, the first few words of a session's first prompt, to tell two sessions in one folder
+  apart, until the session leaves the list; and with Brief on, a reply until its spoken version
+  comes or 90 seconds pass.
   Files there are readable only by you.
+
+## Codex
+
+Voice Companion works with OpenAI's Codex too, as a first version tested with Codex 0.178.0: in its terminal
+program, and through the app server that its desktop app and its VS Code extension run on. One install serves
+Claude Code and Codex, with one voice and one list of sessions.
+
+### Install for Codex
+
+You need the add-on's folder and its `vc` command. With the Claude Code plugin installed you have both: `vc` is
+`~/.voice-companion/bin/vc`. Without it, clone the repository and use its `bin/vc`:
+
+```sh
+git clone https://github.com/BeardBourne/voice-companion-for-agents
+sh voice-companion-for-agents/bin/vc codex install
+```
+
+`vc codex install` writes Voice Companion's hooks into Codex's hooks file, `~/.codex/hooks.json`
+(`$CODEX_HOME/hooks.json` if you set that), next to any hooks of your own, and says so.
+
+**Codex runs the hooks only once you trust them.** Start `codex` in a terminal, with no `--profile`, and choose
+"Trust all and continue" when it says "Hooks need review". Codex keeps that trust in the settings file the
+session ran with: a session started with `--profile NAME` keeps its own, which the desktop app and VS Code do not
+read, so trust them in a plain `codex` session. `vc codex` and `vc doctor` say whether Codex trusts them.
+
+The hooks all name one launcher that stays in place, `~/.voice-companion/codex/vc-hook`, which finds the add-on
+and runs it. So an update of the add-on, a `git pull` or Claude Code updating its plugin, asks for no new trust.
+`vc codex install` again changes nothing that is in place; `vc codex remove` takes the hooks out and leaves yours.
+
+Codex can also install the add-on as a plugin, since it reads Claude Code's plugin layout:
+
+```sh
+codex plugin marketplace add BeardBourne/voice-companion-for-agents
+codex plugin add voice-companion@voice-companion
+```
+
+A plugin's hooks need trusting the same way, **and again after every update of the plugin**, since Codex trusts a
+plugin as a whole. Where both are installed, the plugin's hooks stand down, so nothing is said twice.
+
+### What works in Codex
+
+- The final reply of each turn is read as in Claude Code: the same voice, the same levels (`vc hear`), keys and
+  engine.
+- Sessions: the voice follows the session you last wrote in, Codex or Claude Code, and the others ping. Codex gives
+  a session no name, so it is called by its folder and where it runs: "Demo app, Codex in the terminal", "Demo
+  app, Codex in VS Code", "Demo app in the Codex app". Two in one folder and one place are told apart by the first
+  words of their first prompts: "Demo app, fix the login check, Codex in the terminal".
+- A permission ("Approval needed: create the notes file.") and a question the agent puts to you ("Question:
+  Which one should I keep?"), here or after the session's name elsewhere.
+- The updates between tool calls, at `vc hear updates`, the default: the text Codex writes before a call. They are
+  read from Codex's record of the session, whose format OpenAI does not promise to keep; when it cannot be read,
+  nothing is said and nothing breaks.
+- Brief (`vc brief on`): at the end of a turn Codex is asked once, through its Stop hook, for a short spoken
+  version, which is read in place of the reply. No tool is needed for it. You see the request ("Blocked by hook")
+  and the spoken version under the reply. A turn where no spoken version comes reads the reply in full.
+- `codex exec` is a scripted run and is not read, as `claude -p` is not. `VC_ATTENDED=1` reads it.
+- Codex often never says that an interactive session ended: it lives on in Codex's background server. Such a
+  session reads as done, pings nothing, and leaves the list two hours after its last event, or a day after when it
+  ended waiting for you. A turn you stop with Esc reads as done.
+
+### Not yet in Codex
+
+- The level everything (steps), Confirm, and `vc` commands typed in a Codex prompt: type `vc` in a terminal.
+- The speak tool: Codex lists the plugin's tool server but does not start it.
+- The first-run line, which names Claude Code's `/vc`.
+- The desktop app and the VS Code extension were tried through Codex's app server on a test machine, not yet in
+  the apps themselves.
 
 ## Troubleshooting
 
@@ -646,6 +723,7 @@ those two.
 
 ```sh
 ~/.voice-companion/bin/vc helpers stop
+~/.voice-companion/bin/vc codex remove
 ~/.voice-companion/bin/vc setup quick-action --remove
 claude plugin uninstall voice-companion@voice-companion
 claude plugin marketplace remove voice-companion

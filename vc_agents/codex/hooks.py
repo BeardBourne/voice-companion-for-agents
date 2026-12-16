@@ -218,7 +218,7 @@ def on_start(data, session_id):
     source = _text(data.get("source")) or None
     codex_sessions.remember(session_id, data, refresh_place=source in ("startup", "resume", None))
     start_hook._plugin_moved(only_if_gone=True)
-    codex_sessions.prune()
+    codex_sessions.prune(keep=session_id)
     ownership.touch(session_id, cwd, codex_sessions.name(session_id), source=source)
     codex_sessions.note_start(session_id, source)
     ownership.is_owner(session_id, cwd, claim=source != "compact")
@@ -235,7 +235,7 @@ def on_prompt(data, session_id):
     config = settings.load()
     codex_sessions.remember(session_id, data, prompt=_text(data.get("prompt")))
     start_hook._plugin_moved(only_if_gone=True)
-    codex_sessions.prune()
+    codex_sessions.prune(keep=session_id)
     ownership.touch(session_id, cwd, codex_sessions.name(session_id))
     brief.moved_on(session_id)
     codex_sessions.note_prompt(session_id)

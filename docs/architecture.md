@@ -1,7 +1,7 @@
 # Architecture
 
 Voice Companion turns text into speech you want to listen to. This repository
-is the part for coding agents: the Claude Code plugin. It picks an agent's
+is the part for coding agents: the Claude Code plugin, which Codex runs too. It picks an agent's
 replies out of a session and hands them to the engine, which lives in a
 repository of its own,
 [voice-companion](https://github.com/BeardBourne/voice-companion-engine). The plugin
@@ -10,7 +10,7 @@ carries a pinned copy of that engine.
 ## Three layers
 
 ```text
-front-ends        Claude Code hooks      (other agents)      vc say, the Quick Action
+front-ends     Claude Code and Codex hooks              vc say, the Quick Action
                          |                      |                   |
                   vc_agents/ (this repository)  |        voice_companion/ (the engine)
                          |
@@ -26,6 +26,24 @@ voice, and hand the text to the core. They hold no speech logic. `brief.py`
 holds Brief's part of them: the request the Stop hook gives the agent once
 a turn, its guard, and the permission for the speak tool, the engine's `vc mcp`,
 which `.claude-plugin/plugin.json` declares as the plugin's tool server.
+
+**Codex** runs the same hook scripts: from the plugin's `hooks/hooks.json`, which it reads as Claude Code
+does, or from its own hooks file, which `vc codex install` (`vc_agents/codex/install.py`) fills with hooks that
+name one launcher in the voice's folder, so that an update of the add-on asks Codex for no new trust.
+`vc_agents/harness.py` tells which agent ran a hook, from its input and environment: Codex's record of the
+session (`rollout-*.jsonl`), its `turn_id`, or `VC_AGENT` from that launcher. Each script of
+`vc_agents/claude_code/` hands a Codex event to `vc_agents/codex/hooks.py`, which says what Claude Code's hooks
+say through the same functions (`reply_hook.read_final`, `ping_final`, `prompt_hook.say_line`, the session rule
+of `sessions.py`), so the voice, the levels, the keys and the engine behave the same. `codex/sessions.py` names
+a Codex session by its folder and place, keeps its record (`agent` "Codex") and takes it out of the lists by
+age, since Codex may never say that a session ended; `codex/rollout.py` reads the updates from Codex's record of
+the session, whose format is no stable interface, with care; `codex/brief.py` asks for the spoken version
+through the Stop hook's `decision: block`, which needs no tool.
+
+**Where a session runs** is `vc_agents/places.py`'s, for both agents: found once a session from the programs
+that started its hooks (on macOS the nearest application, on Linux the first program past the shells), with
+the environment as a help, kept in the session's record (`place`) and said after its name: "Fix login bug in
+VS Code". Only program names are read.
 
 **What the plugin adds** sits between the hooks and the core, in `vc_agents/`:
 
@@ -196,7 +214,7 @@ An agent harness needs two things to be read aloud:
 2. Optionally, **a moment before a tool runs**, to read what the agent wrote
    in between.
 
-An adapter is a folder beside `vc_agents/claude_code/` with one small script
+Codex's adapter is `vc_agents/codex/`. An adapter is a folder beside `vc_agents/claude_code/` with one small script
 per event. Each script reads the event, calls `ownership.is_owner` and then
 `client.enqueue`. `modes.py`, `cues.py` and `steps.py` are plain functions that
 another adapter can use as they are.
@@ -208,7 +226,7 @@ One focused repository per front-end, so each has a page for its own users:
 | Repository | For | State |
 |---|---|---|
 | [`voice-companion-engine`](https://github.com/BeardBourne/voice-companion-engine) | text read from any app, and the engine | works |
-| `voice-companion-for-agents` (this one) | people who code with agents | Claude Code works; carries a pinned copy of the engine |
+| `voice-companion-for-agents` (this one) | people who code with agents | Claude Code works, Codex in a first version; carries a pinned copy of the engine |
 | `voice-companion-desktop-app` | the desktop reader app | works on macOS; Linux and Windows planned |
 | a browser extension | reading chat and web pages | planned |
 

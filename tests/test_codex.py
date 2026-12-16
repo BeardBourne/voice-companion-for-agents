@@ -341,6 +341,13 @@ class ElsewhereTest(CodexHookCase):
                               timeout=30)
         self.assertEqual(sorted(json.loads(done.stdout)), ["old", "one"])
         self.assertEqual((self.record("old"), self.record("one")), ({}, {}))
+        # A session that comes back after a long quiet keeps its name: its own event never takes it out.
+        self.event("start", "SessionStart", session="back", source="resume", turn=None)
+        script = script.replace("sessions.AGE + 60)", "sessions.AGE + 60, keep='back')")
+        done = subprocess.run([sys.executable, "-c", script], env=env_for(self.dir), capture_output=True, text=True,
+                              timeout=30)
+        self.assertEqual(json.loads(done.stdout), [])
+        self.assertEqual(self.record("back")["name"], "Demo app, Codex in the terminal")
 
 
 class BriefTest(CodexHookCase):

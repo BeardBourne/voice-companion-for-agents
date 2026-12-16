@@ -254,18 +254,22 @@ def forget(session_id):
             _save(data)
 
 
-def prune(now=None):
+def prune(now=None, keep=None):
     """Take the Codex sessions that sent nothing for too long out of the lists (see the module's docstring).
 
     Their record goes, and their line in the list of sessions `vc doctor` shows. Only Codex sessions are looked
-    at: Claude Code says when its sessions end. Return the keys that went. Never fails.
+    at: Claude Code says when its sessions end. `keep` is the session whose event runs now, which is back however
+    long it was quiet. Return the keys that went. Never fails.
     """
     now = time.time() if now is None else now
+    kept = vc_state.session_key(keep) if keep else None
     gone = []
     try:
         with _Locked():
             data = _load()
             for key, entry in list(data.items()):
+                if key == kept:
+                    continue
                 record = standing.read(key)
                 at = record.get("at") if isinstance(record.get("at"), (int, float)) else entry.get("seen")
                 waiting = record.get("state") == "waiting"

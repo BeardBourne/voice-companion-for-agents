@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Codex, and where a session runs
+
+- OpenAI's Codex is read aloud too, as a first version tested with Codex 0.178.0: the final reply of each turn,
+  a permission or a question as it opens, the updates between tool calls, and Brief, for which Codex is asked
+  through its Stop hook. The voice follows the Codex or Claude Code session you last wrote in, and the others ping.
+- `vc codex install` writes the hooks into Codex's hooks file through a launcher that stays in place, so an update
+  of the add-on asks Codex for no new trust; `vc codex remove` takes them out, and `vc codex` and `vc doctor` say
+  whether Codex trusts them. Codex can also install the add-on as a plugin, whose hooks need trusting again after
+  every update; where both are installed, the plugin's hooks stand down.
+- A session's name says where it runs: "Fix login bug in VS Code", "in the terminal", "in the Claude app", or a
+  program's own name. A Codex session is called by its folder and the place: "Demo app, Codex in the terminal".
+- `codex exec` is a scripted run and is not read, as `claude -p` is not.
+
 ## 0.2.5
 
 2026-12-17. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update

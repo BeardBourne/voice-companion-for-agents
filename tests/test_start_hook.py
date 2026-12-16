@@ -689,6 +689,21 @@ class CommandTest(unittest.TestCase):
                                      "prompt": line}, tmp))
                 self.assertNotIn("decision", result or {}, line)
 
+    def test_adding_a_voice_is_left_to_the_model_and_the_other_voice_commands_are_not(self):
+        # It downloads a voice, and its engine first where it is missing, which takes longer than a hook may; the skill
+        # says the size first and asks before a voice whose terms are not open.
+        with helpers.temporary_home() as tmp:
+            for line in ("/vc voice add piper:en_GB-cori-medium", "/vc voice Add piper:en_GB-cori-medium --dry-run",
+                         "/VC Voice add bf_emma.", "/vc --session x voice add kokoro:bf_emma"):
+                result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one",
+                                     "prompt": line}, tmp))
+                self.assertNotIn("decision", result or {}, line)
+        from vc_agents.claude_code import commands
+        for line in ("/vc voice", "/vc voice remove piper:en_GB-cori-medium", "/vc voice catalogue piper en",
+                     "/vc voice others auto"):
+            self.assertFalse(commands.slow(commands.words(line)), line)
+        self.assertTrue(commands.slow(commands.words("/vc voice add")))  # the skill says which voice to name
+
     def test_setup_typed_in_capitals_is_left_to_the_model_and_moves_nothing(self):
         with helpers.temporary_home() as tmp:
             result = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "one", "prompt": "/VC Setup."},

@@ -31,8 +31,10 @@ MARKS = ".,!?"
 AS_TYPED = ("say", "test", "voice", "config")
 # Of those, the commands whose words are text to read aloud, which keep the closing marks as well.
 READ_ALOUD = ("say", "test")
-# Commands that take longer than a hook may: the start hook leaves them to the skill and the model.
+# Commands that take longer than a hook may: the start hook leaves them to the skill and the model. `setup` downloads an
+# engine; of `voice`, only `voice add` is slow, which downloads a voice, and its engine first where it is missing.
 SLOW = ("setup",)
+SLOW_VOICE = ("add",)
 
 
 def _split(line):
@@ -76,10 +78,14 @@ def _normal(typed):
 
 
 def slow(typed):
-    """True for the words of a typed line whose command is one of SLOW: the start hook leaves it to the skill, so it
-    starts a turn in which the agent runs it."""
+    """True for the words of a typed line whose command is one of SLOW, or `voice add`: the start hook leaves it to the
+    skill, so it starts a turn in which the agent runs it."""
     index = _command_index(typed or [])
-    return index is not None and typed[index] in SLOW
+    if index is None:
+        return False
+    if typed[index] == "voice":
+        return len(typed) > index + 1 and typed[index + 1].casefold() in SLOW_VOICE
+    return typed[index] in SLOW
 
 
 def _commands():

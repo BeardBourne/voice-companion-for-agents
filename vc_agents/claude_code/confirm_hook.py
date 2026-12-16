@@ -15,10 +15,10 @@ Registered on three events:
     is marked as waiting while a request waits for its answer, with the message's
     `prompt_id`, its turn. A command or a skill the user types meanwhile is left
     alone, and drops the request that waited, so that its tools run, and the agent
-    is told so; `/vc setup` does the same, since the start hook leaves it to a turn
-    of its own, and any other typed `/vc` line starts no turn and changes nothing. A
-    prompt that is not the user's message to judge but starts a turn (a command, a
-    task notice, a wake-up, `/vc setup`) forgets the question the last turn ended
+    is told so; `/vc setup` and `/vc voice add` do the same, since the start hook leaves
+    them to a turn of their own, and any other typed `/vc` line starts no turn and changes
+    nothing. A prompt that is not the user's message to judge but starts a turn (a command,
+    a task notice, a wake-up, `/vc setup`) forgets the question the last turn ended
     on. While Confirm is off, a session that was told about Confirm is told once
     that it is off.
   * PreToolUse - while a request of the session waits, refuses every tool call of the
@@ -90,8 +90,8 @@ def on_prompt(data, session_id, config):
                 and (typed is not None or not sessions.COMMAND.match(words))):
             # A command or a skill typed while a restatement waits: the user moved on, as a new message would,
             # and the command's tools must run. The agent is told, since its last note said every tool is
-            # refused. Of the `/vc` lines only a slow one starts a turn, `/vc setup`, whose skill runs `vc setup`;
-            # the start hook answers the others.
+            # refused. Of the `/vc` lines only a slow one starts a turn, `/vc setup` or `/vc voice add`, whose skill
+            # runs it; the start hook answers the others.
             if confirm.release(session_id):
                 _note(confirm.DROPPED)
         _turn_started(session_id)

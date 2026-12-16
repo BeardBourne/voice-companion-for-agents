@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.5
+
+2026-12-17. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### How much you hear and how a reply is read, named apart
+
+Engine 1c78141, protocol 10 as before.
+
+- `/vc hear` and `/vc` name the two settings apart, in the words of the reader app's menu: how much you hear
+  (pings only, replies, replies and updates, everything) and how a reply is read (in full, or in brief, which
+  is the agent's short spoken version of it). The commands are the ones you know: `hear`, `more`, `less` and
+  `brief`.
+- The level `everything` is marked experimental wherever it is named.
+- `vc hear --json` gives both settings to a program. The reader apps use it for their Agent Replies menu.
+
 ## 0.2.4
 
 2026-12-16. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update

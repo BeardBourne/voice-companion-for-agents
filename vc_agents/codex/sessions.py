@@ -49,6 +49,7 @@ WAITING_AGE = standing.STALE
 FIRST_WORDS = 4
 FIRST_CHARS = 40
 EXEC = "codex_exec"
+TUI = "codex-tui"
 _OFF = {"0", "false", "no", "off", ""}
 _ON = {"1", "true", "yes", "on"}
 
@@ -140,6 +141,10 @@ def remember(session_id, data, prompt=None, refresh_place=False):
             place = found
         elif place is None:
             place = ""
+        if not place and rollout.originator(data.get("transcript_path")) == TUI:
+            # Codex's terminal program runs its hooks from a server of its own in the background, which no terminal
+            # started: its record says it is the terminal's.
+            place = places.THE_TERMINAL
         if found is not None or not record:
             standing.update(session_id, place=place, agent=AGENT)
     with _Locked():

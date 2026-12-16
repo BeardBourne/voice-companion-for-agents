@@ -141,7 +141,12 @@ def read_updates(data, session_id, config, updates=True):
     path, turn = data.get("transcript_path"), _text(data.get("turn_id"))
     if not (path and turn and os.path.exists(path)):
         return False
-    reply_hook.wait_until_stable(path, quiet=0.15, max_wait=1.0)
+    # No wait for the record to settle: Codex has written the text before a call when the call's hook runs.
+    from vc_agents.claude_code import sessions
+    if updates and sessions.waiting(session_id):
+        # A permission for this call was asked meanwhile, and its line said: the text that led up to it is passed
+        # over, as before a question, so that the wait is the last thing heard.
+        updates = False
     found = rollout.commentary(path, turn)
     now = time.time()
     audible, opens = [], False
@@ -176,10 +181,30 @@ def read_updates(data, session_id, config, updates=True):
     segments = (cues.label("update", voice_language) if opens else []) + cues.body(body, language, voice_language,
                                                                                   config)
     reading_id = reply_hook._digest(",".join(digest for digest, _text in audible))
+    if _turn_ended(session_id, turn):
+        return False  # the turn's answer came first: an update read after it would be stale
     if reply_hook._enqueue_text(session_id, text, reading_id, kinds.UPDATE, config, voice_language,
                                 segments=cues.sent(segments)):
         reply_hook._spoke(session_id, cues.speaking_seconds(text, vc_state.speech_rate(config), voice_language))
     return True
+
+
+def _end_turn(session_id, turn):
+    """Note in the hook state that the turn ended: an update of it that is still on its way is not read after it."""
+    from vc_agents.claude_code import reply_hook
+    import fcntl
+    with reply_hook._state_lock() as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = reply_hook.load_state()
+        reply_hook._entry(state, session_id, time.time())["ended"] = turn
+        reply_hook.save_state(state)
+
+
+def _turn_ended(session_id, turn):
+    from vc_agents.claude_code import reply_hook
+    found = reply_hook.load_state().get("sessions")
+    entry = found.get(vc_state.session_key(session_id)) if isinstance(found, dict) else None
+    return isinstance(entry, dict) and bool(turn) and entry.get("ended") == turn
 
 
 # --- the events ----------------------------------------------------------------------------------------------------
@@ -309,6 +334,11 @@ def on_stop(data, session_id):
         outcome = brief.at_stop(data, config, owner)
     except OSError:
         outcome = None  # Brief's records cannot be kept: the reply is read as written
+    if outcome != "asked":
+        try:
+            _end_turn(session_id, turn)
+        except OSError:
+            pass
     original = outcome[-1] if isinstance(outcome, tuple) else message
     asked = pings.ending_question(original)
     codex_sessions.note_stop(session_id, prompts.question_line(" ".join(asked.split())) if asked else None)
@@ -342,10 +372,18 @@ def on_interrupt(data, session_id):
 
 
 def on_end(data, session_id):
-    """SessionEnd, when Codex sends it: the session gives the voice up, and its records go."""
-    from vc_agents.claude_code import session_hook
+    """SessionEnd, when Codex sends it: the session gives the voice up, and its records go.
+
+    Unlike Claude Code's (session_hook.end_session), what the voice still reads is left to end: `codex exec` sends
+    SessionEnd right after its last reply, which would be cut short. The controller leaves by itself when idle.
+    """
+    from vc_agents.claude_code import reply_hook
+    from vc_agents.claude_code import sessions
     from vc_agents.codex import brief
-    session_hook.end_session(data, session_id, data.get("cwd"))
+    ownership.release(session_id, data.get("reason"), data.get("cwd"))
+    ownership.forget(session_id)
+    sessions.forget(session_id)
+    reply_hook.forget_question(session_id)
     codex_sessions.forget(session_id)
     brief.forget(session_id)
 

@@ -297,6 +297,18 @@ class ReadTest(CodexHookCase):
                    env=env_for(self.dir, VC_ATTENDED="1"))
         self.assertIn("Scripted reply.", self.owner.readings(1)[0]["text"])
 
+    def test_a_session_that_ends_leaves_the_list_and_its_last_reading_is_not_cut(self):
+        self.event("reply", "Stop", stop_hook_active=False, last_assistant_message="All done here.")
+        self.owner.readings(1)
+        self.event("session", "SessionEnd", turn=None, reason="other")
+        self.assertEqual(self.record(), {})
+        self.assertEqual([c for c in self.owner.every() if c.get("cmd") == "shutdown"], [])
+
+    def test_the_terminal_program_of_codex_is_the_terminal_when_nothing_else_tells(self):
+        self.event("start", "SessionStart", session="four", source="startup", turn=None,
+                   env=env_for(self.dir, VC_PLACE=""))
+        self.assertEqual(self.record("four")["name"], "Demo app, Codex in the terminal")
+
     def test_an_interrupted_turn_reads_as_done_and_stopped(self):
         self.event("session", "Interrupt")
         record = self.record()

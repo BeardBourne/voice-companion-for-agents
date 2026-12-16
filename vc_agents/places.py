@@ -100,8 +100,13 @@ def _application(path):
     return ""
 
 
+# Interpreters, in any case: macOS runs a Python of its own as an application, Python.app.
+INTERPRETERS = frozenset(("python", "python3", "pythonw", "node", "ruby", "perl", "java", "bun", "deno", "osascript"))
+
+
 def _passed_over(program):
-    return program in PASS_THROUGH or bool(_INTERPRETER.match(program))
+    return (program in PASS_THROUGH or program.lower() in INTERPRETERS
+            or bool(_INTERPRETER.match(program.lower())))
 
 
 def _ends(program):

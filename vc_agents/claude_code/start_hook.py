@@ -271,7 +271,7 @@ def _warm_engines(config):
         pass  # warming is a courtesy; speech starts the engine anyway
 
 
-def _plugin_moved():
+def _plugin_moved(only_if_gone=False):
     """After a plugin update, long-lived helpers still run the old code.
 
     The shared `vc` command is kept at its stable path, and this plugin's
@@ -279,10 +279,17 @@ def _plugin_moved():
     installed. When the folder moved, the helpers that run the engine copy of
     the old folder are asked to finish and leave. The reader's, if it is
     installed, run other code and are left alone.
+
+    A session start always records this folder. A prompt (`only_if_gone`) records it only where no
+    folder is recorded or the recorded one is gone: a plugin installed or updated in an open session
+    starts no session, and until then `vc` and the reader app took the plugin for absent. Two sessions
+    of two versions that both still exist do not take the record from each other at every prompt.
     """
     try:
         vc_state.ensure_cli_shim()
         before = vc_state.recorded_plugin_root()
+        if only_if_gone and before and os.path.isfile(os.path.join(before, "bin", "vc")):
+            return
         if not vc_state.record_plugin_root(ROOT):
             return
     except OSError:
@@ -319,6 +326,8 @@ def main():
         _brief_moved_on(session_id)
 
     source = None
+    if event == "UserPromptSubmit":
+        _plugin_moved(only_if_gone=True)
     if event == "SessionStart":
         _plugin_moved()
         source = data.get("source") if isinstance(data.get("source"), str) else None

@@ -57,16 +57,28 @@ def patience(spoken):
     return max(MIN_WAIT_SECONDS, len(spoken) * SECONDS_PER_CHARACTER)
 
 
+# How many times longer a text takes at an AVSpeechUtterance rate than at 0.53, the rate of 204 words a minute,
+# slowest first. Measured without sound on macOS 27 (scripts/dev/av_rate_table.py): the Siri voices en-GB-C and
+# es-ES Luisa, Mónica (Enhanced) and Marisol (Premium) agreed within 5 %. The rate is far from linear: the
+# straight line this replaced gave 120 words a minute only a third more time where it needs 1.7 times.
+SLOWER_AT = ((0.0, 2.09), (0.05, 1.95), (0.1, 1.8), (0.15, 1.7), (0.2, 1.6), (0.25, 1.5), (0.3, 1.43),
+             (0.35, 1.36), (0.4, 1.28), (0.45, 1.21), (0.5, 1.17), (0.53, 1.0))
+
+
 def av_rate(words_per_minute):
     """Map a `say` words-per-minute rate to AVSpeechUtterance's 0..1 scale.
 
-    Calibrated on macOS: rate 0.5 is roughly the 204 wpm used by Voice Companion.
-    The curve is steeper above 0.5.
+    Rate 0.53 is the 204 wpm used by Voice Companion. Below it the rate takes as much longer as the speed
+    asks, along SLOWER_AT, down to 0.0, about half of 204; above it the curve is steeper.
     """
     wpm = max(80, min(400, int(words_per_minute)))
-    if wpm <= 204:
-        return max(0.0, 0.53 - (204 - wpm) * 0.0020)
-    return min(1.0, 0.53 + (wpm - 204) * 0.0025)
+    if wpm > 204:
+        return min(1.0, 0.53 + (wpm - 204) * 0.0025)
+    slower = 204.0 / wpm
+    for (rate, longer), (next_rate, next_longer) in zip(SLOWER_AT, SLOWER_AT[1:]):
+        if next_longer <= slower <= longer:
+            return round(rate + (longer - slower) / (longer - next_longer) * (next_rate - rate), 3)
+    return 0.0  # slower than any rate can say
 
 
 def segments(text):

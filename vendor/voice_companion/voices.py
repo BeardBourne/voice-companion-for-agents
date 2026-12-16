@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 AUTO = "auto"
 FALLBACK_VOICE = "Samantha (English (US))"  # ships with macOS
@@ -99,7 +100,29 @@ def _is_novelty(identifier, name):
 
 # --- what is installed ---------------------------------------------------------
 
-@functools.lru_cache(maxsize=1)
+# A voice can be downloaded while a controller runs for hours, so the lists below are asked again once
+# they are this old; within it a reading asks macOS nothing (asking takes about 50 ms, `say -v ?` more).
+VOICE_LIST_SECONDS = 15
+
+
+def _fresh_for(seconds):
+    """functools.lru_cache for a few answers that go stale: an answer is asked again once `seconds` old."""
+    def wrap(function):
+        answers = {}
+
+        @functools.wraps(function)
+        def cached(*args):
+            now = time.monotonic()
+            held = answers.get(args)
+            if held is None or now - held[0] >= seconds:
+                held = answers[args] = (now, function(*args))
+            return held[1]
+
+        cached.cache_clear = answers.clear
+        return cached
+    return wrap
+
+@_fresh_for(VOICE_LIST_SECONDS)
 def installed():
     """Voices AVFoundation can speak, or an empty tuple without PyObjC."""
     try:
@@ -120,7 +143,7 @@ def installed():
     return tuple(found)
 
 
-@functools.lru_cache(maxsize=None)
+@_fresh_for(VOICE_LIST_SECONDS)
 def _system_default(language):
     """The identifier macOS itself would pick for a language, if any."""
     try:
@@ -131,7 +154,7 @@ def _system_default(language):
     return str(voice.identifier()) if voice is not None else None
 
 
-@functools.lru_cache(maxsize=1)
+@_fresh_for(VOICE_LIST_SECONDS)
 def say_voices():
     """Voices `say` lists: {lower-cased name: (name, language tag)}."""
     try:

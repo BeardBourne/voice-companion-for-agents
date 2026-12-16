@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.3
+
+2026-12-16. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### Hear and Sessions after a move, and a menu of voices
+
+Engine 168f37a, protocol 10 as before.
+
+- The plugin records its folder on the first prompt as well, when the folder it had recorded is gone.
+  It was recorded only when a session started, so after an update or a move, until the next session,
+  `vc hear` was not a command and the reader app showed no Hear or Sessions menu.
+- `vc voice --json` lists the voices of each language for a menu: the one in use, the setting that
+  chose it, the installed voices, and the Kokoro and Piper voices that are installed or could be.
+- A voice downloaded while the voice runs is used from the next reading, with no restart.
+- Slow speeds are as slow as they ask. Apple's voices had read 0.75× at about 0.9×.
+- `vc faster` and `vc slower` step through 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75 and 2.
+
 ## 0.2.2
 
 2026-12-15. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update

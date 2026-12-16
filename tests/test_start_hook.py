@@ -357,6 +357,35 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual(missing.returncode, 1)
             self.assertIn("not installed", missing.stderr)
 
+    def test_a_prompt_records_the_plugin_when_the_recorded_folder_is_gone(self):
+        # Installed or updated in an open session: no session starts, and the record named a folder
+        # that is gone (or nothing), so `vc` and the reader app took the plugin for absent.
+        with helpers.temporary_home() as tmp:
+            record = os.path.join(tmp, "home", "plugin-root")
+            for before in (None, os.path.join(tmp, "removed-version")):
+                if before:
+                    with open(record, "w", encoding="utf-8") as handle:
+                        handle.write(before)
+                elif os.path.exists(record):
+                    os.unlink(record)
+                run({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": "hello"}, tmp)
+                with open(record, encoding="utf-8") as handle:
+                    self.assertEqual(handle.read(), ROOT)
+
+    def test_a_prompt_leaves_another_plugin_folder_that_is_still_there(self):
+        # Two sessions of two versions: the one that started last keeps the record.
+        with helpers.temporary_home() as tmp:
+            other = os.path.join(tmp, "other-version")
+            os.makedirs(os.path.join(other, "bin"))
+            open(os.path.join(other, "bin", "vc"), "w").close()
+            os.makedirs(os.path.join(tmp, "home"), exist_ok=True)
+            record = os.path.join(tmp, "home", "plugin-root")
+            with open(record, "w", encoding="utf-8") as handle:
+                handle.write(other)
+            run({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": "hello"}, tmp)
+            with open(record, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), other)
+
 
 class FirstRunTest(unittest.TestCase):
     """The first-run line: how to stop a reading and how to change what is read, said once and shown."""

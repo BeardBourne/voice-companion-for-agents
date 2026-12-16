@@ -76,7 +76,7 @@ COMMAND_HELP = (
     ("voice [NAME]", "the voice: with a name, use it; without one, the voice each language gets"),
     ("voice others [NAME]", "the voice of other sessions' pings and lines; auto is the same voice"),
     ("speed [NUMBER]", "how fast it speaks: NUMBER words a minute, or a multiple of the normal speed such as 1.5x"),
-    ("faster | slower", "step the speed: 0.75x, 1x, 1.25x, 1.5x, 1.75x, 2x the normal speed"),
+    ("faster | slower", "step the speed: 0.5x to 0.9x by tenths, 1x, 1.1x, 1.25x, 1.5x, 1.75x, 2x the normal speed"),
     ("say [TEXT]", "read any text aloud; --clipboard, --selection, --now, or pipe it in"),
     ("test", "speak one test sentence"),
     ("setup", "one-time: add Siri voices and the media keys"),
@@ -365,6 +365,71 @@ def print_voice_ladder():
     return 0
 
 
+def voice_choices():
+    """What a voice menu shows, as one object: what `vc voice --json` prints.
+
+    `languages` has one entry per language of VOICE_LANGUAGES: `voice`, the voice it gets now; `chosen_by`,
+    the setting that chose it (`voice.es`, or `voice` for the voice of all), or null when it is the
+    default; and `voices`, what could read it: the installed system voices best first, as the default picks
+    them (a smaller copy of the same voice left out), then the voices of the engines that are installed or
+    could be on this machine. A voice's `label` is a menu's line as it stands ("Mónica, Enhanced, es-ES": no
+    parentheses), and its `id` is what `vc config voice.LANG ID` takes. `engines` says of each engine whether
+    it is installed, or can be on this machine and how much it downloads, or why not.
+    """
+    from voice_companion import engines
+    from voice_companion.engines import install
+    config = vc_state.load_config()
+    overrides = config.get("voices") or {}
+    general = config.get("voice") or voices.AUTO
+    found = []
+    for name, engine in sorted(engines.ENGINES.items()):
+        if name == "fake":
+            continue
+        why = None
+        try:
+            getattr(install, name + "_supported")()
+        except install.SetupError as refusal:
+            why = str(refusal)
+        plan = getattr(install, name + "_plan")()
+        found.append({"name": name, "title": engine["title"], "about": engine["about"],
+                      "installed": engines.installed(name), "supported": why is None, "why": why,
+                      "download_bytes": sum(size for _what, _source, size in plan)})
+    offered = [engine["name"] for engine in found if engine["installed"] or engine["supported"]]
+    languages = []
+    for language in VOICE_LANGUAGES:
+        base = language.split("-")[0]
+        used = voices.resolve_voice(general, language, overrides)
+        key = language if language in overrides else base
+        own = overrides.get(key)
+        chosen_by = None
+        if own and voices._named(own.strip(), base):
+            chosen_by = "voice." + key
+        elif voices._named(general.strip(), base):
+            chosen_by = "voice"
+        rows = []
+        for voice in voices.ladder(language):
+            quality = "siri" if voice.siri else voices.QUALITY_WORDS.get(voice.quality, "basic").lower()
+            name = voice.name.split(" (")[0]  # "Marisol (Premium)": the quality is said once, below
+            title = ("Siri %s" % name) if voice.siri else (
+                name if quality == "basic" else "%s, %s" % (name, voices.QUALITY_WORDS[voice.quality]))
+            label = "%s, %s" % (title, voice.language)
+            is_used = used in (voice.identifier, voices._target(voice))
+            twin = next((row for row in rows if row["label"] == label), None)
+            if twin is not None:  # a smaller copy of a voice listed already (compact beside super-compact)
+                twin["used"] = twin["used"] or is_used
+                continue
+            rows.append({"id": voice.identifier, "label": label, "quality": quality,
+                         "language": voice.language, "engine": None, "installed": True, "used": is_used})
+        for name in offered:
+            for row in engines.voices(name, language):
+                rows.append({"id": row["id"], "label": "%s %s, %s" % (engines.ENGINES[name]["title"], row["name"],
+                                                                     row["language"]), "quality": "engine",
+                             "language": row["language"], "engine": name, "installed": engines.installed(name),
+                             "used": used == row["id"]})
+        languages.append({"language": language, "voice": used, "chosen_by": chosen_by, "voices": rows})
+    return {"languages": languages, "engines": found}
+
+
 def _voice_filter(needle, tags):
     """What `vc voice FILTER` keeps, as a test of a voice's language tag and the words of its name.
 
@@ -491,6 +556,9 @@ def voice_command(args):
     lists the voices it matches, so that the list is one command away from the choice.
     `vc voice others` is the voice of other sessions (see others_voice_command).
     """
+    if getattr(args, "json", False):
+        print(json.dumps(voice_choices(), ensure_ascii=False))
+        return 0
     name = " ".join(args.name).strip()
     if not name:
         return print_voices()
@@ -1509,6 +1577,7 @@ def build_parser(profile=None):
 
     voice_parser = sub.add_parser("voice")
     voice_parser.add_argument("name", nargs="*", help="the voice to use; the voices are listed when left out")
+    voice_parser.add_argument("--json", action="store_true", help="what a voice menu shows, as one JSON object")
 
     speed_parser = sub.add_parser("speed")
     speed_parser.add_argument("number", nargs="?", help="words a minute, or a multiple of that such as 1.5x")

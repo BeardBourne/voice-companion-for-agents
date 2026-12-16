@@ -64,11 +64,11 @@ next reply is read aloud; the first time, the voice also says how to stop a
 reading and how to change what is read.
 
 **On Linux, set up a voice once.** In Claude Code, type `/vc setup piper`; or,
-before any session, run the plugin's own copy in a terminal (0.2.2 is the
+before any session, run the plugin's own copy in a terminal (0.2.3 is the
 version that `claude plugin list` shows; use the one it shows you):
 
 ```sh
-~/.claude/plugins/cache/voice-companion/voice-companion/0.2.2/bin/vc setup piper
+~/.claude/plugins/cache/voice-companion/voice-companion/0.2.3/bin/vc setup piper
 ```
 
 Piper reads English and Spanish. It downloads about 435 MB, takes about 0.7 GB
@@ -291,7 +291,7 @@ words it does not take, gets one line that points to `/vc help`.
 | `/vc voice [NAME]` | Use a voice; without a name, the voice each language gets |
 | `/vc voice others [NAME]` | A voice of their own for other sessions' pings and lines; `auto` gives them the same voice |
 | `/vc speed [NUMBER]` | How fast it speaks: `/vc speed 1.5x` is a multiple of the normal speed, `/vc speed 204` the normal speed in words a minute |
-| `/vc faster`, `/vc slower` | Step the speed through 0.75, 1, 1.25, 1.5, 1.75 and 2 times the normal speed |
+| `/vc faster`, `/vc slower` | Step the speed through 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75 and 2 times the normal speed |
 | `/vc say TEXT` | Read any text aloud |
 | `/vc test` | Speak one test sentence |
 | `/vc setup [piper \| kokoro \| espeak \| quick-action]` | Add Siri voices and the media keys on a Mac (about 17 MB), a voice (Piper, about 435 MB; Kokoro, about 508 MB; eSpeak NG on Linux, from your package manager), or the Services entry on a Mac |

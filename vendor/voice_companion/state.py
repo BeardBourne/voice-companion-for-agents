@@ -38,7 +38,7 @@ MAX_LOG_BYTES = 256 * 1024
 MIN_RATE, MAX_RATE = 90, 400
 # The speed is the normal speed `rate`, in words a minute, times a multiple, `speed`. `vc faster` and `vc slower`
 # step through SPEED_STEPS; `vc speed 1.3x` may set another multiple, from MIN_SPEED to MAX_SPEED.
-SPEED_STEPS = (0.75, 1, 1.25, 1.5, 1.75, 2)
+SPEED_STEPS = (0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2)
 MIN_SPEED, MAX_SPEED = 0.5, 4
 DEFAULT_CONFIG = {
     "voice": "auto",

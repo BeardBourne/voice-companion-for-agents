@@ -10,6 +10,9 @@ import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the `vc` launcher; the hooks
+# are started by their file names.
+REACHES = ["bin"]
 HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "start_hook.py")
 ENGINE = os.path.join(ROOT, "vendor")
 sys.path[:0] = [ROOT, ENGINE, os.path.dirname(os.path.abspath(__file__))]

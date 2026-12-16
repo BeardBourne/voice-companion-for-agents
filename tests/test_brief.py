@@ -17,6 +17,9 @@ import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the hooks and the `vc`
+# command, started by their file names, and the manifest it reads.
+REACHES = [".claude-plugin/plugin.json"]
 ENGINE = os.path.join(ROOT, "vendor")
 sys.path[:0] = [ROOT, ENGINE, os.path.dirname(os.path.abspath(__file__))]
 import recorder  # noqa: E402

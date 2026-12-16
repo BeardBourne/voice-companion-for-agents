@@ -10,6 +10,9 @@ import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the `vc` launcher, and the
+# record of the engine's copy it reads.
+REACHES = ["bin", "vendor/ENGINE.json"]
 ENGINE = os.path.join(ROOT, "vendor")
 CLI = os.path.join(ROOT, "vc_agents", "cli.py")
 SESSION_HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "session_hook.py")

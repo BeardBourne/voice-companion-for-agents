@@ -16,6 +16,9 @@ import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the hook launcher, and the
+# hooks file it reads.
+REACHES = ["bin", "hooks"]
 ENGINE = os.path.join(ROOT, "vendor")
 HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "confirm_hook.py")
 START_HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "start_hook.py")

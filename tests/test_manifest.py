@@ -10,6 +10,9 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the whole checkout: it
+# checks what the manifests and the launchers name.
+REACHES = ["."]
 ENGINE = os.path.join(ROOT, "vendor")
 sys.path[:0] = [ROOT, ENGINE]
 import vc_agents  # noqa: E402

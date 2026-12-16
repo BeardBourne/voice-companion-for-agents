@@ -13,6 +13,9 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the engine's copy, which it
+# checks file by file, and the script that makes it.
+REACHES = ["vendor", "bin", "scripts/release_engine.py"]
 SCRIPT = os.path.join(ROOT, "scripts", "release_engine.py")
 GIT_ENV = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
            "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com",

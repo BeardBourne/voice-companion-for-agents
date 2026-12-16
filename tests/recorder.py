@@ -19,6 +19,9 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: nothing but the code it
+# hands to a new Python, whose imports count.
+REACHES = []
 ENGINE = os.path.join(ROOT, "vendor")
 
 # argv: the session, and the file the commands are written to

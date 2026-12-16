@@ -13,6 +13,9 @@ import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the hook launcher, and the
+# engine's words it reads.
+REACHES = ["bin", "vendor/voice_companion/themes"]
 ENGINE = os.path.join(ROOT, "vendor")
 sys.path[:0] = [ROOT, ENGINE, os.path.dirname(os.path.abspath(__file__))]
 import recorder  # noqa: E402

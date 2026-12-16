@@ -787,12 +787,25 @@ describes.
 ## Development
 
 ```sh
-/usr/bin/python3 scripts/dev/run_tests.py        # the test suite, in parallel
+/usr/bin/python3 scripts/dev/run_tests.py --changed   # during work: the tests a change can affect
+/usr/bin/python3 scripts/dev/run_tests.py        # before a release: every test, in parallel
 /usr/bin/python3 scripts/preview.py --latest     # how your last reply renders, as text
 /usr/bin/python3 scripts/dev/dry_run.py          # what the hooks read for one turn at each rung, with no sound
 scripts/dev/install_local.sh                     # try the current commit as an installed plugin
 claude plugin validate .
 ```
+
+The runner is the engine's own `scripts/dev/run_tests.py`, the same file but for one
+block that says where this repository's tests find what they import (the engine is
+the copy in `vendor/`). It starts every test module in a process of its own, the
+longest first by the times in `scripts/dev/test_durations.json`. `--changed` takes
+the files changed since `origin/main` (or the base you name), committed or not,
+picks the modules whose tests can reach one of them, and says what it picked and
+why; a change it cannot map, such as a doc, a data file or the runner itself, runs
+everything. A test module that starts a program or reads a file of the checkout
+names what it reaches in `REACHES`. `--durations` and `--slowest N` say where the
+time goes; `--save-durations` keeps the times after a module was split or grew.
+Its header says the rest.
 
 ```text
 vc_agents/          what this plugin adds to the engine: the ladder and Brief, the

@@ -6,6 +6,9 @@ import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the dry run, started by its
+# file name.
+REACHES = ["scripts/dev/dry_run.py"]
 DRY_RUN = os.path.join(ROOT, "scripts", "dev", "dry_run.py")
 
 

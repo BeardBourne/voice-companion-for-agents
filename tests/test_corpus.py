@@ -16,6 +16,9 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the corpus scripts and the
+# corpus they read.
+REACHES = ["scripts", "tests/corpus"]
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor"), os.path.join(ROOT, "scripts")]
 from voice_companion import defects  # noqa: E402
 import update_corpus  # noqa: E402

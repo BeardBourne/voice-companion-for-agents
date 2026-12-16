@@ -12,6 +12,9 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the whole checkout, which
+# the script it runs installs.
+REACHES = ["."]
 SCRIPT = os.path.join(ROOT, "scripts", "dev", "install_local.sh")
 
 

@@ -6,6 +6,9 @@ import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the manifest and the README
+# it compares.
+REACHES = [".claude-plugin/plugin.json", "README.md"]
 
 
 class ReadmeVersion(unittest.TestCase):

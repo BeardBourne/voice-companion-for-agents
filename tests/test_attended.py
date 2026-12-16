@@ -7,6 +7,9 @@ import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: nothing: it names the
+# checkout only to import the engine's copy.
+REACHES = []
 sys.path.insert(0, ROOT)
 from vc_agents.claude_code import context  # noqa: E402
 

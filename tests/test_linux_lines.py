@@ -14,6 +14,9 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the launchers, the script
+# that runs without Python, and the manifest.
+REACHES = [".claude-plugin/plugin.json", "bin", "vc_agents/claude_code/no_python.sh"]
 ENGINE = os.path.join(ROOT, "vendor")
 NO_PYTHON = os.path.join(ROOT, "vc_agents", "claude_code", "no_python.sh")
 CLI = os.path.join(ROOT, "vc_agents", "cli.py")

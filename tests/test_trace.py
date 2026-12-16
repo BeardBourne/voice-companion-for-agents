@@ -9,6 +9,9 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: nothing but the scripts it
+# starts by their file names.
+REACHES = []
 TRACE = os.path.join(ROOT, "scripts", "dev", "trace_hook.py")
 REPORT = os.path.join(ROOT, "scripts", "dev", "trace_report.py")
 

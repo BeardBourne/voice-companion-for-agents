@@ -16,6 +16,8 @@ import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the hooks' folder.
+REACHES = ["vc_agents/claude_code"]
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor"), os.path.dirname(os.path.abspath(__file__))]
 import recorder  # noqa: E402
 import test_hook as base  # noqa: E402

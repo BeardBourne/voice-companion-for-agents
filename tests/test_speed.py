@@ -14,6 +14,9 @@ import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the folders whose files it
+# reads.
+REACHES = ["vc_agents", "scripts", "hooks", "bin"]
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_hook as base  # noqa: E402
 import test_reliability as helpers  # noqa: E402

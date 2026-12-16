@@ -11,6 +11,9 @@ import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: nothing: it names the
+# checkout only to import the engine's copy.
+REACHES = []
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 from voice_companion import words  # noqa: E402
 from vc_agents import steps  # noqa: E402

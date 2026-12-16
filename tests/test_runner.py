@@ -219,5 +219,24 @@ class RealMapTest(unittest.TestCase):
                     self.assertTrue(os.path.exists(os.path.join(ROOT, entry)), "%s declares %s" % (path, entry))
 
 
+class EnvironmentTest(unittest.TestCase):
+    """What every test process gets from the runner (process_environment)."""
+
+    def test_a_run_that_names_no_home_gets_an_empty_one_of_its_own(self):
+        with tempfile.TemporaryDirectory() as shared:
+            env = runner.process_environment({"PATH": "/usr/bin", "VC_HOME": ""}, shared)
+            self.assertEqual(env["VC_HOME"], os.path.join(shared, "home"))
+            self.assertEqual(os.listdir(env["VC_HOME"]), [])
+            self.assertEqual(env["VC_SYSTEM_VOICES"], os.path.join(shared, "system-voices.json"))
+            self.assertEqual(env["PATH"], "/usr/bin")
+
+    def test_a_home_and_a_voices_file_the_caller_names_are_kept(self):
+        with tempfile.TemporaryDirectory() as shared:
+            env = runner.process_environment({"VC_HOME": "/somewhere/else", "VC_SYSTEM_VOICES": "/a/file.json"}, shared)
+            self.assertEqual(env["VC_HOME"], "/somewhere/else")
+            self.assertEqual(env["VC_SYSTEM_VOICES"], "/a/file.json")
+            self.assertFalse(os.path.exists(os.path.join(shared, "home")))
+
+
 if __name__ == "__main__":
     unittest.main()

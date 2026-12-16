@@ -401,6 +401,25 @@ def picked(base):
     return longest_first(names)
 
 
+def process_environment(base, shared):
+    """The environment of every test process: the caller's, what this repository's tests need, and two things in
+    `shared`, the folder of the run.
+
+    The lists of the Mac's voices are kept for the whole run in one file there (voices.kept_path): every test has a
+    home of its own, and the first process of each would ask macOS again, most of a second every time. And a run that
+    names no home (VC_HOME) gets an empty one there: a test makes a home for itself, and one that forgets must not
+    write into the user's.
+    """
+    env = dict(base, PYTHONNOUSERSITE="1")
+    for name, value in ENVIRONMENT.items():
+        env.setdefault(name, value)
+    env.setdefault("VC_SYSTEM_VOICES", os.path.join(shared, "system-voices.json"))
+    if not env.get("VC_HOME"):
+        env["VC_HOME"] = os.path.join(shared, "home")
+        os.makedirs(env["VC_HOME"], exist_ok=True)
+    return env
+
+
 def main():
     if len(sys.argv) > 2 and sys.argv[1] == "--child":
         child(sys.argv[2], sys.argv[3:])
@@ -426,13 +445,8 @@ def main():
             sys.exit(0)
     else:
         names = longest_first(args.only) if args.only else modules()
-    env = dict(os.environ, PYTHONNOUSERSITE="1")
-    for name, value in ENVIRONMENT.items():
-        env.setdefault(name, value)
-    # The lists of the Mac's voices are kept for the whole run in one file (voices.kept_path): every test has a home
-    # of its own, and the first process of each would ask macOS again, most of a second every time.
     shared = tempfile.mkdtemp(prefix="vc-test-voices-")
-    env.setdefault("VC_SYSTEM_VOICES", os.path.join(shared, "system-voices.json"))
+    env = process_environment(os.environ, shared)
     started = time.time()
     try:
         if args.serial:

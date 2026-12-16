@@ -559,7 +559,7 @@ def _check_exists(value):
         # There is no `say` whose list a name could be checked against: the
         # voices here are engine voices, written `<engine>:<voice>`.
         return False, ("No installed voice is named %s. On this machine voices are engine voices, "
-                       "such as piper:en_US-lessac-medium or espeak:en-us." % value)
+                       "such as piper:en_GB-alba-medium or espeak:en-us." % value)
     names = say_voice_names()
     if not names:
         return True, ""  # cannot list voices here; do not block the setting

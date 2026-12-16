@@ -341,6 +341,7 @@ _PACTL_NAME = re.compile(r'application\.name\s*=\s*"([^"]*)"')
 _PACTL_BINARY = re.compile(r'application\.process\.binary\s*=\s*"([^"]*)"')
 _PACTL_STATE = re.compile(r"^\s*State:\s*RUNNING\b", re.M)
 _PACTL_CORKED = re.compile(r"^\s*Corked:\s*(yes|no)\b", re.M)
+_PACTL_SOURCE = re.compile(r"^\s*Source:\s*(\d+)\s*$", re.M)
 
 
 def _recording(block):
@@ -356,11 +357,12 @@ def _recording(block):
 
 
 def _parse_source_outputs(text):
-    """[(process id, name)] of the source outputs that are recording.
+    """[(process id, name, source)] of the source outputs that are recording.
 
     `pactl list source-outputs` prints one block for each stream a program has
-    open on a microphone. Playback streams are sink inputs and never appear
-    here.
+    open for recording, on a microphone or on any other source. `source` is the
+    index of the source it records from (`Source: N`), or None when the block
+    does not say. Playback streams are sink inputs and never appear here.
     """
     rows = []
     block = []
@@ -370,20 +372,45 @@ def _parse_source_outputs(text):
             if block and _recording(joined):
                 pid = _PACTL_PID.search(joined)
                 name = _PACTL_NAME.search(joined) or _PACTL_BINARY.search(joined)
+                source = _PACTL_SOURCE.search(joined)
                 rows.append((int(pid.group(1)) if pid else 0,
-                             name.group(1) if name else "a program"))
+                             name.group(1) if name else "a program",
+                             int(source.group(1)) if source else None))
             block = []
         else:
             block.append(line)
     return rows
 
 
+def _parse_monitors(text):
+    """The indices of the sources that are the monitor of a sink, from `pactl list short sources`.
+
+    One line for each source: its index, a tab, its name. A sink's monitor is
+    named after the sink with ".monitor" at the end, by PulseAudio and by
+    PipeWire's pulse server alike.
+    """
+    found = set()
+    for line in text.splitlines():
+        fields = line.split("\t")
+        if len(fields) >= 2 and fields[0].strip().isdigit() and fields[1].strip().endswith(".monitor"):
+            found.add(int(fields[0]))
+    return found
+
+
 class PulseReader:
     """A microphone in use, asked of PulseAudio or PipeWire through pactl.
 
+    A program that records from an input source (a microphone, or a virtual
+    source) has a microphone in use. One that records the monitor of a sink,
+    which is what the speakers play (a screen recorder that takes the system's
+    sound), has not: it would otherwise silence the voice the moment it starts.
+    So when something records, the sources are asked for as well, in the same
+    look, to tell a monitor from an input.
+
     The controller looks a few times a second, and only while something is
     playing, waiting or held, so one short `pactl` call per look is what this
-    costs. A look that fails says "cannot tell", never an exception.
+    costs, and a second one while a program records. A look that fails, the
+    second call included, says "cannot tell", never an exception.
     """
 
     def __init__(self, tool=None):
@@ -393,17 +420,30 @@ class PulseReader:
     def available():
         return shutil.which("pactl") is not None
 
-    def _rows(self):
-        if not self.tool:
-            return None
+    def _ask(self, *words):
+        """What `pactl WORDS...` prints, or None when it cannot be had."""
         try:
-            done = subprocess.run([self.tool, "list", "source-outputs"], stdin=subprocess.DEVNULL,
+            done = subprocess.run([self.tool, *words], stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=2)
         except (OSError, subprocess.SubprocessError):
             return None
-        if done.returncode != 0:
+        return done.stdout if done.returncode == 0 else None
+
+    def _rows(self):
+        """[(process id, name)] of the programs that record from an input, or None when that cannot be told."""
+        if not self.tool:
             return None
-        return _parse_source_outputs(done.stdout)
+        text = self._ask("list", "source-outputs")
+        if text is None:
+            return None
+        rows = _parse_source_outputs(text)
+        if not rows:
+            return []
+        sources = self._ask("list", "short", "sources")
+        if sources is None:
+            return None
+        monitors = _parse_monitors(sources)
+        return [(pid, name) for pid, name, source in rows if source not in monitors]
 
     def programs(self):
         rows = self._rows()

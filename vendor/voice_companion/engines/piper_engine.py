@@ -21,7 +21,9 @@ _VOICE = re.compile(r"^[A-Za-z0-9_.-]+$")
 # its own: short ones 8 to 18 dB louder than they were read, with the noise
 # that brings, and nothing left for the sound output to use as headroom. One
 # gain for the voice keeps one level through a reading and leaves headroom.
-# Measured on the voices this copy offers, in dB, with scripts/dev/piper_level.py:
+# Measured on the voices this copy offers and on those it offered before and
+# still reads where they were kept (PIPER_RETIRED), in dB, with
+# scripts/dev/piper_level.py:
 # the level of the frames that carry speech, over a dozen sentences, without the
 # normalization, is Lessac -19.8 dBFS, Alba -25.1, Cori -22.8,
 # Davefx -16.8 and Claude -19.9. Each is brought near Lessac's; Cori lands between Lessac and

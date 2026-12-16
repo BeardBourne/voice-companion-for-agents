@@ -60,7 +60,7 @@ KOKORO_MIN_GLIBC = (2, 28)  # the oldest glibc the prebuilt Linux wheels support
 PIPER_FILES = os.path.join(PACKAGE_DIR, "piper-files.json")
 PIPER_REQUIREMENTS = os.path.join(PACKAGE_DIR, "piper-requirements.txt")
 PIPER_REQUIREMENTS_LINUX = os.path.join(PACKAGE_DIR, "piper-requirements-linux.txt")
-PIPER_DISK_BYTES = 700 * 1000 * 1000
+PIPER_DISK_BYTES = 580 * 1000 * 1000
 PIPER_PACKAGES_BYTES = 90 * 1000 * 1000
 KOKORO_MIN_MACOS = 14  # the oldest macOS the prebuilt onnxruntime supports
 KOKORO_DISK_BYTES = 1500 * 1000 * 1000
@@ -145,6 +145,16 @@ def _kept(error, name, downloads, had):
         text += ("\nWhat was downloaded stays in %s, so that the next try does not fetch it again. "
                  "It is deleted when setup works, or by `vc setup %s --remove`." % (downloads, name))
     return text
+
+
+def _say_terms(name, say):
+    """Say, before anything is downloaded, that the engine is not part of Voice Companion, and what its setup
+    downloads, from where and under which licence (engines.terms), with the address of the full list."""
+    say("%s is not part of Voice Companion: you download it and use it under its own licences."
+        % engines.ENGINES[name]["title"])
+    for part in engines.terms(name):
+        say("  " + part["line"])
+    say("All the licences: %s" % engines.LICENSES_URL)
 
 
 def _sound_ready(portaudio=True):
@@ -337,6 +347,7 @@ def install_kokoro(say=print, dry_run=False):
         say("  %-32s %7s  from %s" % (what, megabytes(size), source))
     say("It goes into %s and takes about 1 GB of disk." % home)
     say("Nothing outside %s changes." % state.VC_HOME)
+    _say_terms(name, say)
     if dry_run:
         return 0
     if _free_bytes(engines.ENGINES_DIR) < KOKORO_DISK_BYTES:
@@ -530,6 +541,23 @@ def add_piper_voices(say=print, dry_run=False):
     return 0
 
 
+def _keep_voices(kept, home):
+    """Move the voice files the engine had and the new one lacks, such as a voice this copy offers no
+    more, into the new engine: setting Piper up again takes no voice away."""
+    old = os.path.join(kept, "voices")
+    try:
+        names = os.listdir(old)
+    except OSError:
+        return
+    for name in names:
+        target = os.path.join(home, "voices", name)
+        if not os.path.exists(target):
+            try:
+                os.replace(os.path.join(old, name), target)
+            except OSError:
+                pass
+
+
 def install_piper(say=print, dry_run=False):
     """Install the Piper engine. Raises SetupError with a message for the user."""
     name = "piper"
@@ -543,12 +571,13 @@ def install_piper(say=print, dry_run=False):
     say("Piper is an open neural voice that runs on this machine. Setting it up downloads about %s:" % megabytes(total))
     for what, source, size in plan:
         say("  %-32s %7s  from %s" % (what, megabytes(size), source))
-    say("It goes into %s and takes about 0.7 GB of disk." % home)
+    say("It goes into %s and takes about 0.6 GB of disk." % home)
     say("Nothing outside %s changes." % state.VC_HOME)
+    _say_terms(name, say)
     if dry_run:
         return 0
     if _free_bytes(engines.ENGINES_DIR) < PIPER_DISK_BYTES:
-        raise SetupError("There is not enough free disk space; about 0.7 GB is needed during setup.")
+        raise SetupError("There is not enough free disk space; about 0.6 GB is needed during setup.")
     engines.stop_all("shutdown")
     began = time.time()
     kept = home + ".before"
@@ -612,6 +641,7 @@ def install_piper(say=print, dry_run=False):
         "python": RUNTIME["version"],
         "installed": int(time.time()),
     })
+    _keep_voices(kept, home)
     _remove_tree(kept)
     shutil.rmtree(downloads, ignore_errors=True)
     say("Piper is installed (%s, %d seconds)." % (result, time.time() - began))
@@ -676,38 +706,215 @@ def install_espeak(say=print, dry_run=False):
     return 0
 
 
-def _remove_tree(path):
-    """Delete a folder, also when it is a link to a folder on another disk."""
+def _engine_folder(folder, name=None):
+    """True when `folder` is recognisably an engine's own: it holds the record that an engine (`name`, when given) is
+    installed there, or the Python runtime the installer unpacks into it. Only such a folder is deleted through a link."""
+    if not os.path.isdir(folder):
+        return False
+    engine = state.read_json(os.path.join(folder, "installed.json")).get("engine")
+    if engine and (name is None or engine == name):
+        return True
+    return os.path.lexists(os.path.join(folder, "python", "bin", "python3"))
+
+
+def _remove_tree(path, follow=None):
+    """Delete a folder, or a file. A link is taken away itself; the folder it leads to goes too only when it is an
+    engine's own, as an engine moved to another disk is: with `follow` None as _engine_folder judges it now, else as
+    `follow` says, judged before the record that is the sign was deleted. Whatever else a link leads to stays. True
+    when the path is gone; a link to a folder that was to go and could not stays, so that what is left can be found."""
     if os.path.islink(path):
         target = os.path.realpath(path)
-        shutil.rmtree(target, ignore_errors=True)
+        if _engine_folder(target) if follow is None else follow:
+            shutil.rmtree(target, ignore_errors=True)
+            if os.path.lexists(target):
+                return False
         _unlink(path)
-    else:
+    elif os.path.isdir(path):
         shutil.rmtree(path, ignore_errors=True)
+    else:
+        _unlink(path)
     return not os.path.lexists(path)
 
 
-def remove(name, say=print):
-    """Remove an engine and stop using its voices."""
-    home = engines.home(name)
-    if not os.path.isdir(home):
-        say("The %s engine is not installed." % engines.ENGINES[name]["title"])
+def disk_bytes(path, follow=False):
+    """The disk space the files under `path` take, 0 when it is not there; a file with two names (a hard link) counts
+    once. A link counts as the folder it leads to only with `follow`; else as nothing, since the link alone would go."""
+    if os.path.islink(path) and not follow:
         return 0
-    engines.stop_all("shutdown")
-    _remove_tree(home + ".before")
-    if not _remove_tree(home):
-        say("Could not remove %s. Delete that folder by hand, then run this again." % home)
-        return 1
-    shutil.rmtree(os.path.join(engines.ENGINES_DIR, "downloads"), ignore_errors=True)
+    target = os.path.realpath(path)
+    if not os.path.isdir(target):
+        try:
+            return _taken(os.lstat(target)) if os.path.lexists(path) else 0
+        except OSError:
+            return 0
+    total, seen = 0, set()
+    for folder, _folders, files in os.walk(target):
+        for name in files:
+            try:
+                info = os.lstat(os.path.join(folder, name))
+            except OSError:
+                continue
+            if info.st_nlink > 1:
+                if (info.st_dev, info.st_ino) in seen:
+                    continue
+                seen.add((info.st_dev, info.st_ino))
+            total += _taken(info)
+    return total
+
+
+def _taken(info):
+    blocks = getattr(info, "st_blocks", None)
+    return blocks * 512 if blocks is not None else info.st_size
+
+
+def space(count):
+    """An amount of disk as a person says it: "1.1 GB", "431 MB", "less than 1 MB"."""
+    if count >= 1e9:
+        return "%.1f GB" % (count / 1e9)
+    if count >= 1e6:
+        return megabytes(count)
+    return "less than 1 MB"
+
+
+def _what_goes(name):
+    """What removing an engine deletes, judged before anything goes: [(path, follow, bytes)] for each path that is there.
+
+    The paths are its folder (its Python runtime, its packages, its model and voices, the record that it is installed)
+    and, where a setup left them, the engine a reinstall had set aside (NAME.before), what a failed setup downloaded
+    (the shared `downloads`) and its log. `follow` is true only for the engine's folder when it is a link to a folder
+    that is recognisably this engine's own (_engine_folder), as when the engine was moved to another disk: that folder
+    goes too. Any other link is taken away alone and what it leads to stays, counted as no disk freed. Nothing here
+    knows whether a setup of another engine is using `downloads` right now: no setup leaves a record that it runs.
+    """
+    home = engines.home(name)
+    found = []
+    for path in (home, home + ".before", os.path.join(engines.ENGINES_DIR, "downloads"), engines.log_path(name)):
+        if os.path.lexists(path):
+            follow = path == home and os.path.islink(path) and _engine_folder(os.path.realpath(path), name)
+            found.append((path, follow, disk_bytes(path, follow)))
+    return found
+
+
+def removal_bytes(name):
+    """The disk that removing an engine frees (see _what_goes): what a menu's question says."""
+    return sum(size for _path, _follow, size in _what_goes(name))
+
+
+def _end_its_reading(name):
+    """End the reading that sounds in a voice of this engine now, as a front end ends a reading of its own.
+
+    The engine's server says whether it is speaking. Only one controller has the voice at a time, so the one
+    that plays is the one it speaks for; that reading is sent `end` (controller.end), which stops its sound at once
+    and leaves it as a skip does, and what waits there goes on. Nothing is read in a stand-in voice, and nothing is
+    noted as a failure, as it would be if the server went first. Return how many readings were ended.
+    """
+    try:
+        speaking = engines.request(name, {"cmd": "status"}, timeout=1.0).get("speaking")
+    except (OSError, ValueError):
+        return 0
+    if not speaking:
+        return 0
+    from voice_companion import client
+    ended = 0
+    for key in client.live_sessions():
+        try:
+            answer = client.command(key, "status")
+            current = answer.get("current") or {}
+            if answer.get("playing") and current.get("id"):
+                ended += bool(client.command(key, "end", readings=[current["id"]]).get("ok"))
+        except (OSError, ValueError, AttributeError):
+            continue
+    return ended
+
+
+def _forget_voices(name):
+    """Set back to auto the settings that name a voice of this engine: `voice`, `voices.LANG` and `others_voice`.
+    Return their names, as `vc config` shows them."""
     config = state.load_config()
-    changes = {}
-    if engines.split(config.get("voice"))[0] == name:
-        changes["voice"] = "auto"
+    changes, named = {}, []
+    for key in ("voice", "others_voice"):
+        if engines.split(config.get(key))[0] == name:
+            changes[key] = "auto"
+            named.append(key)
     chosen = dict(config.get("voices") or {})
     kept = {language: voice for language, voice in chosen.items() if engines.split(voice)[0] != name}
     if kept != chosen:
         changes["voices"] = kept
+        named[1:1] = ["voice." + language for language in sorted(set(chosen) - set(kept))]
     if changes:
         state.save_config(changes)
-    say("Removed %s. %s" % (home, "The voices you had before are used again." if changes else ""))
+    return named
+
+
+def remove(name, say=print, dry_run=False):
+    """Remove an engine: what it is made of, its server, and the settings that name its voices (`vc setup NAME --remove`).
+
+    What goes is judged first (_what_goes): a link is followed only to the engine's own folder. Then, in this order,
+    so that nothing starts it again while it goes and no reading fails on the way:
+    1. the record that it is installed goes, so a sentence read from now on gets the voice that `auto` gives;
+    2. the reading that sounds in one of its voices ends, as a reading of a front end ends (_end_its_reading);
+    3. its server is stopped, that one only (engines.stop);
+    4. its folders go, and with them the disk they took; a link that is not followed is taken away alone, and the
+       path of what it leads to is said, for the user to delete if they wish;
+    5. `voice`, `voices.LANG` and `others_voice` that name one of its voices are set back to auto.
+    It says what it did and how much disk it freed. 0 when it is gone, or was never there; 1, with a sentence that
+    says what to do, when something of it could not be deleted.
+    """
+    title = engines.ENGINES[name]["title"]
+    home = engines.home(name)
+    found = _what_goes(name)
+    freed = sum(size for _path, _follow, size in found)
+    links = [(path, os.path.realpath(path)) for path, follow, _size in found if os.path.islink(path) and not follow]
+    deleted = ["%s and the folder it led to, %s" % (path, os.path.realpath(path)) if follow else path
+               for path, follow, _size in found if follow or not os.path.islink(path)]
+    if dry_run:
+        if found:
+            say("Would stop the %s server, delete %s (%s) and set back to auto the settings that name its voices."
+                % (title, _listed(deleted), space(freed)) if deleted else
+                "Would stop the %s server and set back to auto the settings that name its voices." % title)
+            for link, target in links:
+                say("Would take away the link %s, and keep what it leads to, %s." % (link, target))
+        else:
+            say("%s is not installed." % title)
+        return 0
+    installed = os.path.lexists(home)
+    if installed:
+        if not os.path.islink(home) or any(follow for path, follow, _size in found if path == home):
+            _unlink(engines.manifest_path(name))  # never in a folder that is not the engine's own
+        if _end_its_reading(name):
+            say("The reading in a %s voice ended." % title)
+        stopped = engines.stop(name)
+        if stopped:
+            say("Stopped the %s server." % title)
+        elif stopped is False:
+            say("The %s server did not stop; the disk it takes is freed when it ends." % title)
+    left = []
+    for path, follow, _size in found:
+        if not _remove_tree(path, follow=follow):
+            left.append(os.path.realpath(path) if follow and os.path.islink(path) else path)
+    named = _forget_voices(name)
+    if left:
+        say("%s could not be removed completely: %s is still there. Delete it by hand, then run `vc setup %s "
+            "--remove` again." % (title, left[0], name))
+        return 1
+    if installed:
+        say("Removed %s and freed %s: deleted %s." % (title, space(freed), _listed(deleted)) if deleted else
+            "Removed %s." % title)
+    else:
+        say("%s is not installed." % title)
+        if deleted:
+            say("Deleted what a setup of it had left, %s: %s." % (space(freed), _listed(deleted)))
+    for link, target in links:
+        if link == home:
+            say("Took away the link %s. The folder it led to, %s, is not recognisably %s's own, so it stays: delete "
+                "it yourself if you no longer need it." % (link, target, title))
+        else:
+            say("Took away the link %s; what it led to, %s, stays." % (link, target))
+    if named:
+        say("These settings named its voices and are auto again: %s." % ", ".join(named))
     return 0
+
+
+def _listed(words):
+    """The words as "A", "A and B" or "A, B and C"."""
+    return " and ".join(filter(None, [", ".join(words[:-1]), words[-1]])) if words else ""

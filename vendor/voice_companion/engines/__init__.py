@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -33,6 +34,8 @@ CLIENT = os.path.join(PACKAGE_DIR, "client.py")
 START_TIMEOUT = 25.0
 # A server of another version reads out what it has before it leaves.
 HANDOVER_TIMEOUT = 30.0
+# How long a server asked to shut down, for its engine to be removed, is given to leave (see stop).
+STOP_PATIENCE = 5.0
 _ID = re.compile(r"^([a-z][a-z0-9]*):([A-Za-z0-9_.-]+)$")
 
 # --- Kokoro ------------------------------------------------------------------
@@ -67,21 +70,24 @@ KOKORO_WPM = 175.0
 # the ones the installer pins, so a voice costs one download and no surprise.
 # Alba is a Scottish speaker, Cori an English one (Cori Samuel, a LibriVox
 # reader): two British voices that differ a little, for the voice of all and
-# the voice of other sessions. Davefx and Claude are the Spanish voices: Claude
-# (es-MX, Apache-2.0, high quality) reads a Spanish text by default, and Davefx
-# (es-ES, CC0) is the second.
+# the voice of other sessions; Alba reads an English text by default. Davefx
+# (es-ES, CC0), a man's voice, reads a Spanish text.
 PIPER_LANGUAGES = {
-    "en_US-lessac-medium": "en-US",
     "en_GB-alba-medium": "en-GB",
     "en_GB-cori-medium": "en-GB",
     "es_ES-davefx-medium": "es-ES",
-    "es_MX-claude-high": "es-MX",
 }
-PIPER_NAMES = {"en_US-lessac-medium": "Lessac", "en_GB-alba-medium": "Alba", "en_GB-cori-medium": "Cori",
-               "es_ES-davefx-medium": "Davefx", "es_MX-claude-high": "Claude"}
-PIPER_VOICES = ("en_US-lessac-medium", "en_GB-alba-medium", "en_GB-cori-medium", "es_ES-davefx-medium",
-                "es_MX-claude-high")
-PIPER_DEFAULTS = {"en": "en_US-lessac-medium", "es": "es_MX-claude-high"}
+PIPER_NAMES = {"en_GB-alba-medium": "Alba", "en_GB-cori-medium": "Cori", "es_ES-davefx-medium": "Davefx"}
+PIPER_VOICES = ("en_GB-alba-medium", "en_GB-cori-medium", "es_ES-davefx-medium")
+PIPER_DEFAULTS = {"en": "en_GB-alba-medium", "es": "es_ES-davefx-medium"}
+PIPER_MALE = ("es_ES-davefx-medium",)  # the others are women's voices
+# The voices this copy offered once and offers no more, with their name and
+# language. Such a voice is not listed, not downloaded and no language's default;
+# where its files are still on the machine and it was chosen by name, it reads on.
+# Lessac's recordings are licensed for research only. Claude's model card names
+# no dataset and no speaker, so the rights in its recordings cannot be traced to
+# their source.
+PIPER_RETIRED = {"en_US-lessac-medium": ("Lessac", "en-US"), "es_MX-claude-high": ("Claude", "es-MX")}
 # Words per minute at length_scale 1.0; the `rate` setting is in words per minute.
 PIPER_WPM = 200.0
 
@@ -123,6 +129,74 @@ AUTO_ENGINES = ("piper", "kokoro", "espeak")
 if os.environ.get("VC_FAKE_ENGINE"):
     # A stand-in for tests: it "speaks" silence and needs nothing installed.
     ENGINES["fake"] = {"title": "Fake", "about": "a silent engine for tests"}
+
+
+# --- what a setup downloads, from where, under which licence --------------------
+# Voice Companion ships neither Kokoro nor Piper: `vc setup NAME` downloads it at
+# the user's request, and the user uses it under its own licences. Each part is
+# (what, where it comes from, its licence, its page), read at the sources: the
+# model cards on Hugging Face, the packages' metadata on PyPI, the projects on
+# GitHub. A licence that the source does not state is None, and the line sends
+# the reader to its page instead. docs/engines.md lists them all (LICENSES_URL).
+LICENSES_URL = ("https://github.com/BeardBourne/voice-companion-engine/blob/main/docs/engines.md"
+                "#licenses-of-what-is-installed")
+_PYTHON_RUNTIME = ("A Python runtime (python-build-standalone)", "GitHub", None,
+                   "https://github.com/astral-sh/python-build-standalone")
+_PACKAGES = ("The other packages these need", "PyPI", None, "https://pypi.org")
+ENGINE_TERMS = {
+    "kokoro": (
+        ("The Kokoro-82M model and its voices", "Hugging Face", "Apache-2.0",
+         "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX"),
+        ("misaki, which turns words into sounds", "PyPI", "Apache-2.0", "https://pypi.org/project/misaki/"),
+        ("phonemizer-fork, for the words misaki does not know", "PyPI", "GPL-3.0-or-later",
+         "https://pypi.org/project/phonemizer-fork/"),
+        ("espeakng-loader, which brings eSpeak NG", "PyPI", None, "https://pypi.org/project/espeakng-loader/"),
+        ("ONNX Runtime, spaCy and its English data, and sounddevice", "PyPI and GitHub", "MIT", None),
+        ("NumPy", "PyPI", "BSD-3-Clause, with parts under other open licences", "https://pypi.org/project/numpy/"),
+        _PACKAGES,
+        _PYTHON_RUNTIME,
+    ),
+    "piper": (
+        ("Piper, the program piper-tts, with eSpeak NG inside", "PyPI", "GPL-3.0-or-later",
+         "https://pypi.org/project/piper-tts/"),
+        ("ONNX Runtime and sounddevice", "PyPI", "MIT", None),
+        ("NumPy", "PyPI", "BSD-3-Clause, with parts under other open licences", "https://pypi.org/project/numpy/"),
+        _PACKAGES,
+        _PYTHON_RUNTIME,
+    ),
+}
+# Each Piper voice has a licence of its own, in the MODEL_CARD beside it.
+_PIPER_PAGE = "https://huggingface.co/rhasspy/piper-voices/tree/main/"
+PIPER_VOICE_TERMS = {
+    "en_GB-alba-medium": ("CC BY 4.0", _PIPER_PAGE + "en/en_GB/alba/medium"),
+    "en_GB-cori-medium": ("CC BY 4.0", _PIPER_PAGE + "en/en_GB/cori/medium"),
+    "es_ES-davefx-medium": ("CC0", _PIPER_PAGE + "es/es_ES/davefx/medium"),
+}
+
+
+def terms(name):
+    """What setting up an engine downloads, from where and under which licence, as parts:
+    {"what", "from", "license" (None: see the page), "page", "line"}; `line` is the sentence that says it."""
+    parts = list(ENGINE_TERMS.get(name, ()))
+    if name == "piper":
+        parts[1:1] = [("The voice " + PIPER_NAMES[voice_id], "Hugging Face") + PIPER_VOICE_TERMS[voice_id]
+                      for voice_id in PIPER_VOICES]
+    found = []
+    for what, source, license, page in parts:
+        line = "%s, from %s: %s." % (what, source, license or "see " + page)
+        found.append({"what": what, "from": source, "license": license, "page": page, "line": line})
+    return found
+
+
+def voice_terms(voice):
+    """(licence, page) of an engine voice: what it is used under and where it comes from; (None, None) for any
+    other voice. A voice whose licence is not known has None and its page."""
+    name, voice_id = split(voice)
+    if name == "kokoro":
+        return ENGINE_TERMS["kokoro"][0][2], ENGINE_TERMS["kokoro"][0][3]
+    if name == "piper":
+        return PIPER_VOICE_TERMS.get(voice_id, (None, _PIPER_PAGE))
+    return None, None
 
 
 def _base(language):
@@ -213,8 +287,8 @@ def voices(name, language=None):
         rows = [_kokoro_voice(voice_id) for voice_id in KOKORO_VOICES]
         rows = [row for row in rows if row["spoken"]]
     elif name == "piper":
-        rows = [{"id": "piper:" + voice_id, "name": PIPER_NAMES[voice_id],
-                 "language": PIPER_LANGUAGES[voice_id], "gender": "female", "spoken": True}
+        rows = [{"id": "piper:" + voice_id, "name": PIPER_NAMES[voice_id], "language": PIPER_LANGUAGES[voice_id],
+                 "gender": "male" if voice_id in PIPER_MALE else "female", "spoken": True}
                 for voice_id in PIPER_VOICES]
     elif name == "espeak":
         rows = [{"id": "espeak:" + voice_id, "name": label, "language": language,
@@ -237,6 +311,10 @@ def find(voice):
         return None
     if name == "kokoro" and voice_id in KOKORO_VOICES:
         return _kokoro_voice(voice_id)
+    if name == "piper" and voice_id in PIPER_RETIRED and downloaded(voice):
+        voice_name, language = PIPER_RETIRED[voice_id]
+        return {"id": "piper:" + voice_id, "name": voice_name, "language": language, "gender": "female",
+                "spoken": True}
     for row in voices(name):
         if row["id"] == "%s:%s" % (name, voice_id):
             return row
@@ -518,6 +596,45 @@ def start_server(name):
 def live():
     """Names of engines whose server answers right now."""
     return [name for name in ENGINES if running(name)]
+
+
+def stop(name, wait=STOP_PATIENCE):
+    """Stop the server of this one engine, whichever copy of the code runs it; the servers of the others go on.
+
+    It is found through its own socket and asked to shut down, which stops its sound at once. One that still
+    answers after `wait` seconds is ended by the process id it gives in its own status. None when no server of
+    the engine was running, True when it has gone, False when it is still there.
+    """
+    if ping(name) is None:
+        return None
+    try:
+        pid = request(name, {"cmd": "status"}, timeout=1.0).get("pid")
+    except (OSError, ValueError):
+        pid = None
+    try:
+        request(name, {"cmd": "shutdown"}, timeout=1.0)
+    except (OSError, ValueError):
+        pass
+    if _gone(name, wait):
+        return True
+    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 and pid != os.getpid():
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        return _gone(name, wait)
+    return False
+
+
+def _gone(name, wait):
+    """True once no server of the engine answers, waiting up to `wait` seconds."""
+    deadline = time.time() + wait
+    while True:
+        if ping(name, timeout=0.3) is None:
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.05)
 
 
 def stop_all(how="retire", only_root=None, wait=0.0):

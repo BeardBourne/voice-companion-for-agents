@@ -1,15 +1,40 @@
 # Changelog
 
-## Unreleased
+## 0.2.4
 
-### The main session and the other sessions
+2026-12-16. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### The main session, the licences before a download, and a voice removed again
+
+Engine 1c78141, protocol 10 as before.
 
 - The session the voice is with is the main session; every other one is one of the other sessions. `/vc doctor`
-  marks the main session and names it on a line of its own, where it said "voice owner". The README and the
-  `vc` skill use the two words, and `/vc voice others auto` gives the other sessions the main session's voice.
-- The README and the skill say that Piper offers Alba, Cori and Davefx, about 309 MB of downloads and 0.6 GB on
-  disk, that a setup says what it downloads, from where and under which licence before it starts, and that
-  `/vc setup piper --remove` or `kokoro --remove` removes the voice again and says how much disk that freed.
+  marks the main session and names it on a line of its own, where it said "voice owner". `/vc voice` and
+  `/vc voice others` say "the main session's voice" where they said "the same voice", and `/vc voice others
+  auto` gives the other sessions the main session's voice.
+- `/vc setup piper` and `/vc setup kokoro` say, before they download anything, that the voice is not part of
+  Voice Companion and that you use it under its own licences, then what is downloaded, from where and under
+  which licence, with the address of the full list.
+- `/vc setup piper --remove` and `/vc setup kokoro --remove` remove that voice and nothing else: a reading in
+  it ends as a skip ends it, its server stops, its folder goes, every setting that named one of its voices goes
+  back to automatic, and it says how much disk that freed.
+- `vc voice --json` also gives the voice of the other sessions, for a menu such as the reader app's.
+
+### Piper offers Alba, Cori and Davefx
+
+- `/vc setup piper` downloads three voices, about 309 MB instead of 435 MB, and Piper takes about 0.6 GB of
+  disk instead of 0.7 GB. Lessac is offered no more, because its recordings are licensed for research only, and
+  neither is Claude, whose recordings cannot be traced to their source.
+- Alba reads an English text when Piper chooses the voice; it was Lessac. Davefx reads a Spanish text; it was
+  Claude. Where Lessac or Claude is already on the machine and a setting names it, it reads on as before, and
+  nothing deletes their files.
+
+### On Linux, a screen recorder no longer stops the voice
+
+- A program that records what plays, such as GNOME's screen recorder with the system's sound or `parec` on
+  the monitor, no longer holds the voice back as a microphone in use does: a reading stopped the moment such a
+  recording began. A program that records from a microphone holds the voice as before.
 
 ## 0.2.3
 

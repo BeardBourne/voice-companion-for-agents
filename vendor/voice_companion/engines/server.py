@@ -30,6 +30,12 @@ import sys
 import threading
 import time
 
+# Run as a file, Python puts this file's folder first on its path, ahead of the packages a model needs, so a module
+# here was taken for a package of the same name: spaCy, which Kokoro's English needs, asked for `catalogue` and was
+# given catalogue.py, and no Kokoro voice loaded. The folder leaves the path; only the engine's root goes on it.
+_HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path[:] = [entry for entry in sys.path
+               if not isinstance(entry, str) or os.path.realpath(entry or os.curdir) != _HERE]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from voice_companion import __version__  # noqa: E402
 from voice_companion import engines  # noqa: E402

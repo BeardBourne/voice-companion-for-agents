@@ -1,6 +1,22 @@
 # Changelog
 
-## Not released yet
+## 0.2.9
+
+2026-12-17. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### Kokoro's voices load again
+
+Engine 0fcd9a7, protocol 11 as before.
+
+- In 0.2.7 and 0.2.8 no Kokoro voice loaded. A reading that should have had one was given in another voice, the
+  log said `module 'catalogue' has no attribute 'create'`, and a new install of Kokoro (`vc setup kokoro`, or
+  `vc voice add` where Kokoro is not there yet) failed at the engine's first test. The engine's own list of the
+  voices that can be added, a file named `catalogue.py` beside the voice's server, was taken for a package of the
+  same name that Kokoro's English needs. A voice's server no longer looks for modules in its own folder, whatever
+  a model's packages are called.
+- Nothing else is needed after the update: the next reading in a Kokoro voice has that voice again. Piper, the
+  Mac's voices and eSpeak were not affected.
 
 ### DeepSeek Harness, a first version
 
@@ -16,8 +32,11 @@
   Harness in the browser".
 - With Brief on, the harness's screen shows the spoken version as the turn's answer, and the written reply is
   one click away, under "Completed in ...".
-- Tried with DeepSeek Harness 0.2.1 on a test bench, in its web screen and its one-shot mode, with a stand-in
-  model. Not yet tried with DeepSeek's models or in the desktop app's own window.
+- A patch file the command makes is for you alone; a file of yours keeps its mode, and one that is a link is
+  written where it points. A file that cannot be written is said and left as it is.
+- Tried with DeepSeek Harness 0.2.1: on a test bench, in its web screen and its one-shot mode, with a stand-in
+  model, and in its desktop app with DeepSeek's own model, where the reply of a turn was read and the running app
+  loaded the plug-in by itself. Permissions, questions, updates and Brief were tried on the bench only.
 
 ## 0.2.8
 

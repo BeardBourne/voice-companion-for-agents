@@ -10,7 +10,8 @@ DeepSeek Harness loads the plug-ins that the rows of its patch files name. `$DSH
 screen and its one-shot mode. Voice Companion's row goes there, between two marker lines, so that it is found
 again and taken out again; whatever else the file has stays as it is. The file is YAML and is edited as text,
 never parsed and written back, so the user's comments and layout are kept. A file that is not a plain list (one
-entry a line, each beginning with "- ") is left alone, and the user is shown the row to add by hand.
+entry a line, each beginning with "- ") is left alone, and the user is shown the row to add by hand. A file this
+makes is for the user alone; one that was there keeps its mode, and one that is a link is written where it points.
 
 The row names two files that stay where they are while the add-on moves on with its updates, both in the voice's
 folder: a copy of the plug-in (PLUGIN, from plugin/index.js) and a launcher (LAUNCHER) that finds the add-on (the
@@ -28,6 +29,7 @@ run counts only when it came after the row was last written here.
 """
 import json
 import os
+import stat
 import time
 
 from voice_companion import state as vc_state
@@ -169,6 +171,17 @@ def _write(path, text, mode=None):
     os.replace(tmp, path)
 
 
+def _write_patch(path, text):
+    """Write the harness's patch file: a new one for the user alone, one that was there with the mode it had, and
+    one that is a link where it points, as a file of settings that is kept in another folder is."""
+    target = os.path.realpath(path)
+    try:
+        mode = stat.S_IMODE(os.stat(target).st_mode)
+    except OSError:
+        mode = 0o600
+    _write(target, text, mode)
+
+
 def _source(name):
     with open(os.path.join(SOURCE, name), "r", encoding="utf-8") as handle:
         return handle.read()
@@ -221,7 +234,10 @@ def install(given_home=None):
     now = time.time()
     changed = after != before
     if changed:
-        _write(path, (HEAD if not before.strip() else "") + after)
+        try:
+            _write_patch(path, (HEAD if not before.strip() else "") + after)
+        except OSError as error:
+            return 1, "%s cannot be written (%s), so it was left as it is." % (path, error.strerror or error)
     created = (not before and changed) or (bool(record.get("created")) and record.get("patch_file") == path)
     written = now if changed or record.get("patch_file") != path else _written(record)
     vc_state.write_json(RECORD, {"patch_file": path, "dsh_home": home, "at": now, "written": written,
@@ -261,10 +277,13 @@ def remove(given_home=None):
     if after is not None:
         ours_alone = record.get("created") and record.get("patch_file") == path and after.strip() in ("[]", HEAD.strip() +
                                                                                                     "\n[]")
-        if ours_alone:
-            os.unlink(path)
-        else:
-            _write(path, after)
+        try:
+            if ours_alone:
+                os.unlink(path)
+            else:
+                _write_patch(path, after)
+        except OSError as error:
+            return 1, "%s cannot be written (%s), so it was left as it is." % (path, error.strerror or error)
         said.append("Voice Companion's plug-in is out of %s." % path)
     elif has_row(before):
         code = 1

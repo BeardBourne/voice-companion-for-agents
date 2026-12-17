@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -180,6 +181,46 @@ class InstallTest(unittest.TestCase):
         self.assertTrue(self.read().startswith(mine))
         self.assertEqual(self.vc("remove")[0], 0)
         self.assertEqual(self.read(), mine)
+
+    def test_a_new_file_is_for_the_user_alone_and_the_users_own_keeps_its_mode(self):
+        self.assertEqual(self.vc("install")[0], 0)
+        self.assertEqual(stat.S_IMODE(os.stat(self.patch).st_mode), 0o600)
+        self.assertEqual(self.vc("remove")[0], 0)
+        with open(self.patch, "w", encoding="utf-8") as handle:
+            handle.write("- id: ui-theme\n")
+        os.chmod(self.patch, 0o640)
+        self.assertEqual(self.vc("install")[0], 0)
+        self.assertIn("id: voice-companion", self.read())
+        self.assertEqual(stat.S_IMODE(os.stat(self.patch).st_mode), 0o640)
+        self.assertEqual(self.vc("remove")[0], 0)
+        self.assertEqual((self.read(), stat.S_IMODE(os.stat(self.patch).st_mode)), ("- id: ui-theme\n", 0o640))
+
+    def test_a_file_that_is_a_link_is_written_where_it_points_and_stays_a_link(self):
+        kept = os.path.join(self.tmp.name, "settings", "cordis.patch.yml")
+        os.makedirs(os.path.dirname(kept))
+        with open(kept, "w", encoding="utf-8") as handle:
+            handle.write("- id: ui-theme\n")
+        os.symlink(kept, self.patch)
+        self.assertEqual(self.vc("install")[0], 0)
+        self.assertTrue(os.path.islink(self.patch))
+        with open(kept, encoding="utf-8") as handle:
+            self.assertIn("id: voice-companion", handle.read())
+        self.assertEqual(self.vc("remove")[0], 0)
+        self.assertTrue(os.path.islink(self.patch))
+        with open(kept, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "- id: ui-theme\n")
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "the superuser writes where nobody may")
+    def test_a_file_that_cannot_be_written_is_said_and_left_as_it_is(self):
+        with open(self.patch, "w", encoding="utf-8") as handle:
+            handle.write("- id: ui-theme\n")
+        os.chmod(self.dsh, 0o500)
+        self.addCleanup(os.chmod, self.dsh, 0o700)
+        code, told = self.vc("install")
+        self.assertEqual(code, 1)
+        self.assertIn("%s cannot be written" % self.patch, told)
+        self.assertEqual(self.read(), "- id: ui-theme\n")
+        self.assertNotIn("plug-in named in", self.vc()[1])
 
     def test_a_file_that_is_no_list_is_left_alone_and_the_user_is_shown_the_entry(self):
         with open(self.patch, "w", encoding="utf-8") as handle:

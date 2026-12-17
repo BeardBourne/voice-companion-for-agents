@@ -15,6 +15,10 @@ import argparse
 import os
 import sys
 
+# This file's folder leaves the path, as in server.py: a module here must never be taken for a package of its name.
+_HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path[:] = [entry for entry in sys.path
+               if not isinstance(entry, str) or os.path.realpath(entry or os.curdir) != _HERE]
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from voice_companion import engines  # noqa: E402
 

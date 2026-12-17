@@ -66,11 +66,11 @@ next reply is read aloud; the first time, the voice also says how to stop a
 reading and how to change what is read.
 
 **On Linux, set up a voice once.** In Claude Code, type `/vc setup piper`; or,
-before any session, run the plugin's own copy in a terminal (0.2.8 is the
+before any session, run the plugin's own copy in a terminal (0.2.9 is the
 version that `claude plugin list` shows; use the one it shows you):
 
 ```sh
-~/.claude/plugins/cache/voice-companion/voice-companion/0.2.8/bin/vc setup piper
+~/.claude/plugins/cache/voice-companion/voice-companion/0.2.9/bin/vc setup piper
 ```
 
 Voice Companion ships no engine and no voice. A setup downloads an engine with
@@ -705,10 +705,10 @@ plugin as a whole. Where both are installed, the plugin's hooks stand down, so n
 
 ## DeepSeek Harness
 
-Voice Companion works with DeepSeek Harness too, DeepSeek's own coding agent, as a first version: tried with
-DeepSeek Harness 0.2.1 on a test bench, in its web screen and its one-shot mode, with a stand-in model that
-answers from a script. One install serves Claude Code, Codex and DeepSeek Harness, with one voice and one list of
-sessions.
+Voice Companion works with DeepSeek Harness too, DeepSeek's own coding agent, as a first version. It was tried
+with DeepSeek Harness 0.2.1: on a test bench, in its web screen and its one-shot mode, with a stand-in model that
+answers from a script, and in its desktop app with DeepSeek's own model, where the reply of a turn was read. One
+install serves Claude Code, Codex and DeepSeek Harness, with one voice and one list of sessions.
 
 ### Install for DeepSeek Harness
 
@@ -722,7 +722,8 @@ DeepSeek Harness runs no hook commands. So Voice Companion comes as a small plug
 and hands its events to the add-on. `vc dsh install` puts that plug-in in the voice's folder,
 `~/.voice-companion/dsh/plugin/`, and names it in the harness's own list of plug-ins for every profile,
 `~/.dsh/cordis.patch.yml` (`$DSH_HOME/cordis.patch.yml` if you set that), between two marker lines, next to any
-entries of your own. A file that is not a plain list is left as it is, and you are shown the lines to add.
+entries of your own. A file that is not a plain list is left as it is, and you are shown the lines to add. A
+file of yours keeps its mode, a link is written where it points, and a file the command makes is for you alone.
 
 The harness's desktop app and its web screen load the plug-in by themselves a few seconds later; if you hear
 nothing, quit DeepSeek Harness and open it again. `vc dsh`, `vc doctor` and the end of `vc dsh install` say where
@@ -768,8 +769,9 @@ itself, `vc doctor` says to type `vc dsh install` again.
 - The level everything (steps), Confirm, the speak tool, and `vc` commands typed in the harness's prompt: type
   `vc` in a terminal.
 - Plan mode is not told apart, so Brief asks there too.
-- It was not yet tried with DeepSeek's models, nor in the desktop app's own window, which runs the same code as
-  the web screen.
+- With DeepSeek's own model and in the desktop app, only the reading of a turn's reply was tried so far.
+  Permissions, questions, updates and Brief were tried on the test bench, whose web screen runs the same code as
+  the desktop app.
 - DeepSeek Harness is a preview that changes fast. Every part of the plug-in is written to say nothing rather
   than disturb the harness, so with a version that names its events differently you may hear less, or nothing,
   until the add-on follows.

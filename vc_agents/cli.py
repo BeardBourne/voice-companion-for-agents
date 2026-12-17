@@ -70,6 +70,8 @@ def _help_lines():
         engine.command_line("attended [on | off]", "read a background session that Claude Code calls unattended"),
         engine.command_line("codex [install | remove]", "put the hooks in Codex's hooks file, or take them out; "
                                                         "alone, what Codex has"),
+        engine.command_line("dsh [install | remove]", "put the plug-in in DeepSeek Harness, or take it out; alone, "
+                                                      "what DeepSeek Harness has"),
     )
 
 
@@ -339,6 +341,12 @@ def codex_command(args):
     return codex_install.command_line(args)
 
 
+def dsh_command(args):
+    """`vc dsh [install | remove]`: Voice Companion's plug-in in DeepSeek Harness (see dsh/install.py)."""
+    from vc_agents.dsh import install as dsh_install
+    return dsh_install.command_line(args)
+
+
 def _switches(config):
     """What to type to change what is heard, for the state `vc` shows: the other modes, the ladder, the switch."""
     typed = engine.as_typed
@@ -353,7 +361,8 @@ def _switches(config):
 class AgentProfile(engine.Profile):
     settings = settings.SETTINGS
     commands = dict(more=more, less=less, hear=hear, brief=brief_command, confirm=confirm.command, off=off, stay=stay,
-                    follow=follow, here=stay, free=follow, attended=attended_command, codex=codex_command)
+                    follow=follow, here=stay, free=follow, attended=attended_command, codex=codex_command,
+                    dsh=dsh_command)
 
     @property
     def help_lines(self):
@@ -370,6 +379,9 @@ class AgentProfile(engine.Profile):
         codex_parser = sub.add_parser("codex")
         codex_parser.add_argument("action", nargs="?", choices=("install", "remove"), default=None)
         codex_parser.add_argument("--codex-home", default=None, help="Codex's folder, if not ~/.codex or CODEX_HOME")
+        dsh_parser = sub.add_parser("dsh")
+        dsh_parser.add_argument("action", nargs="?", choices=("install", "remove"), default=None)
+        dsh_parser.add_argument("--dsh-home", default=None, help="DeepSeek Harness's folder, if not ~/.dsh or DSH_HOME")
 
     def changed(self, name, value):
         if name == "confirm" and not value:
@@ -421,6 +433,11 @@ class AgentProfile(engine.Profile):
             found.extend(codex_install.doctor_lines())
         except Exception:
             pass  # what Codex has is a courtesy of the checks: it never breaks them
+        try:
+            from vc_agents.dsh import install as dsh_install
+            found.extend(dsh_install.doctor_lines())
+        except Exception:
+            pass  # and so is what DeepSeek Harness has
         config = settings.load()
         found.append((None, "hear: %s, brief: %s" % (modes.hearing(config), "on" if config.get("brief") else "off"),
                       None))

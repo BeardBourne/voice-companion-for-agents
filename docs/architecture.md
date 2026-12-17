@@ -1,7 +1,8 @@
 # Architecture
 
 Voice Companion turns text into speech you want to listen to. This repository
-is the part for coding agents: the Claude Code plugin, which Codex runs too. It picks an agent's
+is the part for coding agents: the Claude Code plugin, which Codex runs too, and a plug-in for DeepSeek
+Harness. It picks an agent's
 replies out of a session and hands them to the engine, which lives in a
 repository of its own,
 [voice-companion](https://github.com/BeardBourne/voice-companion-engine). The plugin
@@ -40,7 +41,18 @@ age, since Codex may never say that a session ended; `codex/rollout.py` reads th
 the session, whose format is no stable interface, with care; `codex/brief.py` asks for the spoken version
 through the Stop hook's `decision: block`, which needs no tool.
 
-**Where a session runs** is `vc_agents/places.py`'s, for both agents: found once a session from the programs
+**DeepSeek Harness** runs no hook commands, so a plug-in of ours runs inside it
+(`vc_agents/dsh/plugin/index.js`, plain JavaScript with no dependency): it listens to the harness's events and
+hands each one that matters to `vc-hook dsh` (`vc_agents/claude_code/dsh_hook.py`), in the names and the shape
+Codex gives its hooks. `vc_agents/dsh/hooks.py` therefore does little of its own: it runs Codex's handlers, with
+the text of an update taken from the event itself, since there is no record of the session to read. The end of
+a turn is the one event the harness waits for: when the hook answers `decision: block`, as Brief does, the
+plug-in keeps the turn open with the reason as a message to the agent (`agent.steer`). The sessions are kept
+with Codex's (`codex/sessions.py`), each under its own agent's name. `vc dsh install`
+(`vc_agents/dsh/install.py`) copies the plug-in to the voice's folder, writes a launcher beside it, and names
+the plug-in in the harness's patch file for every profile, as text between two marker lines.
+
+**Where a session runs** is `vc_agents/places.py`'s, for the agents whose hooks a program starts: found once a session from the programs
 that started its hooks (on macOS the nearest application, on Linux the first program past the shells), with
 the environment as a help, kept in the session's record (`place`) and said after its name: "Fix login bug in
 VS Code". Only program names are read.
@@ -226,7 +238,7 @@ One focused repository per front-end, so each has a page for its own users:
 | Repository | For | State |
 |---|---|---|
 | [`voice-companion-engine`](https://github.com/BeardBourne/voice-companion-engine) | text read from any app, and the engine | works |
-| `voice-companion-for-agents` (this one) | people who code with agents | Claude Code works, Codex in a first version; carries a pinned copy of the engine |
+| `voice-companion-for-agents` (this one) | people who code with agents | Claude Code works, Codex and DeepSeek Harness in a first version; carries a pinned copy of the engine |
 | `voice-companion-desktop-app` | the desktop reader app | works on macOS; Linux and Windows planned |
 | a browser extension | reading chat and web pages | planned |
 

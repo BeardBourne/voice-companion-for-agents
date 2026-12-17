@@ -135,19 +135,27 @@ def read_updates(data, session_id, config, updates=True):
     Text that is passed over (`updates` false) is marked as read all the same. The first update of a run is
     announced with "Update.", as in Claude Code (reply_hook.read_updates). Return True when something was read.
     """
-    from vc_agents import cues
-    from vc_agents.claude_code import reply_hook
     from vc_agents.codex import rollout
     path, turn = data.get("transcript_path"), _text(data.get("turn_id"))
     if not (path and turn and os.path.exists(path)):
         return False
     # No wait for the record to settle: Codex has written the text before a call when the call's hook runs.
+    return read_notes(rollout.commentary(path, turn), session_id, turn, config, updates=updates)
+
+
+def read_notes(found, session_id, turn, config, updates=True, agent="codex"):
+    """Read the notes of a turn that were not read yet: `found` is [(key, text)], each key one note of the turn.
+
+    What read_updates does once it has the notes, for any agent whose hook can name them (`agent` keeps one
+    agent's keys apart from another's). Return True when something was read.
+    """
+    from vc_agents import cues
+    from vc_agents.claude_code import reply_hook
     from vc_agents.claude_code import sessions
     if updates and sessions.waiting(session_id):
         # A permission for this call was asked meanwhile, and its line said: the text that led up to it is passed
         # over, as before a question, so that the wait is the last thing heard.
         updates = False
-    found = rollout.commentary(path, turn)
     now = time.time()
     audible, opens = [], False
     with reply_hook._state_lock() as lock:
@@ -158,7 +166,7 @@ def read_updates(data, session_id, config, updates=True):
         known = set(spoken)
         new = []
         for key, text in found:
-            digest = reply_hook._digest("codex\0%s\0%s\0%s\0%s" % (session_id, turn, key, text))
+            digest = reply_hook._digest("%s\0%s\0%s\0%s\0%s" % (agent, session_id, turn, key, text))
             if digest not in known:
                 known.add(digest)
                 new.append((digest, text))

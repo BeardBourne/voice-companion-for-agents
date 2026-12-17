@@ -24,6 +24,11 @@ whose question may wait all night as a Claude Code session's may.
 
 `codex exec` is a scripted run, as `claude -p` is, and is not read, unless VC_ATTENDED says otherwise: its
 record's first line says it (originator "codex_exec", see rollout.py).
+
+Another agent that gives its sessions no name is kept the same way, in the same file: DeepSeek Harness (see
+vc_agents/dsh/hooks.py). The launcher of its hook says which agent it is (VC_AGENT, see AGENTS), a session's entry
+keeps the agent's name, and everywhere "Codex" is said above, that name is said in its place: "Demo app,
+DeepSeek Harness in the browser", "Demo app in the DeepSeek Harness app".
 """
 import fcntl
 import os
@@ -38,6 +43,8 @@ from vc_agents import places
 from vc_agents.codex import rollout
 
 AGENT = "Codex"
+# The other agents whose sessions are kept here, by what the launcher of each one's hook puts in VC_AGENT.
+AGENTS = {"dsh": "DeepSeek Harness"}
 STATE = os.path.join(vc_state.VC_HOME, "codex-sessions.json")
 LOCK = os.path.join(vc_state.VC_HOME, "codex-sessions.lock")
 MAX_SESSIONS = 50
@@ -82,6 +89,14 @@ def _save(data):
         vc_state.write_json(STATE, data)
     except OSError:
         pass
+
+
+def agent_of(entry=None, environ=None):
+    """The agent a session is of: what its entry says, else what the launcher of this hook says, else Codex."""
+    if isinstance(entry, dict) and isinstance(entry.get("agent"), str) and entry["agent"]:
+        return entry["agent"]
+    environ = os.environ if environ is None else environ
+    return AGENTS.get((environ.get("VC_AGENT") or "").strip().lower(), AGENT)
 
 
 def first_words(prompt):
@@ -134,6 +149,7 @@ def remember(session_id, data, prompt=None, refresh_place=False):
     key = vc_state.session_key(session_id)
     now = time.time()
     record = standing.read(session_id)
+    agent = agent_of(_load().get(key))
     place = record.get("place") if isinstance(record.get("place"), str) else None
     if place is None or refresh_place:
         found = places.find()
@@ -146,7 +162,7 @@ def remember(session_id, data, prompt=None, refresh_place=False):
             # started: its record says it is the terminal's.
             place = places.THE_TERMINAL
         if found is not None or not record:
-            standing.update(session_id, place=place, agent=AGENT)
+            standing.update(session_id, place=place, agent=agent)
     with _Locked():
         data_all = _load()
         entry = data_all.get(key) or {}
@@ -155,6 +171,8 @@ def remember(session_id, data, prompt=None, refresh_place=False):
             entry["folder"] = folder(cwd)
         entry.setdefault("folder", folder(cwd))
         entry["place"] = place
+        if agent != AGENT:
+            entry["agent"] = agent
         if "scripted" not in entry and data.get("transcript_path"):
             entry["scripted"] = scripted(data.get("transcript_path"))
         words = first_words(prompt) if isinstance(prompt, str) else ""
@@ -173,19 +191,21 @@ def name(session_id, entry=None):
     entry = entry if entry is not None else known.get(key, {})
     base = entry.get("folder") or folder(None)
     place = entry.get("place") or ""
+    agent = agent_of(entry)
     now = time.time()
     twin = any(other != key and value.get("folder") == base and (value.get("place") or "") == place
-               and now - float(value.get("seen") or 0) <= AGE for other, value in known.items())
+               and agent_of(value) == agent and now - float(value.get("seen") or 0) <= AGE
+               for other, value in known.items())
     if twin and entry.get("words"):
         base = "%s, %s" % (base, entry["words"])
     said = base[:1].upper() + base[1:]
-    if "codex" in place.lower():
-        return places.named(said, place)
-    return places.named("%s, %s" % (said, AGENT), place)
+    if agent.lower() in place.lower():
+        return places.named(said, place)  # the place says the agent already: "Demo app in the Codex app"
+    return places.named("%s, %s" % (said, agent), place)
 
 
 def _note(session_id, **fields):
-    fields.update(agent=AGENT, name=name(session_id))
+    fields.update(agent=agent_of(_load().get(vc_state.session_key(session_id))), name=name(session_id))
     standing.update(session_id, **fields)
 
 
@@ -257,8 +277,8 @@ def forget(session_id):
 def prune(now=None, keep=None):
     """Take the Codex sessions that sent nothing for too long out of the lists (see the module's docstring).
 
-    Their record goes, and their line in the list of sessions `vc doctor` shows. Only Codex sessions are looked
-    at: Claude Code says when its sessions end. `keep` is the session whose event runs now, which is back however
+    Their record goes, and their line in the list of sessions `vc doctor` shows. Only the sessions kept here are
+    looked at, Codex's and DeepSeek Harness's: Claude Code says when its sessions end. `keep` is the session whose event runs now, which is back however
     long it was quiet. Return the keys that went. Never fails.
     """
     now = time.time() if now is None else now

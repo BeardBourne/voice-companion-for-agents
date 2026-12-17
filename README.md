@@ -31,7 +31,7 @@ spoken    The fix is in the session file. It took 350 milliseconds, down from 1.
 
 ## Install
 
-For OpenAI's Codex, see [Codex](#codex).
+For OpenAI's Codex, see [Codex](#codex). For DeepSeek's own agent, see [DeepSeek Harness](#deepseek-harness).
 
 You need:
 
@@ -625,8 +625,8 @@ one; the `vc` command and the speak tool still speak.
   the turn that asked, and when a session's last turn ended on a question, with
   the words of the reply buttons under it until your next message in that session
   or until the session ends, never what you wrote or the question the agent asked.
-  For Codex, the first few words of a session's first prompt, to tell two sessions in one folder
-  apart, until the session leaves the list; and with Brief on, a reply until its spoken version
+  For Codex and DeepSeek Harness, the first few words of a session's first prompt, to tell two sessions in
+  one folder apart, until the session leaves the list; and with Brief on, a reply until its spoken version
   comes or 90 seconds pass.
   Files there are readable only by you.
 
@@ -702,6 +702,77 @@ plugin as a whole. Where both are installed, the plugin's hooks stand down, so n
 - The first-run line, which names Claude Code's `/vc`.
 - The desktop app and the VS Code extension were tried through Codex's app server on a test machine, not yet in
   the apps themselves.
+
+## DeepSeek Harness
+
+Voice Companion works with DeepSeek Harness too, DeepSeek's own coding agent, as a first version: tried with
+DeepSeek Harness 0.2.1 on a test bench, in its web screen and its one-shot mode, with a stand-in model that
+answers from a script. One install serves Claude Code, Codex and DeepSeek Harness, with one voice and one list of
+sessions.
+
+### Install for DeepSeek Harness
+
+You need the add-on's folder and its `vc` command, as [for Codex](#install-for-codex). Then:
+
+```sh
+sh voice-companion-for-agents/bin/vc dsh install
+```
+
+DeepSeek Harness runs no hook commands. So Voice Companion comes as a small plug-in that runs inside the harness
+and hands its events to the add-on. `vc dsh install` puts that plug-in in the voice's folder,
+`~/.voice-companion/dsh/plugin/`, and names it in the harness's own list of plug-ins for every profile,
+`~/.dsh/cordis.patch.yml` (`$DSH_HOME/cordis.patch.yml` if you set that), between two marker lines, next to any
+entries of your own. A file that is not a plain list is left as it is, and you are shown the lines to add.
+
+The harness's desktop app and its web screen load the plug-in by themselves a few seconds later; if you hear
+nothing, quit DeepSeek Harness and open it again. `vc dsh`, `vc doctor` and the end of `vc dsh install` say where
+the harness has run it, for example "DeepSeek Harness ran it in the browser (today 14:20). Not seen yet: the
+DeepSeek Harness app."
+
+Two things to know before you install it:
+
+- DeepSeek Harness asks for no trust before it loads a plug-in: the plug-in runs inside the harness, with your
+  rights. It is one file you can read, `vc_agents/dsh/plugin/index.js`, and all it does is hand events to the
+  add-on.
+- DeepSeek Harness sends its model service the names of the plug-ins it has loaded, and this one is among them,
+  as `voice-companion`. That is the harness's own doing, seen with version 0.2.1.
+
+`vc dsh remove` takes the entry out and leaves yours. The plug-in and its launcher,
+`~/.voice-companion/dsh/vc-hook`, stay where they are when the add-on updates; when an update changes the plug-in
+itself, `vc doctor` says to type `vc dsh install` again.
+
+### What works in DeepSeek Harness
+
+- The final reply of each turn is read as in Claude Code: the same voice, the same levels (`vc hear`), keys and
+  engine.
+- Sessions: the voice follows the session you last wrote in, in any of the three agents, and the others ping. A
+  session is called by its folder and where it runs: "Demo app in the DeepSeek Harness app", and "Demo app,
+  DeepSeek Harness in the browser" for the web screen. Two in one folder and one place are told apart by the
+  first words of their first prompts.
+- A permission ("Approval needed: create the notes file.") when the harness shows its prompt, and a question the
+  agent puts to you ("Question: Which one should I keep?"), here or after the session's name elsewhere. A
+  permission that a rule decides at once is not said.
+- The updates between tool calls, at `vc hear updates`, the default: the text the agent writes before a call.
+- Brief (`vc brief on`): at the end of a turn the agent is asked once for a short spoken version, which is read
+  in place of the reply. No tool is needed for it. On the harness's screen the finished turn then shows the
+  spoken version as its answer, and the written reply is one click away, under "Completed in ...". A turn where
+  no spoken version comes reads the reply in full.
+- A turn you stop reads as done, and a reply Brief held for it is not read.
+- Sessions of helper agents say nothing: their results come back to the session that started them, whose reply
+  is read.
+- The one-shot mode (`dsh headless`) and the profiles a program drives are scripted runs and are not read, as
+  `claude -p` is not. `VC_ATTENDED=1` in the harness's environment reads them.
+
+### Not yet in DeepSeek Harness
+
+- The level everything (steps), Confirm, the speak tool, and `vc` commands typed in the harness's prompt: type
+  `vc` in a terminal.
+- Plan mode is not told apart, so Brief asks there too.
+- It was not yet tried with DeepSeek's models, nor in the desktop app's own window, which runs the same code as
+  the web screen.
+- DeepSeek Harness is a preview that changes fast. Every part of the plug-in is written to say nothing rather
+  than disturb the harness, so with a version that names its events differently you may hear less, or nothing,
+  until the add-on follows.
 
 ## Troubleshooting
 

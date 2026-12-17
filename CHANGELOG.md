@@ -1,5 +1,24 @@
 # Changelog
 
+## Not released yet
+
+### DeepSeek Harness, a first version
+
+- `vc dsh install` sets Voice Companion up in DeepSeek Harness, DeepSeek's own coding agent. The harness runs no
+  hook commands, so a small plug-in runs inside it and hands its events to the add-on: the command puts the
+  plug-in in `~/.voice-companion/dsh/plugin/` and names it in the harness's list of plug-ins for every profile,
+  `~/.dsh/cordis.patch.yml`, between two marker lines, next to your own entries. `vc dsh remove` takes it out,
+  and `vc dsh` and `vc doctor` say where the harness has run it.
+- What is heard is what Codex's version gives: the final reply of each turn, the updates between tool calls, a
+  permission when the harness shows its prompt, a question the agent puts to you, pings from sessions that do not
+  have the voice, and Brief, for which the agent is asked once at the end of a turn for a spoken version. A
+  session is called by its folder and where it runs: "Demo app in the DeepSeek Harness app", "Demo app, DeepSeek
+  Harness in the browser".
+- With Brief on, the harness's screen shows the spoken version as the turn's answer, and the written reply is
+  one click away, under "Completed in ...".
+- Tried with DeepSeek Harness 0.2.1 on a test bench, in its web screen and its one-shot mode, with a stand-in
+  model. Not yet tried with DeepSeek's models or in the desktop app's own window.
+
 ## 0.2.8
 
 2026-12-17. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update

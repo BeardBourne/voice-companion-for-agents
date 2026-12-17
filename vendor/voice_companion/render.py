@@ -35,6 +35,7 @@ PAUSE_AFTER_HEADING = 450  # a heading belongs to what follows it
 PAUSE_SENTENCE = 200
 PAUSE_COLON = 250  # after the comma that a colon between words becomes
 PAUSE_LABEL = 400  # after a label in bold that opens an item or a paragraph: "**Push:** it works"
+PAUSE_DASH = 400  # a spaced dash between two parts of a sentence: a clear break, beyond the comma it also becomes
 # No pause the renderer writes is longer than this. A longer one in what leaves
 # here is a mistake or somebody's joke, and a listener would take it for a hang.
 MAX_PAUSE_MS = 2000
@@ -1511,7 +1512,8 @@ def _clause_marks(text, stop="."):
         if match.group("dash"):
             if _dash_stays(match):
                 return match.group(0)
-            return "," + (match.group("pause") or "") + " "
+            # a parting dash is a comma and a clear pause of its own, unless "this" already put a pause before it
+            return "," + (match.group("pause") or " [[slnc %d]]" % PAUSE_DASH) + " "
         if match.group("colon"):
             ahead = text[match.end():]
             if _BLOCK_AHEAD_RE.match(ahead):

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.10
+
+2026-12-18. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### Reading tweaks: a dash pauses, and the end-of-turn question and choices announce clearly
+
+Engine 846506a, protocol 11 as before.
+
+- A dash with spaces around it, between two parts of a sentence (an em or en dash, or `--`), is read with a clear
+  pause of its own, not only the comma it also becomes. A dash that is a range, a hyphen before a figure, or an
+  attribution after a stop is unchanged.
+- The label of the wrap-up question and of its choices ("Question:", "Choices:") is said with a longer beat after it,
+  so the announcement stands clear of the words that follow. The lines shown on screen are unchanged.
+
 ## 0.2.9
 
 2026-12-17. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update

@@ -11,15 +11,19 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: nothing but the hooks and
-# the `vc` command it starts by their file names.
-REACHES = []
+# What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the hooks and the `vc`
+# command it starts by their file names, and the engine's words, which the question line is made of.
+REACHES = ["vendor/voice_companion/themes"]
 ENGINE = os.path.join(ROOT, "vendor")
 sys.path[:0] = [ROOT, ENGINE, os.path.dirname(os.path.abspath(__file__))]
 import test_hook as base  # noqa: E402
+from vc_agents import prompts  # noqa: E402
 from vc_agents.claude_code import reply_hook  # noqa: E402
+from voice_companion import render  # noqa: E402
+from voice_companion import words  # noqa: E402
 
 START_HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "start_hook.py")
 SESSION_HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "session_hook.py")
@@ -217,6 +221,19 @@ def heard(tmp):
             for _rate, words, loud in calls(tmp, volume=True)]
 
 
+def beats(text):
+    """A prepared text with each pause of the voice written <milliseconds>: what the ear gets of it."""
+    return re.sub(r"\s+", " ", re.sub(r"\[\[slnc (\d+)\]\]", r" <\1> ", text)).strip()
+
+
+def ear(text):
+    """A text with the pauses written by the rulebook's names, <paragraph>, <label>, <sentence> and <colon>, as the
+    milliseconds that the engine gives them: the same as `beats` writes."""
+    for name in ("paragraph", "label", "sentence", "colon"):
+        text = text.replace("<%s>" % name, "<%d>" % getattr(render, "PAUSE_" + name.upper()))
+    return text
+
+
 class QuestionTest(unittest.TestCase):
     """The question that a tool puts at the end of a turn is read after the reply, unless the reply asks it."""
 
@@ -240,26 +257,118 @@ class QuestionTest(unittest.TestCase):
         self.assertEqual(reply_hook.unasked("Ship it now? Say yes.", "Ship it now?\n\nGo?"), "Go?")
 
     def test_the_question_that_ends_a_turn_follows_the_reply_as_a_question_line(self):
-        self.assertEqual(reply_hook._with_question("", "Which name?"), "Question: Which name?")
-        self.assertEqual(reply_hook._with_question("All done.", "Which name?"), "All done.\n\nQuestion: Which name?")
+        # What the voice reads: the label is in bold, which is how it is given a beat of its own (see _with_beat).
+        self.assertEqual(reply_hook._with_question("", "Which name?"), "**Question:** Which name?")
+        self.assertEqual(reply_hook._with_question("All done.", "Which name?"),
+                         "All done.\n\n**Question:** Which name?")
         # A question that the reply asks itself is not added again, and nothing announces it.
         self.assertEqual(reply_hook._with_question("Which name?", "Which name?"), "Which name?")
 
     def test_the_choices_of_its_reply_buttons_follow_the_question(self):
         replies = ["Yes, read them", "Not now"]
         self.assertEqual(reply_hook._with_question("All done.", "Read the choices aloud?", replies),
-                         "All done.\n\nQuestion: Read the choices aloud?\n\nChoices: yes read them, or not now.")
+                         "All done.\n\n**Question:** Read the choices aloud?\n\n"
+                         "**Choices:** yes read them, or not now.")
         # After a reply that asks the question itself, and with no reply at all.
         self.assertEqual(reply_hook._with_question("Read the choices aloud?", "Read the choices aloud?", replies),
-                         "Read the choices aloud?\n\nChoices: yes read them, or not now.")
+                         "Read the choices aloud?\n\n**Choices:** yes read them, or not now.")
         self.assertEqual(reply_hook._with_question("", "Read the choices aloud?", replies),
-                         "Question: Read the choices aloud?\n\nChoices: yes read them, or not now.")
+                         "**Question:** Read the choices aloud?\n\n**Choices:** yes read them, or not now.")
         # Named by the reply, or by the question it is followed by: not said again.
         self.assertEqual(reply_hook._with_question("Done. Shall I push it, or wait for CI?", "Push it?",
                                                    ["Push it", "Wait for CI"]),
-                         "Done. Shall I push it, or wait for CI?\n\nQuestion: Push it?")
+                         "Done. Shall I push it, or wait for CI?\n\n**Question:** Push it?")
         self.assertEqual(reply_hook._with_question("Done.", "Push it, or wait for CI?", ["Push it", "Wait for CI"]),
-                         "Done.\n\nQuestion: Push it, or wait for CI?")
+                         "Done.\n\n**Question:** Push it, or wait for CI?")
+
+    def test_the_label_of_the_question_and_of_the_choices_has_a_beat_of_its_own(self):
+        # A colon between words is a comma and 250 ms. A label said so runs into the words after it, so the label
+        # of each line gets the rulebook's pause of a label, 400 ms, instead; the 700 ms before it, the pause between
+        # two paragraphs, is as it was.
+        self.assertGreater(render.PAUSE_LABEL, render.PAUSE_COLON)
+
+        def said(reply, question, replies=()):
+            return beats(reply_hook.prepare_text(reply_hook._with_question(reply, question, replies), "en", "en", {}))
+
+        replies = ["Yes, read them", "Not now"]
+        both = said("All done.", "Which name?", replies)
+        self.assertEqual(both, ear("All done. <paragraph> Question, <label> Which name? <paragraph> "
+                                   "Choices, <label> yes read them, or not now."))
+        # One beat and not two, and nothing of the way it was asked for is left to be said.
+        for left in (":", "*", "[", "slnc"):
+            self.assertNotIn(left, both)
+        # The question alone, and the choices after a reply that asks the question itself.
+        self.assertEqual(said("", "Which name?"), ear("Question, <label> Which name?"))
+        self.assertEqual(said("Which name?", "Which name?", replies),
+                         ear("Which name? <paragraph> Choices, <label> yes read them, or not now."))
+
+    def test_the_beat_is_for_the_voice_and_the_lines_that_are_shown_stay_plain(self):
+        # The question line and the line of choices are also what the app shows of a turn that waits for the user
+        # (its `waits`): neither carries the mark that asks the voice for its beat.
+        replies = ["Yes, read them", "Not now"]
+        reply_hook._with_question("All done.", "Which name?", replies)
+        self.assertEqual(prompts.question_line("Which name?"), "Question: Which name?")
+        self.assertEqual(prompts.choices_line(replies), "Choices: yes read them, or not now.")
+        self.assertEqual(prompts.dialog_line(prompts.ASK, {"questions": [{"question": "Which name?"}]}),
+                         "Question: Which name?")
+
+    def test_a_colon_in_the_reply_is_not_a_label_and_keeps_its_own_pause(self):
+        reply = "He said this: it works. The call is at 12:30 on a 16:9 screen."
+        spoken = reply_hook._with_question(reply, "Which name?")
+        self.assertTrue(spoken.startswith(reply + "\n\n"))  # the reply goes in as it is
+        self.assertEqual(beats(reply_hook.prepare_text(spoken, "en", "en", {})),
+                         ear("He said this, <colon> it works. <sentence> The call is at 12:30 on a 16:9 screen. "
+                             "<paragraph> Question, <label> Which name?"))
+
+    def test_the_beat_follows_the_labels_of_every_language(self):
+        # The labels are the word list's, in the language words.LANGUAGE names (the session's): found there, with
+        # their own colon, the wide one of Chinese and Japanese included. Japanese asks with "質問です。", which ends in
+        # a stop of its own, and that stays as the rulebook says it.
+        self.addCleanup(setattr, words, "LANGUAGE", words.LANGUAGE)
+        cases = (
+            # the word list's language, the reply's, the reply, its question, its buttons, and what the ear gets of
+            # the question line and of the line of choices
+            ("es", "es", "Listo.", "¿Qué nombre?", ["Sí, léelas", "Ahora no"],
+             "<paragraph> Pregunta, <label> ¿Qué nombre?", "<paragraph> Opciones, <label> sí léelas, o ahora no."),
+            ("zh", "zh", "完成了。", "用哪个名字？", ["好的，读出来", "现在不用"],
+             "<paragraph> 问题， <label> 用哪个名字？", "<paragraph> 选项， <label> 好的，读出来，或现在不用。"),
+            ("ja", "ja", "完了しました。", "どの名前にしますか？", ["はい、読んでください", "今はいいです"],
+             "<paragraph> 質問です。 <sentence> どの名前にしますか？",
+             "<paragraph> 選択肢、 <label> はい、読んでください、または今はいいです。"),
+            # A reply in another language that the word list does not follow: its labels are English, and the wide
+            # colon that a Chinese or Japanese sentence made of their colon had no pause at all.
+            ("en", "zh", "完成了。", "用哪个名字？", ["好的，读出来", "现在不用"],
+             "<paragraph> Question, <label> 用哪个名字？", "<paragraph> Choices, <label> 好的，读出来，or 现在不用."),
+            ("en", "ja", "完了しました。", "どの名前にしますか？", ["はい、読んでください", "今はいいです"],
+             "<paragraph> Question, <label> どの名前にしますか？",
+             "<paragraph> Choices, <label> はい、読んでください、or 今はいいです."),
+        )
+        for lines, language, reply, question, replies, asked, choices in cases:
+            words.LANGUAGE = lines
+            said = beats(reply_hook.prepare_text(reply_hook._with_question(reply, question, replies),
+                                                 language, language, {}))
+            self.assertIn(ear(asked), said, (lines, language))
+            self.assertIn(ear(choices), said, (lines, language))
+            for left in (":", "：", "*", "[", "slnc"):
+                self.assertNotIn(left, said, (lines, language))
+
+    def test_a_label_that_cannot_carry_the_beat_is_left_as_the_word_list_says_it(self):
+        def beat(label):
+            """`label` and then a question, as a line of a word list that has the label before its field."""
+            with mock.patch.object(prompts.words, "say", return_value=label + "\x00"):
+                return reply_hook._with_beat(label + "Which name?", "prompt.question", question="\x00")
+
+        # No colon ends the label (the Japanese "質問です。" is one of those), or it is empty, too long, or has
+        # a mark of the rulebook's bold in it: the line is said as it stands.
+        for label in ("Question. ", "Question - ", "Question? ", "", ": ", "x" * 61 + ": ", "Next_step: ",
+                      "Next *step*: "):
+            self.assertEqual(beat(label), label + "Which name?", label)
+        # A line that does not begin with its label, and no line at all.
+        self.assertEqual(reply_hook._with_beat("Which name?", "prompt.question", question="\x00"), "Which name?")
+        self.assertEqual(reply_hook._with_beat("", "prompt.question", question="\x00"), "")
+        # More words before the colon, and a space after the wide colon, are the label as they are.
+        self.assertEqual(beat("Question for you: "), "**Question for you:** Which name?")
+        self.assertEqual(beat("問題： "), "**問題:** Which name?")
 
 
 class HookBehaviourTest(unittest.TestCase):

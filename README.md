@@ -66,11 +66,11 @@ next reply is read aloud; the first time, the voice also says how to stop a
 reading and how to change what is read.
 
 **On Linux, set up a voice once.** In Claude Code, type `/vc setup piper`; or,
-before any session, run the plugin's own copy in a terminal (0.2.9 is the
+before any session, run the plugin's own copy in a terminal (0.2.10 is the
 version that `claude plugin list` shows; use the one it shows you):
 
 ```sh
-~/.claude/plugins/cache/voice-companion/voice-companion/0.2.9/bin/vc setup piper
+~/.claude/plugins/cache/voice-companion/voice-companion/0.2.10/bin/vc setup piper
 ```
 
 Voice Companion ships no engine and no voice. A setup downloads an engine with

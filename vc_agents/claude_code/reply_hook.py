@@ -214,15 +214,54 @@ def add_question(text, question):
     return (text.rstrip() + "\n\n" + missing).strip() if missing else text
 
 
+# The marks that end a label: the colon of "Question: ...", and the wide one of Chinese and Japanese lines.
+_LABEL_COLONS = (":", "：")
+
+
+def _with_beat(line, key, **fields):
+    """A line of the word list `key`, as `prompts` made it, said with a beat of its own after its label.
+
+    "Question: Which name?" has a comma and 250 ms between its label and its words, which a listener hears as one
+    breath with them. A label in bold at the start of a paragraph ("**Push:** it works") gets a comma and the
+    rulebook's PAUSE_LABEL, 400 ms, so the label is put in bold: that is how the pause is asked for. A pause command
+    of our own, `[[slnc 400]]`, would not do: the rulebook opens up every `[[` it is given as written text, so that
+    nothing written is ever obeyed (render._guard_source), and it would be said, with the 250 ms still there.
+    The mark is for the voice alone: the lines of `prompts` are shown as well (the `waits` of the app) and stay as
+    they are.
+
+    The label is what the word list says before the first of the line's fields, `fields`, which are filled with
+    a mark that no language has: that way every language and every theme has its own. The colon after it is an
+    ASCII one inside the bold, in every language: it is the only one the rulebook finds. A label that does not end
+    in a colon ends in a stop of its own already (the Japanese "質問です。") and stays as it is, and so does a line
+    that does not begin with its label.
+    """
+    from vc_agents import prompts
+    label = re.split(r"[\x00\x01]", prompts.words.say(key, **fields), maxsplit=1)[0]
+    name = label.rstrip()
+    if not (line.startswith(label) and name.endswith(_LABEL_COLONS)):
+        return line
+    name = name[:-1].rstrip()
+    if not 0 < len(name) <= 60 or re.search(r"[*_\n]", name):
+        return line  # a label that the rulebook's bold cannot carry
+    return "**%s:** %s" % (name, line[len(label):].lstrip())
+
+
 def _with_question(text, question, replies=(), heard=None):
     """The text, then the question that ends the turn as a question line, unless the text asks it already, then the
     choices of the reply buttons under that question, unless the voice says them all before: `heard` makes speech
-    of a text as the voice does (see hearing)."""
+    of a text as the voice does (see hearing).
+
+    This is what the voice reads, and nothing shows it: each of the two lines is said with a beat after its label
+    (see _with_beat). The choices are judged on the plain words of the lines, as a listener hears them.
+    """
     from vc_agents import prompts
     missing = unasked(text, question)
-    said = (text.rstrip() + "\n\n" + prompts.question_line(missing)).strip() if missing else text
-    choices = prompts.choices_line(replies, said, heard)
-    return (said.rstrip() + "\n\n" + choices).strip() if choices else said
+    asked = prompts.question_line(missing) if missing else ""
+    choices = prompts.choices_line(replies, (text.rstrip() + "\n\n" + asked).strip() if missing else text, heard)
+    said = (text.rstrip() + "\n\n" + _with_beat(asked, "prompt.question", question="\x00")).strip() if missing else text
+    if not choices:
+        return said
+    return (said.rstrip() + "\n\n" + _with_beat(choices, "prompt.choices", choices="\x00", last="\x01")).strip()
 
 
 def remember_question(session_id, question, turn=None, replies=()):

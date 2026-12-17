@@ -8,10 +8,11 @@ started or when the owner ended, a session that starts may take it with
 `is_owner`, as the window that goes on after /clear does; a session that only
 has something to say asks with `claim=False` and takes nothing. Every other
 session only pings, through the owner's voice. This keeps two sessions from
-talking over each other. `vc say` joins the session that owns the voice, so the
-text it reads never talks over it either. Owning the voice is about whose replies
-are read. That no two controllers sound at once, whatever they read, is another
-rule: see sounding.py.
+talking over each other. A reading a reader front end starts (`vc say`, the Quick
+Action, the reader bridge) has a session of its own and is one-time: it neither
+owns nor moves the voice, and sounds in its own controller (`vc-say`, see say.py
+and sounding.py). Owning the voice is about whose replies are read. That no two
+controllers sound at once, whatever they read, is another rule: see sounding.py.
 
 Files, all in VC_HOME and all free of the text that is read:
   owner.json     the owning session, or a short hand-off note after /clear

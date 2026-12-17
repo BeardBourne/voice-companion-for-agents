@@ -18,7 +18,7 @@ standard output, each flushed at once. docs/architecture.md tells the whole stor
     {"cmd":"state"}                         what the voice is doing now; and from then on, every change of it
     {"cmd":"stop"}   {"cmd":"quit"}
 
-    {"event":"hello","engine":"0.1.0","protocol":11,"commands":[...],"cues":["nothing","end"],
+    {"event":"hello","engine":"0.1.0","protocol":12,"commands":[...],"cues":["nothing","end"],
      "labels":["table","code","diagram","formula"],"paragraphs":true,"rate":204,"speed":1,"rates":[90,400]}
     {"event":"sentence","id":2}     the voice has started sentence 2, also after a key moved it there
     {"event":"paused"}  {"event":"resumed"}
@@ -128,7 +128,8 @@ sentence handed over does nothing: the voice reads on. Two quick presses move by
 never out of it either: when no later paragraph is known the second press of Next does nothing more,
 and in the first paragraph two quick presses of Previous go to the start of the text. Only Stop, the
 end of the text, or another reading that takes the voice end it. An agent's reply keeps every rule of
-the keys, and so does a text that has ended: Previous then goes back into it, and Next on past it.
+the keys. A text that has ended has left the list: Previous and Next find nothing of it, as on an
+empty list, and a second `read` of the same text is a new reading.
 
 A `read`, with the `append`s that follow it, ends with exactly one `finished` or `stopped`.
 A new `read` while one is going on ends it: the old one gets `stopped` with the reason
@@ -137,14 +138,18 @@ batch to its end, the text is `finished`, whatever a key skipped or left inside 
 it is `stopped` when it was left before its end, also after a key took the voice back into it
 once its last batch had been read, and when a batch of it failed.
 
-The bridge adds its sentences to a playback controller, the way `vc say` does: it joins the
-session that has the voice, and a `read` takes the voice as `vc say --now` does. Each sentence
+The bridge adds its sentences to a playback controller of its own session (`vc-say`), the way
+`vc say` does: a reading a reader front end starts plays in a session of its own and is one-time.
+A `read` takes the voice as `vc say --now` does, from whichever controller has it. Each sentence
 goes through the rules (`prepare`) and is handed over as a segment of its own, with its id as
 the `source`. The bridge learns where the voice is by asking the controller about six times a
 second. The controller keeps its latest chunk starts, so a voice faster than the looks loses no
-sentence, and `sentence` is written only when the sentence changes. The bridge ends only the
-readings it added, never those of another front end, and starts no controller before the first
-`read` (a hello that names `keys` starts the key helper, which is no controller and makes no sound).
+sentence, and `sentence` is written only when the sentence changes. When the reading ends, finished
+or stopped, the bridge sends `end` for the readings it added, and they leave the controller's list;
+the controller keeps their fate for a moment (`ended` in the answer of `history`) for the bridge to
+learn how it ended. The bridge ends only the readings it added, never those of another front end,
+and starts no controller before the first `read` (a hello that names `keys` starts the key helper,
+which is no controller and makes no sound).
 A `key` and a `cue` are the two exceptions, and both are the listener's own doing: a key
 acts on whatever sounds, as the key on the keyboard does, and Play, Next and the sound for nothing
 get a controller when none runs.
@@ -322,11 +327,17 @@ class Bridge:
         self.write(event)
 
     def _finish(self, kind, reason=None):
-        """Write the end of the reading: `finished`, or `stopped` with a reason."""
+        """Write the end of the reading: `finished`, or `stopped` with a reason.
+
+        First its readings leave the controller's list: a reading a reader front end starts is one-time
+        and is thrown away when it ends, finished or stopped alike. So whoever hears of the end finds
+        nothing of the text in the list any more, however slow the machine is.
+        """
         self.phase = "finished" if kind == "finished" else "stopped"
         self.gone_since = None
         self.last = None
         self.paused = False
+        self._end_readings()
         self.write({"event": "finished"} if kind == "finished" else {"event": "stopped", "reason": reason})
 
     # --- what is read ----------------------------------------------------
@@ -693,10 +704,16 @@ class Bridge:
 
     def close(self):
         """End the readings this bridge added, and none that another front end did."""
+        self._end_readings()
+
+    def _end_readings(self):
+        """Tell the controller that this reading is over: it leaves the controller's list, and none of
+        another front end is touched. The session stays, for the sound of the end that may be asked for now."""
         if not self.ids or self.session is None:
             return
+        ids, self.ids = list(self.ids), []
         try:
-            answer = client.command(self.session, "end", readings=list(self.ids))
+            answer = client.command(self.session, "end", readings=ids)
         except (OSError, ValueError):
             return  # no controller, no reading
         if isinstance(answer, dict) and isinstance(answer.get("moves"), int):
@@ -900,7 +917,9 @@ class Bridge:
         history = self._ask({"cmd": "history"})
         if history is None:
             return
-        found = {entry.get("id"): entry.get("status") for entry in history.get("history") or []
+        # A reading that a reader front end starts leaves the list when it ends; its fate is in `ended`.
+        found = {entry.get("id"): entry.get("status")
+                 for entry in list(history.get("ended") or []) + list(history.get("history") or [])
                  if isinstance(entry, dict)}
         # A reading that is not in the history any more is long since read.
         fates = [found.get(identifier, "played") for identifier in self.ids]

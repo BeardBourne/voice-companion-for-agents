@@ -126,6 +126,14 @@ what one number for both conversations costs. The number is the one the hello of
 and their installers refuse an engine with a lower one and advise updating it: a menu that read the list of an
 older engine would find no voice of the other sessions in any language.
 
+CONTROL is 12 since a reading that a reader front end starts leaves the list when it ends. The answer of `history`
+no longer lists such a reading once it has finished, was stopped or was replaced: its fate is in the new field
+`ended` ({id, status}), and `end` takes the readings it names out of the list as well as ending them. A bridge of
+number 11 that follows its reading through `history` would take one that was stopped for one long since read, and
+tell its front end `finished` where `stopped` is true. `ended` is a field an older copy drops without a word,
+which is the case this number is for. A controller of number 11 is asked to retire at the next reading, and the
+apps and their installers refuse an engine with a lower number and advise updating it.
+
 The hold of speech while a microphone is in use needed no number of its own. The
 `held` and `held_by` fields of `status` are answers that a copy which does not know
 them ignores.
@@ -193,7 +201,7 @@ number would make two copies that differ by it do that to each other whenever
 they take turns. A server that nobody uses leaves after fifteen minutes anyway.
 """
 
-CONTROL = 11
+CONTROL = 12
 ENGINE_SERVER = 1
 
 # The kinds of reading `enqueue` takes (see controller.py, where the rules of each are).

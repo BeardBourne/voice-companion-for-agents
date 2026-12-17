@@ -17,7 +17,7 @@ from voice_companion import sounding
 from voice_companion import state
 from voice_companion import voices
 
-SESSION = "vc-say"  # used when no session has the voice
+SESSION = "vc-say"  # the reader's own session: every reading a reader front end starts plays here
 NO_VOICE = ("No voice is installed, so nothing can be read. Install one with `vc setup piper` (neural), "
             "`vc setup kokoro` (neural, larger) or `vc setup espeak` (small, robotic).")
 # Why the controller did not take a reading (`why` in its answer), in words for the user.
@@ -48,19 +48,21 @@ def silent_reason(config, voice_language):
     return None if ok else "%s %s" % (what, fix)
 
 
-def target_session():
-    """Where to play: the session that has the voice, whether or not its controller runs now.
+def target_session(by="reader"):
+    """Where to play.
 
-    One voice at a time. Playing there puts the text in the same queue as the
-    readings of that session, under the same pause and interrupt keys; a
-    controller that is not running is started (client.enqueue does). One of our
-    own beside it would talk over it, since a ping or a reply of that session
-    starts the owner's controller too. The text is read in a session of its own
-    while nobody has the voice, and while a reading begun there then is still
-    going (it plays, is paused or has more waiting) and the owner's controller is
-    not running: starting that one would talk over it, so the text waits its turn
-    behind it. `stop` ends both, so `--now` reads in the owner's session.
+    A reading that a reader front end starts (`by` "reader": `vc say`, the Quick Action, the
+    reader bridge) plays in a session of its own, SESSION, whether or not an agent session has
+    the voice. It is one-time: it never joins the agent's queue or list, and the agent's readings
+    and pings wait for the voice in their own controller while it sounds. An agent's own reading
+    (`by` "agent", the speak tool) keeps the session that has the voice, whether or not its
+    controller runs now: a controller that is not running is started (client.enqueue does), and
+    the text is in the same queue as that session's replies. While nobody has the voice, and
+    while a reading begun there then is still going and the owner's controller is not running,
+    the text waits in SESSION: starting the owner's controller would talk over it.
     """
+    if by != "agent":
+        return SESSION
     owner = ownership.owner()
     if not owner:
         return SESSION
@@ -84,15 +86,19 @@ def read_aloud(source, now=False, kind="final", by="reader", label=None):
     """Speak `source`. Return (ok, a line for the user).
 
     The user asked for this reading, and it is read as a final reply unless the caller
-    says otherwise (see controller.KINDS): it is in the list that Previous and Next go
-    through, and it cuts an update or a step that plays and drops the ones that wait.
-    `now` stops what is being read first, wherever it sounds, and the reading takes the
-    voice (see sounding.py). Without it the reading waits its turn: behind what waits in its
-    session, and for the voice while the controller of another session has it.
+    says otherwise (see controller.KINDS): it cuts an update or a step that plays in its
+    controller and drops the ones that wait. `now` stops what is being read first, wherever
+    it sounds, and the reading takes the voice (see sounding.py). Without it the reading
+    waits its turn: behind what waits in its session, and for the voice while the controller
+    of another session has it.
 
-    `by` says who started the reading, for the state every front end shows (sounding.now): a
-    reader front end, as the command and the Quick Action are, unless the caller says "agent",
-    as the speak tool does. `label` is what a reader front end calls what it reads.
+    `by` says who started the reading, for the state every front end shows (sounding.now) and
+    for the session it plays in (target_session): a reader front end, as the command and the
+    Quick Action are, unless the caller says "agent", as the speak tool does. A reader
+    front end's reading is one-time: it plays in `SESSION`, is in the list while it goes on,
+    and leaves it when it ends, finished or stopped. An agent's reading plays in the session
+    that has the voice and is in its list as a final reply is. `label` is what a reader front
+    end calls what it reads.
     """
     if state.is_disabled():
         return False, "Voice Companion is off. Run `vc on` first."
@@ -119,7 +125,7 @@ def read_aloud(source, now=False, kind="final", by="reader", label=None):
     try:
         if now:
             stop()  # first: what was going on in a session of our own no longer keeps the text there
-        session = target_session()
+        session = target_session(by)
         reading_id = "say-" + hashlib.sha1(("%s|%f" % (text, time.time())).encode("utf-8")).hexdigest()[:12]
         result = client.enqueue(session, text, reading_id, config.get("voice"), state.speech_rate(config),
                                 kind=kind, language=voice_language, segments=segments if labelled else None,

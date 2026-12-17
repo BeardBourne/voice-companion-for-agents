@@ -225,7 +225,8 @@ def enqueue(session_id, text, reading_id, voice, rate, kind="final", language="e
 
     `kind` decides where the reading goes and what it cuts (protocol.KINDS, and
     the rules in controller.py): "final" (a final reply; a reading the user asked
-    for is one too, and is in the list that Previous and Next go through), "update"
+    for is one too, and an agent's is in the list that Previous and Next go through;
+    a reader front end's leaves that list when its text ends), "update"
     (what the agent writes between its tool calls), "prompt" (something waits for
     the user), "step" (what the agent is doing now) or "ping" (a line from another
     session). Any other kind is refused, and nothing is sent. Only a final reply is
@@ -260,8 +261,10 @@ def enqueue(session_id, text, reading_id, voice, rate, kind="final", language="e
     `by` "reader" says that a reader front end started the reading, as the bridge
     and `vc say` do, and `label` what that front end calls what it reads: the name
     of the app the text is in, say, and never text of the reading. The state that
-    every front end shows names it by them (see sounding.now). Any other reading is
-    an agent's, and is named by its session.
+    every front end shows names it by them (see sounding.now). A reader's reading
+    plays in a session of its own (see say.target_session) and is one-time: it leaves
+    the controller's list when its text ends. Any other reading is an agent's, and is
+    named by its session.
 
     The answer says `added`: True when the reading was taken, to play now or to
     wait its turn. While a microphone is in use no reading is taken (`why` is

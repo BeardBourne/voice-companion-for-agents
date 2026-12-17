@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.11
+
+2026-12-18. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### A page read aloud no longer swallows a reply
+
+Engine f89347d, protocol 12: a reading that a reader app starts leaves the list when it ends, and the reader apps of
+this release refuse an older engine and say to update it.
+
+- A page, a selection or a `vc say` text that is read aloud used to sit in the queue of the session that has the
+  voice. A reply of that session that came meanwhile waited behind it without a sound, and stopping the page dropped
+  the reply with it: Previous then went to the reply before. Such a reading now plays in a session of its own.
+- What comes while it sounds gives the arrival sound, once, and is read when the page finishes, is paused or is
+  stopped. It is in its own session's list, where Previous reaches it.
+- A page, a selection or a `vc say` text is one-time. When it has finished or was stopped it is gone from the list:
+  to hear it again, select it and play again. While it sounds the keys act on it, and afterwards they are with the
+  session they were with before.
+
 ## 0.2.10
 
 2026-12-18. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update

@@ -20,6 +20,16 @@ the voice to give way, with `interrupt`, and starts when the voice is free
 (Controller._take_voice). Whoever lets the voice go in order to take it says so first
 (`take_begins`): until that take has come, nothing that comes by itself starts.
 
+A reading that a reader front end starts (`vc say`, the Quick Action, the reader bridge) is
+one-time and sounds in a controller of its own (`vc-say`), whether or not an agent session
+has the voice: the agent's readings and pings wait for it in their own controller, and that
+controller gives the `arrived` sound once for each reading that comes to wait. While it sounds
+`key_session` gives it the keys, and the controller that holds the voice keeps the pointer
+the keys follow on its session, so that whoever stops what the voice was reading (the
+add-on's follow, when the user writes in a session) finds it. When it ends its controller
+puts that pointer back to the session with the voice (`ownership.owner`), or to nobody when
+there is none, and keeps no place of the reading in any list (see Controller._forget_reader).
+
 The controller that has the voice writes its session and its process number into the lock
 file, and takes them out when it lets go. So anybody can read who has the voice without
 locking anything: `holder`. Nothing of what is read is ever in that file.
@@ -302,8 +312,11 @@ def key_session(found=None):
 
     A paused reading lets the voice go, and what waited elsewhere is said meanwhile and makes
     its own session the last. The paused reading is still the one Play takes up when that is
-    over: the last session alone would leave it paused where no key reaches it. `found` is
-    what `records` gave, for a caller that has it.
+    over: the last session alone would leave it paused where no key reaches it. A reader's
+    reading marks its session current only while it sounds: when it ends, its controller puts
+    the pointer back to the session with the voice, the one pinned or the one the user last
+    wrote in, or to nobody when there is none. `found` is what `records` gave, for a caller
+    that has it.
     """
     def said(session):
         return (record(session) if found is None else found.get(session)) or {}

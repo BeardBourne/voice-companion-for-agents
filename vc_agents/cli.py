@@ -438,6 +438,9 @@ class AgentProfile(engine.Profile):
                               "Run install.ps1 once in the Voice Companion engine's folder. Until then the hooks do "
                               "nothing."))
             found.append((None, modes.BRIEF_NOT_WINDOWS, None))
+        if os.environ.get("VC_WSL_BRIDGE"):
+            found.append((True, "WSL bridge: commands from WSL %s run on Windows, through Windows Python"
+                          % (os.environ.get("VC_WSL_DISTRO") or "here"), None))
         owner = ownership.owner()
         found.append((None, "main session: %s" % (
             owner or "none yet; the next session that starts or that you send a message in becomes it"), None))

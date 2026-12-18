@@ -3,4 +3,10 @@
 # The choice is the engine's: the private environment made by `vc setup`, then
 # the system Python. It is made in one place, in the pinned copy of the engine.
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# Inside WSL the add-on's front end runs on Windows, under the Windows python.exe of the install:
+# bin/vc-wsl finds it and hands the command across interop, or falls back to the Linux add-on here
+# (VC_WSL_BRIDGE=off). Every other system runs the engine's choice of Python, as it always did.
+if [ "${VC_WSL_BRIDGE:-}" != off ] && [ -n "${WSL_DISTRO_NAME:-}" ] && [ -f "$ROOT/bin/vc-wsl" ]; then
+    exec sh "$ROOT/bin/vc-wsl" "$@"
+fi
 exec sh "$ROOT/vendor/bin/vc-python" "$@"

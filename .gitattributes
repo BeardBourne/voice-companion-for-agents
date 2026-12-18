@@ -2,6 +2,8 @@
 bin/vc text eol=lf
 bin/vc-hook text eol=lf
 bin/vc-python text eol=lf
+bin/vc-wsl text eol=lf
+bin/vc-wsl.py text eol=lf
 vendor/bin/vc text eol=lf
 vendor/bin/vc-python text eol=lf
 *.sh text eol=lf

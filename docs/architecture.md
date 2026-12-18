@@ -89,6 +89,13 @@ VS Code". Only program names are read.
   the "-ing" form, the started step of a task list, the kind of work a tool
   does, each a key of the engine's word list. It is for the rung of steps;
   `claude_code/step_hook.py` says them and arms the heartbeat of a turn.
+- `claude_code/command_output.py` reads what Claude Code's own commands show, such
+  as /recap, which run no hook: the start hook starts one process per session that
+  watches the end of its transcript for a command named in the setting
+  `read_commands` and the `local_command` entry after it, and reads that output as a
+  final reply in its session. It holds a lock on its marker in `watchers/`, and goes
+  when the session hook takes the marker away, when Claude Code's process is gone,
+  or when the transcript is.
 - `confirm.py` is Confirm, the dictation check, which is off until the user
   turns it on: the replies it settles at once (two lists, the settings
   `confirm_words` and `decline_words`, whose defaults are lines of the engine's

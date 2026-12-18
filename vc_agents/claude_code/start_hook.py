@@ -362,6 +362,8 @@ def main():
         sessions.note_start(session_id, cwd, title, source, transcript_path)
     else:
         sessions.note_prompt(session_id, cwd, title, own, transcript_path)
+    from vc_agents.claude_code import command_output
+    command_output.start(session_id, transcript_path)  # /recap and the like run no hook: their output is watched for
     if own:
         # The voice follows the user: this session is current now, and what the one it left
         # was reading stops. Silently.

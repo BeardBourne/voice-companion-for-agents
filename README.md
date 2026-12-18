@@ -66,11 +66,11 @@ next reply is read aloud; the first time, the voice also says how to stop a
 reading and how to change what is read.
 
 **On Linux, set up a voice once.** In Claude Code, type `/vc setup piper`; or,
-before any session, run the plugin's own copy in a terminal (0.2.11 is the
+before any session, run the plugin's own copy in a terminal (0.2.12 is the
 version that `claude plugin list` shows; use the one it shows you):
 
 ```sh
-~/.claude/plugins/cache/voice-companion/voice-companion/0.2.11/bin/vc setup piper
+~/.claude/plugins/cache/voice-companion/voice-companion/0.2.12/bin/vc setup piper
 ```
 
 Voice Companion ships no engine and no voice. A setup downloads an engine with
@@ -134,6 +134,13 @@ each turn, read in full.", and the reader app's menu shows the two settings the
 same way, as Agent Replies: How Much You Hear and How a Reply Is Read.
 And you can turn on [Confirm](#confirm), which checks what you dictated before
 the agent acts on it.
+
+What Claude Code's own `/recap` shows is read too, as a final reply, and the voice
+moves to that session, since you typed it there. Claude Code runs its own commands
+without the agent and tells a plugin nothing of them, so a small process per session
+watches the end of its transcript for them, and goes when the session ends. Other
+commands of Claude Code itself can be read the same way: `/vc config read-commands
+recap, context` adds `/context`, and `/vc config read-commands none` reads none.
 
 ### The agent's own words
 
@@ -569,6 +576,7 @@ a rare need, such as turning the media keys off.
 | `confirm` | off | The agent restates each new message and waits for your answer before it acts |
 | `confirm-words` | yes, y, go ahead, do it, go on, correct, right, you're right, you are right, you're correct, you are correct | With Confirm on, the replies that confirm a restated message at once, or say yes to a question the agent just asked, with commas between them: `/vc config confirm-words yes, sure, go ahead`. The list replaces the default, and `/vc config confirm-words ""` brings it back |
 | `decline-words` | cancel, no, never mind | The replies that drop it at once, or say no, the same way |
+| `read-commands` | recap | The commands of Claude Code itself whose output is read aloud, with commas between them: `/vc config read-commands recap, context`. `none` reads none, and `""` brings the default back |
 | `voice` | auto | A voice name, an identifier or an engine voice such as `kokoro:bf_emma`, or `auto` |
 | `voice.LANG` | auto | A voice for one language, for example `voice.ja` |
 | `others-voice.LANG` | auto | The voice of other sessions' pings and lines in one language, for example `others-voice.es`, as `/vc voice others` sets it for its voice's language; `auto` is the main session's voice |

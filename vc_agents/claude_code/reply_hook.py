@@ -600,6 +600,19 @@ def read_final(message, session_id, transcript_path=None, turn_key=None, config=
         _spoke(session_id, seconds)
 
 
+def read_aloud(text, session_id, reading_id, config):
+    """Read a text the user asked Claude Code to show, such as /recap's summary, as a final reply is read.
+    Return True when it was handed over."""
+    made = _final_reading((text or "").strip(), None, config, session_id=session_id)
+    if made is None or vc_state.is_disabled():
+        return False
+    spoken, segments, voice_language, seconds = made
+    if _enqueue_text(session_id, spoken, reading_id, kinds.FINAL, config, voice_language, segments=segments):
+        _spoke(session_id, seconds)
+        return True
+    return False
+
+
 def ping_final(message, session_id, target, name, transcript_path=None, turn_key=None, config=None, said=None):
     """Say the end of a turn as a ping through the voice of `target`: who replied, and its first paragraph.
 

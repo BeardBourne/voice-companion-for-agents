@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.12
+
+2026-12-18. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update
+voice-companion@voice-companion`, and start a new session.
+
+### /recap is read aloud
+
+Engine f89347d, protocol 12, as before.
+
+- What Claude Code's own `/recap` shows is read as a final reply, in the session where it was typed, which the voice
+  moves to. Claude Code runs its own commands without a hook, so a small process per session watches the end of its
+  transcript for them; it starts with the session or its next prompt, and goes when the session ends.
+- The setting `read-commands` names the commands read this way, `recap` by default: `/vc config read-commands
+  recap, context` adds `/context`, and `none` reads none.
+
 ## 0.2.11
 
 2026-12-18. To update: `claude plugin marketplace update voice-companion`, then `claude plugin update

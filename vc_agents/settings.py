@@ -17,7 +17,8 @@ is restated before the agent acts (see confirm.py). `confirm_words` and `decline
 replies that settle a restated message at once, and that answer a question the agent just asked
 of its own accord with no read-back, lists typed with commas between them; their defaults are
 lines of the engine's word list, words the user says, read when the settings are, and an empty or
-broken list is its default again.
+broken list is its default again. `read_commands` names the commands of Claude Code itself, such as /recap,
+whose output is read aloud (see claude_code/command_output.py); a word that is no command, such as none, reads none.
 """
 from voice_companion import state
 from voice_companion import words
@@ -41,6 +42,8 @@ SETTINGS = {
                       "the replies that confirm a restated message at once, or say yes to the agent's own question"),
     "decline_words": (_word_list("confirm.decline_words"), state.PHRASES,
                       "the replies that drop a restated message at once, or say no to the agent's own question"),
+    "read_commands": (["recap"], state.PHRASES,
+                      "the commands of Claude Code itself whose output is read aloud, such as recap; none reads none"),
 }
 
 

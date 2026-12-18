@@ -94,7 +94,8 @@ class SettingsTest(unittest.TestCase):
 
     def test_every_setting_of_the_table_is_the_engines_to_read_and_check(self):
         settings.register()
-        self.assertEqual(sorted(settings.SETTINGS), ["brief", "confirm", "confirm_words", "decline_words", "ladder"])
+        self.assertEqual(sorted(settings.SETTINGS), ["brief", "confirm", "confirm_words", "decline_words", "ladder",
+                                                    "read_commands"])
         self.assertEqual(state.EXTRA_SETTINGS["brief"], (False, "switch"))
         self.assertEqual(state.EXTRA_SETTINGS["ladder"], ("updates", ("ping", "final", "updates", "steps")))
         # A setting that the engine defines itself is not defined again here.

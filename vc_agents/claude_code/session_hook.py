@@ -37,6 +37,8 @@ def end_session(data, session_id, cwd):
             pass
     ownership.forget(session_id)
     sessions.forget(session_id)
+    from vc_agents.claude_code import command_output
+    command_output.stop(session_id)
     try:
         # A question kept for the end of the turn has no turn to end any more.
         from vc_agents.claude_code import reply_hook

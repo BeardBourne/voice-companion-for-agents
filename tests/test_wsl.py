@@ -349,15 +349,17 @@ class LauncherBridgeTest(unittest.TestCase):
         self.assertEqual(out["argv"], ["state"])
         self.assertEqual(out["env"]["VC_WSL_BRIDGE"], "off")
 
-    def test_codex_install_and_remove_stay_on_the_linux_side(self):
-        for args in (["codex", "install"], ["--session", "s", "codex", "remove", "--codex-home", "/home/u/x"]):
+    def test_harness_commands_stay_on_the_linux_side(self):
+        for args in (["codex"], ["codex", "install"], ["--session", "s", "codex", "remove", "--codex-home", "/home/u/x"],
+                     ["dsh"], ["dsh", "install", "--dsh-home", "/home/u/.dsh"], ["--session=s", "dsh", "remove"]):
             self.env["VC_HOME"] = os.path.join(self.dir, "linux-home")
             out = self.run_launcher(args)
             self.assertEqual(out["argv"], args)  # run by the Linux Python of the add-on, not the bridge
             self.assertEqual(out["env"]["VC_WSL_BRIDGE"], "off")
-        out = self.run_launcher(["say", "codex", "install"])
-        self.assertEqual(out["argv"], ["say", "codex", "install"])
-        self.assertEqual(out["env"]["VC_WSL_BRIDGE"], "1")
+        for args in (["say", "codex", "install"], ["say", "dsh", "install"]):
+            out = self.run_launcher(args)
+            self.assertEqual(out["argv"], args)
+            self.assertEqual(out["env"]["VC_WSL_BRIDGE"], "1")
 
 
 if __name__ == "__main__":

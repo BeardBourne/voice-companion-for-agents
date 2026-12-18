@@ -35,15 +35,20 @@ point, plugin root, config folder, the place, the harness) are passed to the
 Windows child through `WSLENV`, with `/w` and `/p` as appropriate; they are
 set by the launcher and need no setting from the user.
 
-## Codex and Claude Code
+## Codex, DeepSeek Harness and Claude Code
 
 - **Claude Code** inside WSL installs the plugin as usual. Its hooks run
   `bin/vc-hook` in WSL, which crosses to Windows as above.
-- **Codex** inside WSL: run `vc codex install` (or `remove`) in WSL. Those two
-  commands stay on the Linux side, because Codex's `hooks.json` and the stable
-  launcher live in the WSL home. The launcher they write runs the add-on's
-  `bin/vc-hook`, which finds WSL and crosses at hook time. A Codex plugin of
-  this add-on is run the same way.
+- **Codex** inside WSL: run `vc codex` (`install`, `remove`, or no action for
+  its status) in WSL. All `vc codex` commands stay on the Linux side, because
+  Codex's `hooks.json` and the stable launcher live in the WSL home. The
+  launcher they write runs the add-on's `bin/vc-hook`, which finds WSL and
+  crosses at hook time. A Codex plugin of this add-on is run the same way.
+- **DeepSeek Harness** inside WSL: `vc dsh install`, `remove` and its status
+  also stay on the Linux side. They write the POSIX launcher and the plug-in's
+  row into the WSL home's `.dsh` patch file (or `DSH_HOME`); the plug-in then
+  runs that launcher on each event, and it crosses to Windows at hook time just
+  as Codex's does.
 
 ## Fallback
 

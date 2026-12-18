@@ -8,9 +8,8 @@
 # command (cmd.exe is asked once, and the answer cached, to learn the Windows home).
 #
 # Fallback is all or nothing: interop off, no Windows install, or no Windows Python in it leaves the
-# command to the Linux add-on inside WSL, exactly as before. `vc codex install` and `vc codex
-# remove` always stay on the Linux side, because they write Codex's hooks file and stable launcher
-# in the WSL home.
+# command to the Linux add-on inside WSL, exactly as before. `vc codex` and `vc dsh` always stay on
+# the Linux side, because they inspect or change Codex's or DeepSeek Harness's files in the WSL home.
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 VC_WSL_CACHE_SECONDS=600
 
@@ -34,8 +33,9 @@ TARGET=${1:-}
 shift
 MODE=hook
 
-# `vc codex install` / `vc codex remove` run with the Linux add-on (its hooks file and launcher live in WSL).
-is_linux_codex() {
+# Harness installation and status belong to the Linux add-on inside WSL: their hooks file, launcher
+# and plug-in patch live with that harness in the WSL home, not in the Windows install.
+is_linux_harness() {
     while [ $# -gt 0 ]; do
         case "$1" in
         --session)
@@ -45,13 +45,7 @@ is_linux_codex() {
         --session=*|-*)
             shift
             ;;
-        codex)
-            shift
-            for WORD in "$@"; do
-                case "$WORD" in install|remove) return 0 ;; esac
-            done
-            return 1
-            ;;
+        codex|dsh) return 0 ;;
         *)
             return 1
             ;;
@@ -63,7 +57,7 @@ is_linux_codex() {
 case "$(basename -- "$TARGET")" in
 cli.py)
     MODE=cli
-    if is_linux_codex "$@"; then
+    if is_linux_harness "$@"; then
         fallback "$TARGET" "$@"
     fi
     ;;

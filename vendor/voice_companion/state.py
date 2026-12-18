@@ -774,8 +774,6 @@ def media_helper_pid():
     file proves nothing by itself: after a crash it can belong to any program,
     and that program must not be sent a signal.
     """
-    if platforms.IS_WINDOWS:
-        return None  # the media-key helper is the Mac's and Linux's (see keyhelper.py)
     pid = _pid(read_json(MEDIA_READY).get("pid"))
     if pid is None or not pid_alive(pid):
         return None

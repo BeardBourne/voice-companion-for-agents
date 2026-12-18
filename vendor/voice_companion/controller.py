@@ -142,10 +142,10 @@ CUT_PAUSE_MS = 300
 # stand-in: its default action is to be ignored, so an ask that arrives before
 # the stream listens is lost and never fatal, as with SIGINFO.
 CUT_SIGNAL = getattr(signal, "SIGINFO", getattr(signal, "SIGWINCH", None))
-# A Siri voice is spoken by one process for a whole run of chunks, fed as JSON
-# lines: one audio device for the reading, because a device opened for every
-# sentence ticks at every sentence end. VC_SPEECH_STREAM=0 brings back the
-# one-process-per-sentence way.
+# A Siri voice (and Windows's own voice) is spoken by one process for a whole run of chunks, fed
+# as JSON lines: one audio device for the reading, because a device opened for every sentence
+# ticks at every sentence end, and a Windows voice would also start PowerShell for every one.
+# VC_SPEECH_STREAM=0 brings back the one-process-per-sentence way.
 STREAM_ENABLED = os.environ.get("VC_SPEECH_STREAM", "1") != "0"
 MAX_AFTER_MS = 2000  # as long as the longest pause the renderer lets through
 # Commands that a listener uses to steer playback: the media keys and what the
@@ -243,14 +243,23 @@ def _spawn_speech(voice, rate, text, error_path=None, language="en", overrides=N
 
 
 def _streamable(voice, language="en", overrides=None):
-    """True when this voice's speech helper can speak a whole run in one process: speak.py, the Mac's helper."""
+    """True when this voice's speech helper can speak a whole run in one process.
+
+    speak.py is the Mac's helper; windows_voices.py on Windows is the same shape for Windows's own
+    voices: one helper for the reading, one PowerShell worker for the voice, the next sentence made
+    while the current one plays.
+    """
     if not STREAM_ENABLED:
-        return False  # no Windows voice is a speak.py helper, so none is streamed there
+        return False  # VC_SPEECH_STREAM=0: a sentence per process, as before
     try:
         command = voices.speech_command(voice, 204, language, overrides)
     except Exception:
         return False
-    return len(command) >= 2 and command[1].endswith("speak.py")
+    if len(command) < 2:
+        return False
+    if command[1].endswith("speak.py"):
+        return True
+    return sys.platform == "win32" and command[1].endswith("windows_voices.py")
 
 
 def _ends(language):
@@ -725,6 +734,7 @@ class Controller:
         # One speech process for a run of chunks (a Siri voice): see _streamable.
         self.stream_proc = None
         self.stream_buffer = b""
+        self.stream_control = False  # the open stream is asked to stop after a sentence on its input (Windows)
         self.stream_first = 0  # the chunk the open stream started with
         self.stream_fed = 0    # the last chunk index fed into the stream
         self.stream_done = -1  # the last chunk the stream has reported spoken
@@ -1111,8 +1121,12 @@ class Controller:
         may never begin the chunk it was given.
         """
         self._spawn_media()
-        command = voices.speech_command(reading.voice, reading.rate, reading.language, reading.overrides)
-        command = list(command) + ["--stream"]
+        command = list(voices.speech_command(reading.voice, reading.rate, reading.language, reading.overrides))
+        command = command + ["--stream"]
+        # Windows's own voice reads a control line on the stream's input: `{"end": true}` after the chunks
+        # (its input stays open for a cut) and `{"stop": true}` to stop after the sentence being said,
+        # since Windows has no signal for that. speak.py is asked with a signal instead.
+        control = sys.platform == "win32" and len(command) > 1 and command[1].endswith("windows_voices.py")
         errors = subprocess.DEVNULL
         handle = None
         error_path = self._error_path("replay" if replay else "live")
@@ -1139,7 +1153,11 @@ class Controller:
                                                         lead=lead if k == index else 0),
                                    "rate": chunk_rate, "volume": 1.0 if chunk_volume is None else chunk_volume})
                 proc.stdin.write((line + "\n").encode("utf-8"))
-            proc.stdin.close()
+            if control:
+                proc.stdin.write(b'{"end": true}\n')
+                proc.stdin.flush()
+            else:
+                proc.stdin.close()
         except OSError:
             pass
         if replay:
@@ -1156,6 +1174,7 @@ class Controller:
             reading.status = "playing"
         self.stream_proc = proc
         self.stream_buffer = b""
+        self.stream_control = control
         self.stream_first = index
         self.stream_fed = last
         self.stream_done = index - 1
@@ -1246,8 +1265,10 @@ class Controller:
             # The reading has been spoken through: let the process close on its
             # own (its tail flushes as it goes), and go on with the finish path.
             replay = self._stream_replays()
-            self.stream_proc = None
-            self.stream_buffer = b""
+            self._forget_stream()
+            # Where a pipe is read by a thread (Windows), the next stream makes its own reader; this one
+            # has had every report. It is left to finish with its process rather than closed under it.
+            self.stream_reader = None
             if replay:
                 self.dying.append(self.replay_proc)
                 self.replay_proc = None
@@ -1535,14 +1556,23 @@ class Controller:
         return reading is not None and any(reading.kind in CUTS[waiting.kind] for waiting in self.queue)
 
     def _stop_after_sentence(self):
-        """Ask the open stream to stop after the sentence it is saying (CUT_SIGNAL, see speak.py).
+        """Ask the open stream to stop after the sentence it is saying.
 
         A voice spoken one process a sentence needs no ask: the cut is made between two of its
         processes (see _finish_live and _finish_replay). The stream asked is the one the listener
-        hears, the live reading's or a replay's.
+        hears, the live reading's or a replay's. On macOS speak.py is asked with CUT_SIGNAL; on
+        Windows windows_voices.py is asked with a `{"stop": true}` line on its input, which keeps
+        stdin open until the stream has ended (see _spawn_stream).
         """
         proc = self.stream_proc
         if proc is None or proc is not self._active_proc() or self._active_paused() or proc.poll() is not None:
+            return
+        if self.stream_control:
+            try:
+                proc.stdin.write(b'{"stop": true}\n')
+                proc.stdin.flush()
+            except (OSError, ValueError):
+                pass  # its input has ended: the stream has said all it was fed, or is ending
             return
         if CUT_SIGNAL is None or platforms.IS_WINDOWS:
             return
@@ -1697,9 +1727,21 @@ class Controller:
         self._reap_replay()
 
     def _forget_stream(self):
-        """Forget the open stream without closing its pipe yet (see _stop_proc on Windows)."""
+        """Forget the open stream without closing its pipe yet (see _stop_proc on Windows).
+
+        Its input is closed, so a helper still reading it hears the end: a chunk it was fed but has
+        not begun is not begun, and a helper waiting for more input ends. `_stop_proc` on Windows
+        ends the process before closing the pipe its reader thread is on (see there).
+        """
+        proc = self.stream_proc
+        if proc is not None and proc.stdin is not None and not proc.stdin.closed:
+            try:
+                proc.stdin.close()
+            except (OSError, ValueError):
+                pass
         self.stream_proc = None
         self.stream_buffer = b""
+        self.stream_control = False
 
     def _stop_stream(self):
         """Forget the open stream, which has ended by itself."""

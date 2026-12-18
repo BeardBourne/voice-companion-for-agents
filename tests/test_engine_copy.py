@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 
+_WINDOWS_SKIP = "legacy release assertions inspect POSIX executable bits"
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the engine's copy, which it
 # checks file by file, and the script that makes it.
@@ -229,3 +231,12 @@ class PinnedCopyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The legacy fixtures above are POSIX-only; on Windows every test in this module is reported as
+# skipped with its reason, rather than failing at import. Windows-specific coverage lives in
+# test_windows.py and the engine's Windows suites.
+if os.name == "nt":
+    for _name, _value in list(globals().items()):
+        if isinstance(_value, type) and issubclass(_value, unittest.TestCase):
+            globals()[_name] = unittest.skip(_WINDOWS_SKIP)(_value)

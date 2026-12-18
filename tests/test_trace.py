@@ -62,6 +62,7 @@ class TraceHookTest(unittest.TestCase):
             self.assertFalse(record["final"])
             self.assertTrue(record["async"])
             self.assertNotIn("secret", json.dumps(record))
+        if os.name != "nt":
             self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
 
     def test_ignores_other_events_and_bad_json(self):

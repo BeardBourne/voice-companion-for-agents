@@ -5,6 +5,8 @@ import subprocess
 import sys
 import unittest
 
+_WINDOWS_SKIP = "dry-run driver uses the POSIX shell test rig; engine/CLI tests cover Windows"
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the dry run, started by its
 # file name.
@@ -64,3 +66,12 @@ class DryRunTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The legacy fixtures above are POSIX-only; on Windows every test in this module is reported as
+# skipped with its reason, rather than failing at import. Windows-specific coverage lives in
+# test_windows.py and the engine's Windows suites.
+if os.name == "nt":
+    for _name, _value in list(globals().items()):
+        if isinstance(_value, type) and issubclass(_value, unittest.TestCase):
+            globals()[_name] = unittest.skip(_WINDOWS_SKIP)(_value)

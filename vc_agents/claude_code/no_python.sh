@@ -8,14 +8,16 @@
 # starts says it.
 cat >/dev/null
 case "$1" in
-    */start_hook.py | */confirm_hook.py) ;;
+    */start_hook.py | */confirm_hook.py | start | confirm) ;;
     *) exit 0 ;;
 esac
 VC_DIR="${VC_HOME:-$HOME/.voice-companion}"
 if mkdir -p -m 700 "$VC_DIR" 2>/dev/null && (set -C; : > "$VC_DIR/no-python-said") 2>/dev/null; then
-    # The words are for the machine: the Command Line Tools are a Mac's, and the package manager is Linux's.
+    # The words are for the machine: the Command Line Tools are a Mac's, install.ps1 is Windows's, and the
+    # package manager is Linux's.
     case "$(uname -s)" in
         Darwin) line="Voice Companion needs Python 3, which comes with the Command Line Tools. Run xcode-select --install in a terminal." ;;
+        MINGW*|MSYS*) line="Voice Companion needs its own Python. Run install.ps1 once in the Voice Companion engine's folder, then start a new session." ;;
         *) line="Voice Companion needs Python 3. Install it with your package manager, for example: sudo apt install python3" ;;
     esac
     printf '{"systemMessage": "%s"}\n' "$line"

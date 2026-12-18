@@ -32,6 +32,7 @@ import os
 import stat
 import time
 
+from voice_companion import platforms
 from voice_companion import state as vc_state
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -39,6 +40,10 @@ SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "plugin")
 FILES = ("index.js", "package.json")
 FOLDER = os.path.join(vc_state.VC_HOME, "dsh")
 LAUNCHER = os.path.join(FOLDER, "vc-hook")
+LAUNCHER_WINDOWS = os.path.join(FOLDER, "vc-hook.cmd")
+LAUNCHER_HELPER = os.path.join(FOLDER, "vc-hook.py")
+# What the harness runs on this machine: the POSIX launcher on macOS and Linux, the batch launcher on Windows.
+ACTIVE_LAUNCHER = LAUNCHER_WINDOWS if platforms.IS_WINDOWS else LAUNCHER
 ADDON = os.path.join(FOLDER, "add-on")
 PLUGIN = os.path.join(FOLDER, "plugin")
 RECORD = os.path.join(FOLDER, "installed.json")
@@ -54,6 +59,7 @@ NOTE_EVERY = 60.0
 # The places a reader looks for, said as not seen yet until an event came from there.
 PLACES = ("the DeepSeek Harness app", "the browser")
 LAUNCHER_VERSION = 1
+WINDOWS_LAUNCHER_VERSION = 1
 
 _LAUNCHER = """#!/bin/sh
 # vc-dsh-hook %(version)d
@@ -73,6 +79,58 @@ cat >/dev/null
 exit 0
 """
 
+_LAUNCHER_WINDOWS = """@echo off
+rem vc-dsh-hook {version}
+rem Voice Companion's hook for DeepSeek Harness on Windows: the plug-in that `vc dsh install` named in the
+rem harness's list runs it for each event. This file stays here while the add-on moves on with its updates:
+rem it finds the add-on through the records in the voice's folder and hands the event to its own hook entry.
+rem No add-on, no sound.
+setlocal
+for %%I in ("%~dp0..") do set "VC_HOME=%%~fI"
+set "VC_AGENT=dsh"
+if exist "%VC_HOME%\\venv\\Scripts\\python.exe" goto vc_venv
+if exist "%VC_HOME%\\python\\python.exe" goto vc_bundled
+rem Without the engine's own Python the hook does nothing; the add-on's SessionStart says so once.
+more >nul 2>nul
+exit /b 0
+:vc_venv
+"%VC_HOME%\\venv\\Scripts\\python.exe" "%~dp0vc-hook.py" %*
+exit /b %ERRORLEVEL%
+:vc_bundled
+"%VC_HOME%\\python\\python.exe" "%~dp0vc-hook.py" %*
+exit /b %ERRORLEVEL%
+"""
+
+# The batch file cannot read a UTF-8 path (the add-on's folder is one) or pass Unicode arguments safely, so it
+# runs this small Python helper with the engine's interpreter. The helper finds the add-on through the records
+# in the voice's folder and runs the add-on's own hook with the same interpreter.
+_LAUNCHER_HELPER = """# vc-dsh-hook {version}: the stable launcher's Python helper (started by vc-hook.cmd beside this file).
+import os
+import subprocess
+import sys
+
+AGENT = "dsh"
+home = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+root = None
+for record in (os.path.join(home, AGENT, "add-on"), os.path.join(home, "plugin-root")):
+    try:
+        with open(record, "r", encoding="utf-8") as handle:
+            candidate = handle.read().strip()
+    except OSError:
+        continue
+    if candidate and os.path.isfile(os.path.join(candidate, "bin", "vc-hook.cmd")):
+        root = candidate
+        break
+if root is None:
+    sys.exit(0)  # no add-on: no sound
+name = sys.argv[1] if len(sys.argv) > 1 else "dsh"
+hook = os.path.join(root, "vc_agents", "claude_code", name + "_hook.py")
+if os.path.isfile(hook):
+    env = dict(os.environ, VC_HOME=home, VC_AGENT=AGENT)
+    sys.exit(subprocess.call([sys.executable, hook] + sys.argv[2:], env=env))
+sys.exit(0)
+"""
+
 RUN_HOW = ("Send a prompt in DeepSeek Harness. Its desktop app and its web screen load the plug-in by themselves "
            "a few seconds after this; if nothing is heard, quit DeepSeek Harness and open it again.")
 NOT_RUN = "DeepSeek Harness has not run it since it was written."
@@ -90,7 +148,7 @@ def row(indent=""):
              "    - id: %s" % ROW_ID,
              "      name: %s" % json.dumps(os.path.join(PLUGIN, "index.js")),
              "      config:",
-             "        hook: %s" % json.dumps(LAUNCHER),
+             "        hook: %s" % json.dumps(ACTIVE_LAUNCHER),
              END]
     return "".join(indent + line + "\n" for line in lines)
 
@@ -200,9 +258,17 @@ def write_files():
 
     Return True when the plug-in's copy changed: a harness that runs has the old one loaded."""
     os.makedirs(PLUGIN, mode=0o700, exist_ok=True)
-    launcher = _LAUNCHER % {"version": LAUNCHER_VERSION}
-    if _read(LAUNCHER) != launcher:
-        _write(LAUNCHER, launcher, 0o755)
+    if platforms.IS_WINDOWS:
+        launcher = _LAUNCHER_WINDOWS.format(version=WINDOWS_LAUNCHER_VERSION)
+        if _read(LAUNCHER_WINDOWS) != launcher:
+            _write(LAUNCHER_WINDOWS, launcher)
+        helper = _LAUNCHER_HELPER.format(version=WINDOWS_LAUNCHER_VERSION)
+        if _read(LAUNCHER_HELPER) != helper:
+            _write(LAUNCHER_HELPER, helper)
+    else:
+        launcher = _LAUNCHER % {"version": LAUNCHER_VERSION}
+        if _read(LAUNCHER) != launcher:
+            _write(LAUNCHER, launcher, 0o755)
     _write(ADDON, ROOT)
     changed = False
     for name in FILES:
@@ -245,7 +311,7 @@ def install(given_home=None):
     lines = ["Voice Companion's plug-in is named in %s." % path if changed else
              "Voice Companion's plug-in was named in %s already." % path,
              "It is %s, and it hands each event to %s: both stay where they are when the add-on updates." %
-             (os.path.join(PLUGIN, "index.js"), LAUNCHER)]
+             (os.path.join(PLUGIN, "index.js"), ACTIVE_LAUNCHER)]
     if updated:
         lines.append("The plug-in itself changed: quit DeepSeek Harness and open it again to load the new one.")
     lines += proof_lines(written) or [NOT_RUN, RUN_HOW]
@@ -292,7 +358,8 @@ def remove(given_home=None):
     else:
         said.append("%s names no plug-in of Voice Companion's." % path)
     if code == 0:
-        for leftover in (RECORD, ADDON, LAUNCHER, RUNS) + tuple(os.path.join(PLUGIN, name) for name in FILES):
+        for leftover in (RECORD, ADDON, LAUNCHER, LAUNCHER_WINDOWS, LAUNCHER_HELPER, RUNS) + tuple(
+                os.path.join(PLUGIN, name) for name in FILES):
             try:
                 os.unlink(leftover)
             except OSError:
@@ -309,7 +376,7 @@ def remove(given_home=None):
 def installed_patch_file():
     """The patch file that names Voice Companion's plug-in, as `vc dsh install` recorded it; None when none does."""
     path = vc_state.read_json(RECORD).get("patch_file")
-    if not isinstance(path, str) or not os.path.isfile(LAUNCHER):
+    if not isinstance(path, str) or not os.path.isfile(ACTIVE_LAUNCHER):
         return None
     text = _read(path)
     return path if text and has_row(text) else None
@@ -369,7 +436,7 @@ def doctor_lines():
     found = []
     path = installed_patch_file()
     if path:
-        found.append((None, "DeepSeek Harness: plug-in named in %s, through %s" % (path, LAUNCHER), None))
+        found.append((None, "DeepSeek Harness: plug-in named in %s, through %s" % (path, ACTIVE_LAUNCHER), None))
         proof = proof_lines(_written(record))
         if proof:
             found.append((True, proof[0].rstrip("."), None))

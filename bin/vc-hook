@@ -13,5 +13,19 @@ fi
 # Python's place: the session is told once (see the script).
 VC_NO_PYTHON="$ROOT/vc_agents/claude_code/no_python.sh"
 export VC_NO_PYTHON
+# On Windows under Git Bash the interpreter is the engine's own: the private environment `vc setup` made, or
+# the Python that install.ps1 put in %VC_HOME%\python. With neither, a hook does nothing, and a session's
+# start says so once (no_python.sh). A Python on PATH is not the add-on's on Windows.
+case "$(uname -s)" in
+MINGW*|MSYS*)
+    VC_DIR="${VC_HOME:-$HOME/.voice-companion}"
+    if command -v cygpath >/dev/null 2>&1; then
+        VC_UNIX=$(cygpath -u "$VC_DIR" 2>/dev/null) && VC_DIR="$VC_UNIX"
+    fi
+    if [ ! -f "$VC_DIR/venv/Scripts/python.exe" ] && [ ! -f "$VC_DIR/python/python.exe" ]; then
+        exec sh "$VC_NO_PYTHON" "$HOOK"
+    fi
+    ;;
+esac
 # exec, so that the hook is this one process: whatever ends it on its timeout ends Python too.
 exec sh "$ROOT/bin/vc-python" "$HOOK"

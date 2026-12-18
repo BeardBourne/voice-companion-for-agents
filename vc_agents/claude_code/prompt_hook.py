@@ -33,6 +33,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 
 from voice_companion import ownership  # noqa: E402
+from voice_companion import platforms  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
 from vc_agents import harness  # noqa: E402
 from vc_agents import kinds  # noqa: E402
@@ -110,6 +111,22 @@ def _say_in_background(session_id, line, seed, config, cwd=None, transcript_path
     `elsewhere` is for a session that does not have the voice: the line goes through the voice
     that says its pings, after its name ("Voice companion engine waits for you. ...").
     """
+    if platforms.IS_WINDOWS:
+        from vc_agents.claude_code import reply_hook
+        if elsewhere:
+            from vc_agents.claude_code import sessions
+            work, args, module = sessions.say_elsewhere, (session_id, cwd, transcript_path, line, seed, config), \
+                "vc_agents.claude_code.sessions"
+        else:
+            work, args, module = say_line, (session_id, line, seed, config), "vc_agents.claude_code.prompt_hook"
+        try:
+            reply_hook.call_in_background(work, args, module=module)
+        except OSError:
+            try:
+                work(*args)  # no detached worker could start: say it here
+            except Exception:
+                pass
+        return
     if not _in_background():
         return
     try:
@@ -188,6 +205,7 @@ def on_notification(data, session_id, cwd):
 
 
 def main():
+    platforms.utf8_stdio()
     raw = sys.stdin.buffer.read()
     try:
         data = json.loads(raw.decode("utf-8", "replace")) if raw.strip() else {}

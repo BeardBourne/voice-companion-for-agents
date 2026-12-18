@@ -29,6 +29,7 @@ import os
 import socket
 import time
 
+from voice_companion import platforms
 from voice_companion import state
 
 KEYS = ("play",)  # the keys a front end may take
@@ -58,15 +59,13 @@ class Listener:
         self.keys = tuple(keys)
         self.pid = os.getpid()
         self.path = socket_path(self.pid)
+        self.token = None  # the token every key must carry on Windows (see platforms.datagram_bind)
         os.makedirs(DIR, mode=0o700, exist_ok=True)
+        self.sock = platforms.datagram_socket()
         try:
-            os.unlink(self.path)  # left by a process of the same number that was killed
-        except FileNotFoundError:
-            pass
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-        try:
-            self.sock.bind(self.path)
-            os.chmod(self.path, 0o600)
+            # On Windows a loopback UDP port with a token in the endpoint file at self.path; on a Unix socket,
+            # the socket itself at self.path.
+            self.token = platforms.datagram_bind(self.sock, self.path)
             self.sock.setblocking(False)
             state.write_json(_entry_path(self.pid), {
                 "pid": self.pid, "socket": self.path, "keys": list(self.keys),
@@ -83,14 +82,19 @@ class Listener:
         found = []
         while True:
             try:
-                data = self.sock.recv(4096)
+                if self.token is not None:
+                    data = self.sock.recvfrom(4096)[0]
+                else:
+                    data = self.sock.recv(4096)
             except OSError:  # nothing more now (BlockingIOError), or the socket is gone
                 break
             try:
                 message = json.loads(data.decode("utf-8"))
             except ValueError:
                 continue
-            if isinstance(message, dict) and message.get("key") in self.keys:
+            if not isinstance(message, dict) or not platforms.authorized(message, self.token):
+                continue
+            if message.get("key") in self.keys:
                 session = message.get("session")
                 found.append((message["key"], session if isinstance(session, str) and session else None))
         return found
@@ -156,12 +160,12 @@ def ask(key, session):
     A bridge whose socket nobody listens on any more (its process number was taken by another
     program) loses its entry, and the next one is tried.
     """
-    message = json.dumps({"key": key, "session": session}).encode("utf-8")
+    message = {"key": key, "session": session}
     for entry in entries(key):
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        sock = platforms.datagram_socket()
         try:
             sock.setblocking(False)
-            sock.sendto(message, entry["socket"])
+            platforms.datagram_send(sock, entry["socket"], message)
             return True
         except (ConnectionRefusedError, FileNotFoundError):
             _forget(_entry_path(entry["pid"]), entry)

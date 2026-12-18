@@ -168,6 +168,7 @@ from voice_companion import client
 from voice_companion import cues
 from voice_companion import keyhelper
 from voice_companion import ownership
+from voice_companion import platforms
 from voice_companion import prepare
 from voice_companion import protocol
 from voice_companion import readers
@@ -247,6 +248,8 @@ class _Lines:
         self.fd = fd
         self.pending = b""
         self.eof = False
+        # Windows selects on sockets only: a thread reads the pipe there (see platforms.PipeReader).
+        self.reader = platforms.PipeReader(fd) if not platforms.pipe_selectable(fd) else None
 
     def wait(self, seconds, also=None):
         """The whole lines that have arrived, waiting up to `seconds` for something to come.
@@ -254,16 +257,23 @@ class _Lines:
         `also` is something more to wait for, with a fileno(): the socket keys arrive on.
         """
         if not self.eof:
-            try:
-                ready = select.select([self.fd] + ([also] if also is not None else []), [], [], seconds)[0]
-                if self.fd in ready:
-                    chunk = os.read(self.fd, 65536)
-                    if chunk:
-                        self.pending += chunk
-                    else:
-                        self.eof = True
-            except (OSError, ValueError):
-                self.eof = True
+            if self.reader is not None:
+                chunk = self.reader.read_available(wait=seconds, also=also)  # the socket keys arrive on waits too
+                if chunk:
+                    self.pending += chunk
+                elif self.reader.eof:
+                    self.eof = True
+            else:
+                try:
+                    ready = select.select([self.fd] + ([also] if also is not None else []), [], [], seconds)[0]
+                    if self.fd in ready:
+                        chunk = os.read(self.fd, 65536)
+                        if chunk:
+                            self.pending += chunk
+                        else:
+                            self.eof = True
+                except (OSError, ValueError):
+                    self.eof = True
         lines = self.pending.split(b"\n")
         self.pending = lines.pop()  # what has no end yet
         if self.eof and self.pending:
@@ -992,14 +1002,17 @@ def serve(stdin=None, stdout=None):
     The status is 0 when the front end quit, closed standard input or went away, and 1 only for a
     failure, which is written to standard error.
     """
+    platforms.utf8_stdio()
     client.PATIENCE = min(client.PATIENCE or PATIENCE, PATIENCE)
     bridge = Bridge(_writer(sys.stdout.fileno() if stdout is None else stdout))
     lines = _Lines(sys.stdin.fileno() if stdin is None else stdin)
-    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    for number in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", None)):
+        if number is None:
+            continue
         try:
             signal.signal(number, bridge.stop_soon)
-        except ValueError:
-            pass  # not the main thread
+        except (ValueError, OSError):
+            pass  # not the main thread, or a signal Windows has not
     code = 0
     try:
         bridge.run(lines)

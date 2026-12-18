@@ -27,6 +27,7 @@ for _folder_name in (os.path.join(ROOT, "vendor"), ROOT):
         sys.path.insert(0, _folder_name)
 from voice_companion import cli as engine  # noqa: E402
 from voice_companion import ownership  # noqa: E402
+from voice_companion import platforms  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
 from vc_agents import confirm  # noqa: E402
 from vc_agents import modes  # noqa: E402
@@ -234,6 +235,9 @@ def off(_args):
 def brief_command(args):
     """`vc brief [on | off]`: the agent gives a spoken version of each final reply; with no word it turns the other way."""
     wanted = getattr(args, "state", None)
+    if platforms.IS_WINDOWS and wanted != "off":
+        print(modes.BRIEF_NOT_WINDOWS)
+        return 0
     on = (not settings.load().get("brief")) if wanted is None else wanted == "on"
     vc_state.save_config({"brief": on})
     print(modes.describe(settings.load()))
@@ -424,6 +428,16 @@ class AgentProfile(engine.Profile):
                 found.append((not _prompt_hook_quiet(args), "the prompt hook runs in this session",
                               "Type /reload-plugins, or start a new session."))
         found.append((None, "plugin: version %s, in %s" % (_plugin_version(), ROOT), None))
+        if platforms.IS_WINDOWS:
+            python = private_python()
+            if python:
+                found.append((True, "Python: %s" % python, None))
+            else:
+                found.append((False, "Python: the engine's own Python is not installed; there is no %s" %
+                              os.path.join(vc_state.VC_HOME, "python", "python.exe"),
+                              "Run install.ps1 once in the Voice Companion engine's folder. Until then the hooks do "
+                              "nothing."))
+            found.append((None, modes.BRIEF_NOT_WINDOWS, None))
         owner = ownership.owner()
         found.append((None, "main session: %s" % (
             owner or "none yet; the next session that starts or that you send a message in becomes it"), None))
@@ -451,6 +465,18 @@ def _plugin_version():
             return json.load(handle).get("version") or "unknown"
     except (OSError, ValueError, AttributeError):
         return "unknown"
+
+
+def private_python():
+    """The engine's own interpreter for the hooks on Windows: the private environment `vc setup` made, or the
+    Python that install.ps1 put in %VC_HOME%\\python. None when neither is there (and always off Windows)."""
+    if not platforms.IS_WINDOWS:
+        return None
+    for path in (os.path.join(vc_state.VC_HOME, "venv", "Scripts", "python.exe"),
+                 os.path.join(vc_state.VC_HOME, "python", "python.exe")):
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 PROFILE = AgentProfile()

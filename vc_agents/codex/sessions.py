@@ -30,12 +30,12 @@ vc_agents/dsh/hooks.py). The launcher of its hook says which agent it is (VC_AGE
 keeps the agent's name, and everywhere "Codex" is said above, that name is said in its place: "Demo app,
 DeepSeek Harness in the browser", "Demo app in the DeepSeek Harness app".
 """
-import fcntl
 import os
 import re
 import time
 
 from voice_companion import ownership
+from voice_companion import platforms
 from voice_companion import standing
 from voice_companion import state as vc_state
 from vc_agents import pings
@@ -65,12 +65,12 @@ class _Locked:
     def __enter__(self):
         vc_state.ensure_dirs()
         self.handle = open(LOCK, "a+", encoding="utf-8")
-        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        platforms.lock(self.handle)
         return self
 
     def __exit__(self, *_exc):
         try:
-            fcntl.flock(self.handle, fcntl.LOCK_UN)
+            platforms.unlock(self.handle)
         finally:
             self.handle.close()
         return False
@@ -329,6 +329,14 @@ def relist(session_id, path, config):
     if not path:
         return
     from vc_agents.claude_code import reply_hook
+    if platforms.IS_WINDOWS:
+        try:
+            reply_hook.call_in_background(_relist_now, (session_id, path, config),
+                                          module="vc_agents.codex.sessions")
+            return
+        except OSError:
+            _relist_now(session_id, path, config)  # no detached worker could start: do it here
+            return
     try:
         worker = reply_hook.detach()
     except OSError:
@@ -336,6 +344,15 @@ def relist(session_id, path, config):
     if not worker:
         os.wait()
         return
+    try:
+        _relist_now(session_id, path, config)
+    finally:
+        os._exit(0)
+
+
+def _relist_now(session_id, path, config):
+    """The work of relist, in the process that makes the list (the worker, or the one hook that could not split)."""
+    from vc_agents.claude_code import reply_hook
     try:
         import hashlib
         from voice_companion import client
@@ -355,5 +372,3 @@ def relist(session_id, path, config):
             client.relist(session_id, readings, config.get("voice") or voices.AUTO, vc_state.speech_rate(config))
     except Exception:
         pass
-    finally:
-        os._exit(0)

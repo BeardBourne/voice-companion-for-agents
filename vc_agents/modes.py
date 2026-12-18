@@ -23,6 +23,10 @@ This module only names things and words them. What is read at each rung is the
 hooks' (see claude_code/reply_hook.py and claude_code/step_hook.py).
 """
 
+# Brief needs the speak tool's server, which the plugin's manifest starts with `sh` outside the hook shell: on
+# Windows that command is not there, so Brief is not on Windows yet (see cli.py and the README).
+BRIEF_NOT_WINDOWS = "Brief is not on Windows yet, so a reply is read in full."
+
 # The rungs of the ladder, least first: name -> what is read there, with the final reply read in {how}: full or brief.
 RUNGS = (
     ("ping", "the first paragraph when a turn ends, and one line when something waits for you"),

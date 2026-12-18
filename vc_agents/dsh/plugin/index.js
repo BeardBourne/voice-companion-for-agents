@@ -33,6 +33,9 @@ import { join } from "node:path";
 
 export const name = "voice-companion";
 
+// On Windows there is no /bin/sh for the harness to run the hook with, and a .cmd launcher runs through cmd.exe.
+const WINDOWS = process.platform === "win32";
+
 // The kind of the message that asks the agent for a spoken version: the harness's screen shows no such message.
 export const SOURCE = "voice-companion";
 // How long the end of a turn waits for the hook's answer, and how long a hook may hold the ones behind it, ms.
@@ -89,7 +92,9 @@ export function apply(ctx, config = {}) {
   const forced = environ.VC_ATTENDED;
   const listens = forced === undefined ? !scripted : !["0", "false", "no", "off", ""].includes(forced.trim().toLowerCase());
   if (ON.has((environ.VC_OFF ?? "").trim().toLowerCase()) || !listens) return;
-  const hook = typeof config.hook === "string" && config.hook ? config.hook : join(homedir(), ".voice-companion", "dsh", "vc-hook");
+  const hook = typeof config.hook === "string" && config.hook
+    ? config.hook
+    : join(homedir(), ".voice-companion", "dsh", WINDOWS ? "vc-hook.cmd" : "vc-hook");
   const quick = Number(config.quick) > 0 ? Number(config.quick) : QUICK;
   const settle = config.settle !== undefined && Number(config.settle) >= 0 ? Number(config.settle) : SETTLE;
   const sessions = new Map();
@@ -159,10 +164,22 @@ export function apply(ctx, config = {}) {
       };
       const timer = setTimeout(finish, quick);
       try {
-        child = spawn("/bin/sh", [hook, "dsh"], {
-          stdio: ["pipe", wants ? "pipe" : "ignore", "ignore"],
-          env: { ...environ, VC_AGENT: "dsh" },
-        });
+        if (WINDOWS) {
+          // cmd.exe /d /s /c with the quoted launcher: the double quoting is cmd's rule for /c when the program
+          // itself is quoted. No shell is involved beyond this one command line, and no console window shows.
+          const comspec = environ.ComSpec || environ.COMSPEC || "cmd.exe";
+          child = spawn(comspec, ["/d", "/s", "/c", `""${hook}" dsh"`], {
+            stdio: ["pipe", wants ? "pipe" : "ignore", "ignore"],
+            env: { ...environ, VC_AGENT: "dsh" },
+            windowsHide: true,
+            windowsVerbatimArguments: true,
+          });
+        } else {
+          child = spawn("/bin/sh", [hook, "dsh"], {
+            stdio: ["pipe", wants ? "pipe" : "ignore", "ignore"],
+            env: { ...environ, VC_AGENT: "dsh" },
+          });
+        }
       } catch {
         finish();
         return;

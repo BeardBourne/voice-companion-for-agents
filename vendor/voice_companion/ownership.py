@@ -18,10 +18,10 @@ Files, all in VC_HOME and all free of the text that is read:
   owner.json     the owning session, or a short hand-off note after /clear
   sessions.json  sessions seen recently: folder, title and last activity
 """
-import fcntl
 import os
 import time
 
+from voice_companion import platforms
 from voice_companion import state
 
 OWNER = os.path.join(state.VC_HOME, "owner.json")
@@ -60,12 +60,12 @@ class _Locked:
             os.chmod(LOCK, 0o600)
         except OSError:
             pass
-        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        platforms.lock(self.handle)
         return self
 
     def __exit__(self, *_exc):
         try:
-            fcntl.flock(self.handle, fcntl.LOCK_UN)
+            platforms.unlock(self.handle)
         finally:
             self.handle.close()
         return False
@@ -127,11 +127,8 @@ def forget(session_id):
 
 
 def boot_time():
-    """When this Mac started, in seconds since 1970, or None if unknown."""
-    try:
-        return time.time() - time.clock_gettime(time.CLOCK_MONOTONIC)
-    except (AttributeError, OSError):
-        return None
+    """When this machine started, in seconds since 1970, or None if unknown."""
+    return platforms.machine_start_time()
 
 
 def _restarted(record):

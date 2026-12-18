@@ -26,7 +26,10 @@ arbitration (hotkeys.py): ⌃⌥R does exactly what Play does, and ⌃⌥V turns
 on or off. After music or a video played, macOS gives it the media key; these still come here.
 """
 import argparse
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows: these modules are never used there
+    fcntl = None
 import os
 import subprocess
 import sys
@@ -44,8 +47,11 @@ try:
     import AppKit
     import MediaPlayer
 except Exception as error:  # pragma: no cover - platform guard
-    print(f"media helper unavailable: {error}", file=sys.stderr)
-    raise SystemExit(1)
+    # Imported cleanly off the Mac too (the module is never used there): main() says what is missing.
+    AppKit = MediaPlayer = None
+    _MISSING = error
+else:
+    _MISSING = None
 
 GESTURE_WINDOW = 0.45
 POLL_INTERVAL = 0.2
@@ -336,6 +342,9 @@ def probe():
 
 
 def main(argv=None):
+    if _MISSING is not None:
+        print(f"media helper unavailable: {_MISSING}", file=sys.stderr)
+        return 1
     parser = argparse.ArgumentParser(prog="vc media", description=__doc__)
     parser.add_argument("--session", default=None)
     parser.add_argument("--probe", action="store_true")

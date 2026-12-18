@@ -33,7 +33,6 @@ process, and what it has to say while another controller has the voice waits
 """
 import argparse
 import collections
-import fcntl
 import json
 import os
 import re
@@ -53,6 +52,7 @@ from voice_companion import keyhelper  # noqa: E402
 from voice_companion import languages  # noqa: E402
 from voice_companion import microphone  # noqa: E402
 from voice_companion import ownership  # noqa: E402
+from voice_companion import platforms  # noqa: E402
 from voice_companion import protocol  # noqa: E402
 from voice_companion import readers  # noqa: E402
 from voice_companion import sounding  # noqa: E402
@@ -79,6 +79,15 @@ ITEM_PAUSE_MS = 450
 PARAGRAPH_MS = 700
 PAUSE_SETTLE = float(os.environ.get("VC_PAUSE_SETTLE") or "0.2")
 RESUME_MODE = os.environ.get("VC_RESUME_MODE") or "restart"
+
+
+def _restart_mode():
+    """True when pause ends the speech process and resume starts its sentence again.
+
+    Where a process cannot be suspended (Windows has no SIGSTOP), pause always ends it and
+    resume starts the sentence again, whatever RESUME_MODE says.
+    """
+    return RESUME_MODE == "restart" or not platforms.can_suspend()
 # A controller with nothing to play for this long exits; the next reading
 # starts a fresh one. Zero keeps it forever.
 IDLE_EXIT = float(os.environ.get("VC_IDLE_EXIT") or "3600")
@@ -132,7 +141,7 @@ CUT_PAUSE_MS = 300
 # SIGINFO is macOS's; Linux has no such signal. SIGWINCH is the portable
 # stand-in: its default action is to be ignored, so an ask that arrives before
 # the stream listens is lost and never fatal, as with SIGINFO.
-CUT_SIGNAL = getattr(signal, "SIGINFO", signal.SIGWINCH)
+CUT_SIGNAL = getattr(signal, "SIGINFO", getattr(signal, "SIGWINCH", None))
 # A Siri voice is spoken by one process for a whole run of chunks, fed as JSON
 # lines: one audio device for the reading, because a device opened for every
 # sentence ticks at every sentence end. VC_SPEECH_STREAM=0 brings back the
@@ -164,6 +173,13 @@ if sys.platform == "darwin":
     CHIME = "/System/Library/Sounds/Tink.aiff"
     CHIME_VOLUME = "0.3"
     SOUND_PLAYER = os.environ.get("VC_SOUND") or ("" if voices.STUBBED else "/usr/bin/afplay")
+elif sys.platform == "win32":
+    # Windows has no chime file: its own notification sound plays by name. The three short sounds
+    # play WAV files through winsound, a small helper process of Python's own (see _play).
+    # VC_SOUND may name a stand-in.
+    CHIME = "SystemNotification"
+    CHIME_VOLUME = ""
+    SOUND_PLAYER = os.environ.get("VC_SOUND") or ("" if voices.STUBBED else "winsound")
 else:
     # Linux desktops that follow freedesktop keep their sounds here. The
     # PipeWire or PulseAudio player takes no level: the file is already quiet.
@@ -171,6 +187,8 @@ else:
     CHIME_VOLUME = ""
     SOUND_PLAYER = os.environ.get("VC_SOUND") or (
         "" if voices.STUBBED else (shutil.which("paplay") or shutil.which("pw-play") or ""))
+WINSOUND_PLAY = "import sys, winsound; winsound.PlaySound(sys.argv[1], winsound.SND_FILENAME)"
+WINSOUND_ALIAS = "import sys, winsound; winsound.PlaySound(sys.argv[1], winsound.SND_ALIAS)"
 
 
 # Three more short sounds, one meaning each (see Controller._sound, and docs/architecture.md, "One voice
@@ -210,8 +228,8 @@ def _spawn_speech(voice, rate, text, error_path=None, language="en", overrides=N
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=errors,
-            start_new_session=True,
             env=None if volume is None else dict(os.environ, VC_VOLUME="%.2f" % volume),
+            **platforms.child_kwargs()
         )
     finally:
         if handle is not None:
@@ -225,9 +243,9 @@ def _spawn_speech(voice, rate, text, error_path=None, language="en", overrides=N
 
 
 def _streamable(voice, language="en", overrides=None):
-    """True when this voice's speech helper can speak a whole run in one process."""
+    """True when this voice's speech helper can speak a whole run in one process: speak.py, the Mac's helper."""
     if not STREAM_ENABLED:
-        return False
+        return False  # no Windows voice is a speak.py helper, so none is streamed there
     try:
         command = voices.speech_command(voice, 204, language, overrides)
     except Exception:
@@ -556,15 +574,12 @@ _CONTROL_SUFFIXES = (".sock.lock", ".media.json", ".live.err", ".replay.err", ".
 
 
 def _socket_alive(path):
-    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    probe.settimeout(0.2)
     try:
-        probe.connect(path)
-        return True
+        probe, _token = platforms.connect(path, timeout=0.2)
     except OSError:
         return False
-    finally:
-        probe.close()
+    probe.close()
+    return True
 
 
 def prune_control_dir(keep_key):
@@ -776,6 +791,8 @@ class Controller:
         # controllers, opened in start(): a controller that does not serve, as a test drives one, shuts
         # nobody out and waits for nobody.
         self.one_voice = None
+        self.token = None  # the token every request must carry on a Windows endpoint (see platforms.bind_endpoint)
+        self.stream_reader = None  # reads a stream's pipe where select cannot (Windows; see _drain_stream)
         self.reader_followed = False  # the pointer is on this session because of a reader's reading (see _current_back)
         self.voice_elsewhere = False  # what was to start last found the voice with another controller
         self.voice_free_since = None  # when a reading that waits first found the voice free (see _voice_settled)
@@ -796,43 +813,35 @@ class Controller:
         deadline = time.time() + LOCK_PATIENCE
         while True:
             try:
-                fcntl.flock(self.lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held = platforms.try_lock(self.lock_handle)
+            except OSError:  # the lock cannot be used here: serve anyway, as before there was a rule
+                held = True
+            if held:
                 break
-            except OSError:  # BlockingIOError: another controller has it
-                if time.time() >= deadline:
-                    self.lock_handle.close()
-                    self.lock_handle = None
-                    return 1
-                time.sleep(0.05)
+            if time.time() >= deadline:
+                self.lock_handle.close()
+                self.lock_handle = None
+                return 1
+            time.sleep(0.05)
         try:
             os.chmod(self.sock_path + ".lock", 0o600)
         except OSError:
             pass
         if os.path.exists(self.sock_path):
-            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            probe.settimeout(0.3)
-            try:
-                probe.connect(self.sock_path)
-                probe.close()
+            if platforms.endpoint_answers(self.sock_path, timeout=0.3):
                 try:
-                    fcntl.flock(self.lock_handle, fcntl.LOCK_UN)
+                    platforms.unlock(self.lock_handle)
                     self.lock_handle.close()
                 except OSError:
                     pass
                 self.lock_handle = None
                 return 1
+            try:
+                os.unlink(self.sock_path)
             except OSError:
-                probe.close()
-                try:
-                    os.unlink(self.sock_path)
-                except OSError:
-                    pass
-        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.server.bind(self.sock_path)
-        try:
-            os.chmod(self.sock_path, 0o600)
-        except OSError:
-            pass
+                pass
+        self.server = socket.socket(socket.AF_INET if platforms.IS_WINDOWS else socket.AF_UNIX, socket.SOCK_STREAM)
+        self.token = platforms.bind_endpoint(self.server, self.sock_path)
         self.server.listen(64)
         self.server.setblocking(False)
         with open(self.pid_path, "w", encoding="utf-8") as handle:
@@ -1115,7 +1124,7 @@ class Controller:
                 handle = None
         try:
             proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=errors, start_new_session=True)
+                                    stderr=errors, **platforms.child_kwargs())
         except OSError:
             return False
         finally:
@@ -1200,14 +1209,28 @@ class Controller:
         if self.stream_proc is None:
             return False
         stream = self.stream_proc.stdout
-        while True:
-            ready, _, _ = select.select([stream], [], [], 0)
-            if not ready:
-                break
-            piece = stream.read1(4096) if hasattr(stream, "read1") else stream.read(4096)
-            if not piece:
-                break
-            self.stream_buffer += piece
+        if platforms.pipe_selectable(stream):
+            while True:
+                ready, _, _ = select.select([stream], [], [], 0)
+                if not ready:
+                    break
+                piece = stream.read1(4096) if hasattr(stream, "read1") else stream.read(4096)
+                if not piece:
+                    break
+                self.stream_buffer += piece
+        else:
+            # Windows selects on sockets only: a thread reads the pipe (see platforms.PipeReader).
+            if self.stream_reader is None:
+                self.stream_reader = platforms.PipeReader(stream)
+            if self.stream_proc.poll() is not None:
+                # The process has ended but the thread may not have read to the end of the pipe yet:
+                # wait a moment for it, so every report the stream left is taken before it is judged.
+                deadline = time.monotonic() + 5.0
+                while not self.stream_reader.eof and time.monotonic() < deadline:
+                    self.stream_buffer += self.stream_reader.read_available(wait=0.05)
+                self.stream_buffer += self.stream_reader.read_available()
+            else:
+                self.stream_buffer += self.stream_reader.read_available()
         finished = False
         while b"\n" in self.stream_buffer:
             line, self.stream_buffer = self.stream_buffer.split(b"\n", 1)
@@ -1521,6 +1544,8 @@ class Controller:
         proc = self.stream_proc
         if proc is None or proc is not self._active_proc() or self._active_paused() or proc.poll() is not None:
             return
+        if CUT_SIGNAL is None or platforms.IS_WINDOWS:
+            return
         try:
             os.kill(proc.pid, CUT_SIGNAL)
         except OSError:
@@ -1594,6 +1619,8 @@ class Controller:
     def _signal(self, proc, sig):
         if not proc:
             return
+        if platforms.IS_WINDOWS:
+            return  # no signals to send: stopping a process ends it (see _stop_proc)
         try:
             os.killpg(proc.pid, sig)
         except OSError:
@@ -1669,15 +1696,53 @@ class Controller:
         self._reap_live()  # it takes the reports of the open stream first, a replay's too
         self._reap_replay()
 
-    def _stop_stream(self):
-        """Forget the open stream, which has ended by itself."""
+    def _forget_stream(self):
+        """Forget the open stream without closing its pipe yet (see _stop_proc on Windows)."""
         self.stream_proc = None
         self.stream_buffer = b""
 
+    def _stop_stream(self):
+        """Forget the open stream, which has ended by itself."""
+        if self.stream_reader is not None:
+            self.stream_reader.close()
+            self.stream_reader = None
+        self._forget_stream()
+
+    def _end_proc_now(self, proc):
+        """Windows ends a process at once; there is no polite signal to ask it with."""
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+
     def _stop_proc(self, proc):
         if proc is not None and proc is self.stream_proc:
+            if platforms.IS_WINDOWS:
+                # End the process before closing its pipe. On Windows closing a pipe whose read is
+                # still waiting blocks until the writer writes or ends: closing first waited for the
+                # stream's next line, and a paused stream said its next sentence meanwhile.
+                self._forget_stream()
+                self._end_proc_now(proc)
+                if self.stream_reader is not None:
+                    self.stream_reader.close()
+                    self.stream_reader = None
+                return
             self._stop_stream()
         if not proc:
+            return
+        if platforms.IS_WINDOWS:
+            self._end_proc_now(proc)
             return
         self._signal(proc, signal.SIGCONT)
         try:
@@ -1707,7 +1772,7 @@ class Controller:
         if proc is None:
             return self.status()
         self._drop(("step",))  # a step that waits can no longer be said at once (see _take_step)
-        if RESUME_MODE == "restart":
+        if _restart_mode():
             # Stop generating; the already-buffered tail drains to silence.
             # Resume starts this sentence again, so no queue is resumed.
             self._stop_proc(proc)
@@ -1745,7 +1810,7 @@ class Controller:
             return self.status()
         if not self._take_voice(asked=True, reading=reading):
             return self.status()  # the controller that has the voice did not give way: it stays paused
-        if RESUME_MODE == "restart":
+        if _restart_mode():
             if self.replay_reading is not None:
                 index = self.replay_chunk
                 if self._spawn_replay_chunk(reading, index):
@@ -3325,7 +3390,7 @@ class Controller:
         Never while the voice is off, in a session that does not have the voice, or while a microphone
         is in use (the owner: the microphone interrupts anything), and never twice at once.
         """
-        if not SOUND_PLAYER or state.is_disabled() or not self._heartbeat_ours():
+        if not SOUND_PLAYER or state.is_disabled() or not self._heartbeat_ours() or not CHIME:
             return False
         return self._play([SOUND_PLAYER, "-v", CHIME_VOLUME, CHIME] if sys.platform == "darwin"
                           else [SOUND_PLAYER, CHIME])
@@ -3342,9 +3407,19 @@ class Controller:
         self._mic_tick(force=True, anyway=True)  # a microphone that came into use holds this back too
         if self.held or (self.chime_proc is not None and self.chime_proc.poll() is None):
             return False
+        # A stand-in named in VC_SOUND is written in Python and run through the interpreter, on every
+        # platform, as a stand-in voice is (see voices.speech_command). On Windows, winsound plays a WAV
+        # file in a small helper of Python's own, so one sound at a time and the same rules as elsewhere hold.
+        if SOUND_PLAYER.lower().endswith(".py"):
+            argv = [sys.executable, SOUND_PLAYER] + list(argv[1:])
+        elif platforms.IS_WINDOWS and SOUND_PLAYER == "winsound":
+            # A file of the package plays by its path; the chime is the name of a Windows sound.
+            code = WINSOUND_PLAY if os.path.isfile(argv[-1]) else WINSOUND_ALIAS
+            argv = [sys.executable, "-c", code, argv[-1]]
         try:
             self.chime_proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
-                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                               **(platforms.child_kwargs() if platforms.IS_WINDOWS else {}))
         except OSError:
             self.chime_proc = None
             return False
@@ -3612,16 +3687,14 @@ class Controller:
             conn.settimeout(0.5)
             response = {"ok": False, "error": "bad request"}
             try:
-                data = b""
-                while not data.endswith(b"\n"):
-                    chunk = conn.recv(65536)
-                    if not chunk:
-                        break
-                    data += chunk
+                data = platforms.read_request(conn, first_timeout=platforms.FIRST_REQUEST_SECONDS)
                 payload = json.loads(data.decode("utf-8")) if data.strip() else {}
-                if payload.get("cmd") not in PASSIVE_COMMANDS:
-                    self.last_active = time.time()
-                response = self.handle(payload)
+                if not platforms.authorized(payload, self.token):
+                    response = {"ok": False, "error": "unauthorized"}  # the token of the endpoint file is asked
+                else:
+                    if payload.get("cmd") not in PASSIVE_COMMANDS:
+                        self.last_active = time.time()
+                    response = self.handle(payload)
             except Exception as error:
                 response = {"ok": False, "error": str(error)}
             try:
@@ -3702,7 +3775,7 @@ class Controller:
                 pass
         if self.lock_handle is not None:
             try:
-                fcntl.flock(self.lock_handle, fcntl.LOCK_UN)
+                platforms.unlock(self.lock_handle)
                 self.lock_handle.close()
             except OSError:
                 pass
@@ -3710,6 +3783,7 @@ class Controller:
 
 
 def main():
+    platforms.utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session", required=True)
     parser.add_argument("--voice", default=DEFAULT_VOICE)

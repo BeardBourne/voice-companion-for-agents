@@ -34,15 +34,17 @@ also keeps, for each session, where its turn stands, so that "Update." is said
 once at the start of a run of updates. The hook stays small: parse, dedupe,
 render, hand off to the playback controller, return.
 """
-import fcntl
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
+
+from voice_companion import platforms  # noqa: E402
 
 # Every tool call in every session runs this file, and most sessions do not
 # have the voice: they only write where they stand and ping. So only what the
@@ -134,7 +136,7 @@ def _digest(seed):
 
 def _state_lock():
     vc_state.ensure_dirs()
-    return open(STATE_LOCK, "w")
+    return open(STATE_LOCK, "a+", encoding="utf-8")
 
 
 def load_state():
@@ -273,7 +275,7 @@ def remember_question(session_id, question, turn=None, replies=()):
     if replies:
         kept["replies"] = list(replies)
     with _state_lock() as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        platforms.lock(lock)
         state = load_state()
         pending = state.get("questions")
         if not isinstance(pending, dict):
@@ -292,7 +294,7 @@ def forget_question(session_id):
     if key not in (load_state().get("questions") or {}):
         return
     with _state_lock() as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        platforms.lock(lock)
         state = load_state()
         pending = state.get("questions")
         if isinstance(pending, dict) and pending.pop(key, None) is not None:
@@ -480,7 +482,7 @@ def _spoke(session_id, seconds):
     """Remember that the voice has this long to go, for the quiet that ends a run of updates."""
     now = time.time()
     with _state_lock() as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        platforms.lock(lock)
         state = load_state()
         entry = _entry(state, session_id, now)
         entry["until"] = max(float(entry.get("until") or 0), now) + max(0.0, seconds)
@@ -520,7 +522,7 @@ def mark_turn_read(session_id, transcript_path, drop_question=False, turn=None, 
         turn_id, blocks = collect_turn(transcript_path)
     replies = []
     with _state_lock() as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        platforms.lock(lock)
         state = load_state()
         remember_turn_blocks(state, blocks, turn_id)
         _entry(state, session_id, time.time())["run"] = False
@@ -545,7 +547,7 @@ def _finish_turn(message, session_id, transcript_path=None, turn_key=None, said=
         turn_id, blocks = collect_turn(transcript_path)
     now = time.time()
     with _state_lock() as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        platforms.lock(lock)
         state = load_state()
         question, replies = _take_question(state, session_id, turn_key, message if said is None else said)
         # The same words in a later turn are a new reply. Key on the turn so
@@ -666,7 +668,7 @@ def read_updates(transcript_path, session_id, config=None, updates=True, since=N
             # thing heard and the same thing is not said twice.
             updates = False
         with _state_lock() as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            platforms.lock(lock)
             turn_id, blocks = collect_turn(transcript_path)
             state = load_state()
             spoken = state.get("spoken", [])
@@ -732,6 +734,12 @@ def _from_elsewhere(data, session_id, cwd, last_message, waits, name, config):
     if not is_stop and not waits:
         return
     transcript_path = data.get("transcript_path")
+    if platforms.IS_WINDOWS:
+        try:
+            call_in_background(_elsewhere_work, (data, session_id, cwd, last_message, waits, name, config))
+            return
+        except OSError:
+            pass  # no detached worker could start: do the work here, below
     try:
         in_worker = detach()
     except OSError:
@@ -740,20 +748,29 @@ def _from_elsewhere(data, session_id, cwd, last_message, waits, name, config):
         os.wait()
         return
     try:
-        if is_stop:
-            # The turn ends here even while the voice is off: its question and its text are taken.
-            message = last_message if last_message.strip() else _last_reply(transcript_path, None)
-            ping_final(message, session_id, sessions.voice_for(session_id), name, transcript_path,
-                       data.get("prompt_id"), config, said=last_message)
-        else:
-            # The same question can be put twice: each asking is a reading of its own.
-            sessions.say_elsewhere(session_id, cwd, transcript_path, waits,
-                                   data.get("tool_use_id") or int(time.time() // 20), config)
+        _elsewhere_work(data, session_id, cwd, last_message, waits, name, config)
     finally:
         os._exit(0)
 
 
+def _elsewhere_work(data, session_id, cwd, last_message, waits, name, config):
+    """What `_from_elsewhere` does after the hook has returned: the ping or the line through the voice that says pings."""
+    transcript_path = data.get("transcript_path")
+    if data.get("hook_event_name") == "Stop":
+        # The turn ends here even while the voice is off: its question and its text are taken.
+        message = last_message if last_message.strip() else _last_reply(transcript_path, None)
+        ping_final(message, session_id, sessions.voice_for(session_id), name, transcript_path,
+                   data.get("prompt_id"), config, said=last_message)
+    else:
+        # The same question can be put twice: each asking is a reading of its own.
+        sessions.say_elsewhere(session_id, cwd, transcript_path, waits,
+                               data.get("tool_use_id") or int(time.time() // 20), config)
+
+
 def detach():
+    if platforms.IS_WINDOWS:
+        # Windows has no fork: the work after a hook is a detached copy of this script (see call_in_background).
+        raise OSError("os.fork is not available on Windows")
     if os.fork() > 0:
         return False
     os.setsid()
@@ -836,6 +853,12 @@ def _brief_stop(outcome, data, config, replies=()):
         except OSError:
             pass
         _write(brief.stop_output(replies, hearing(" ".join(replies), config) if replies else None))
+    if platforms.IS_WINDOWS:
+        try:
+            call_in_background(_brief_stop_work, (outcome, data, config))
+            return
+        except OSError:
+            pass  # no detached worker could start: do the work here, below
     try:
         in_worker = detach()
     except OSError:
@@ -844,21 +867,30 @@ def _brief_stop(outcome, data, config, replies=()):
         os.wait()
         return
     try:
-        if outcome == "asked":
-            brief.ready(session_id, config)
-        else:
-            if outcome == "spoken":
-                taken = mark_turn_read(session_id, transcript_path, drop_question=True, turn=data.get("prompt_id"),
-                                       said=_stop_words(data))
-                since = _brief_call(brief.take_choices, data)
-                if since:
-                    _say_choices(session_id, taken, config, data.get("prompt_id"), since)
-            else:
-                _brief_missed(outcome[1], data, config, why=outcome[0] == "off")
-            from vc_agents.claude_code import step_hook
-            step_hook.turn_ends(data, config)  # the turn is over: its heartbeat ends with it
+        _brief_stop_work(outcome, data, config)
     finally:
         os._exit(0)
+
+
+def _brief_stop_work(outcome, data, config):
+    """What `_brief_stop` does after the hook has answered: watch for the spoken version, or read what Brief held."""
+    if isinstance(outcome, list):  # a tuple of the outcome, after the trip through the worker's JSON
+        outcome = tuple(outcome)
+    session_id = data.get("session_id") or "unknown"
+    transcript_path = data.get("transcript_path")
+    if outcome == "asked":
+        brief.ready(session_id, config)
+    else:
+        if outcome == "spoken":
+            taken = mark_turn_read(session_id, transcript_path, drop_question=True, turn=data.get("prompt_id"),
+                                   said=_stop_words(data))
+            since = _brief_call(brief.take_choices, data)
+            if since:
+                _say_choices(session_id, taken, config, data.get("prompt_id"), since)
+        else:
+            _brief_missed(outcome[1], data, config, why=outcome[0] == "off")
+        from vc_agents.claude_code import step_hook
+        step_hook.turn_ends(data, config)  # the turn is over: its heartbeat ends with it
 
 
 def _say_choices(session_id, replies, config, turn, since):
@@ -989,7 +1021,7 @@ def _note_retired(data):
     if not prompt_id:
         return
     with _state_lock() as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        platforms.lock(lock)
         state = load_state()
         found = state.get("retired")
         turns = found if isinstance(found, dict) else {}
@@ -1049,6 +1081,7 @@ def read_held(reply, data, config):
 
 
 def main():
+    platforms.utf8_stdio()
     raw = sys.stdin.buffer.read()
     try:
         data = json.loads(raw.decode("utf-8", "replace")) if raw.strip() else {}
@@ -1186,6 +1219,13 @@ def main():
         return
 
     owner_since = vc_state.read_json(ownership.OWNER).get("since")
+    if platforms.IS_WINDOWS:
+        try:
+            call_in_background(_owner_work, (is_stop, last_message, transcript_path, owner_since, session_id, name,
+                                             data, config, line, updates, reads_steps))
+            return
+        except OSError:
+            pass  # no detached worker could start: do the work here, below
     try:
         in_worker = detach()
     except OSError:
@@ -1194,44 +1234,103 @@ def main():
         os.wait()
         return
     try:
-        if is_stop:
-            # Read through even when the reply is empty: a question kept for this turn is said at its end.
-            message = last_message if last_message.strip() else _last_reply(transcript_path, owner_since)
-            if modes.pings(config):
-                ping_final(message, session_id, session_id, name, transcript_path, data.get("prompt_id"), config,
-                           said=last_message)
-            else:
-                read_final(message, session_id, transcript_path, data.get("prompt_id"), config, said=last_message)
-            from vc_agents.claude_code import step_hook
-            step_hook.turn_ends(data, config)  # the heartbeat of the turn ends with it
-        else:
-            handed = False
-            try:
-                if line:
-                    # A question or a plan waits for the user, so its line is said at once. The same call
-                    # seen twice is one asking, and a call of its own is another: `seed` is the call's id,
-                    # or the time when there is none.
-                    from vc_agents.claude_code import prompt_hook
-                    prompt_hook.say_line(session_id, line, data.get("tool_use_id") or int(time.time() // 20), config)
-            finally:
-                # The update that leads up to the dialog is not read: the line cuts a playing update after
-                # one sentence, which is often only the label "Update.", and one that still waits would be
-                # said after the question. It is marked as read all the same.
-                handed = read_updates(transcript_path, session_id, config, updates=updates and not line,
-                                      since=owner_since)
-            if reads_steps:
-                # The step this call starts, unless the agent's own words before it, or a prompt line, were said: a
-                # call that waits for the user has its line (a permission's or a form's, said by prompt_hook.py).
-                from vc_agents.claude_code import step_hook
-                step_hook.before_tool(data, config, speak=not (handed or line or _waits_for_user(session_id)))
+        _owner_work(is_stop, last_message, transcript_path, owner_since, session_id, name, data, config, line,
+                    updates, reads_steps)
     finally:
         os._exit(0)
+
+
+def _owner_work(is_stop, last_message, transcript_path, owner_since, session_id, name, data, config, line, updates,
+                reads_steps):
+    """What the owner's hook does after it has returned: read the reply, the updates or the step, and end a heartbeat."""
+    if is_stop:
+        # Read through even when the reply is empty: a question kept for this turn is said at its end.
+        message = last_message if last_message.strip() else _last_reply(transcript_path, owner_since)
+        if modes.pings(config):
+            ping_final(message, session_id, session_id, name, transcript_path, data.get("prompt_id"), config,
+                       said=last_message)
+        else:
+            read_final(message, session_id, transcript_path, data.get("prompt_id"), config, said=last_message)
+        from vc_agents.claude_code import step_hook
+        step_hook.turn_ends(data, config)  # the heartbeat of the turn ends with it
+    else:
+        handed = False
+        try:
+            if line:
+                # A question or a plan waits for the user, so its line is said at once. The same call
+                # seen twice is one asking, and a call of its own is another: `seed` is the call's id,
+                # or the time when there is none.
+                from vc_agents.claude_code import prompt_hook
+                prompt_hook.say_line(session_id, line, data.get("tool_use_id") or int(time.time() // 20), config)
+        finally:
+            # The update that leads up to the dialog is not read: the line cuts a playing update after
+            # one sentence, which is often only the label "Update.", and one that still waits would be
+            # said after the question. It is marked as read all the same.
+            handed = read_updates(transcript_path, session_id, config, updates=updates and not line,
+                                  since=owner_since)
+        if reads_steps:
+            # The step this call starts, unless the agent's own words before it, or a prompt line, were said: a
+            # call that waits for the user has its line (a permission's or a form's, said by prompt_hook.py).
+            from vc_agents.claude_code import step_hook
+            step_hook.before_tool(data, config, speak=not (handed or line or _waits_for_user(session_id)))
+
+
+# --- Windows: the work after a hook, in a detached copy of this script -------------------------------------------
+# macOS and Linux fork the hook: the child goes on with everything the hook had in memory. Windows has no fork, so
+# the hook starts a detached copy of itself with the work's name, module and arguments as JSON on its standard input.
+# That worker does what the forked child would have done, and the hook returns at once.
+
+BACKGROUND_ARGUMENT = "--background"
+
+
+def call_in_background(work, args=(), kwargs=None, module=None):
+    """Windows: a detached worker runs `work(*args, **kwargs)` after the hook has returned.
+
+    `module` names the module the worker finds `work` in; it is needed when the hook itself runs as `__main__` (a
+    function of step_hook.py, say) and the worker is this script. Raises OSError when no worker could be started.
+    """
+    module = module or getattr(work, "__module__", "") or "__main__"
+    request = {"module": module, "name": work.__name__, "args": list(args or ()), "kwargs": dict(kwargs or {})}
+    blob = json.dumps(request, ensure_ascii=False)
+    worker = platforms.spawn_detached([sys.executable, os.path.abspath(__file__), BACKGROUND_ARGUMENT],
+                                      stdin=subprocess.PIPE)
+    try:
+        worker.stdin.write(blob.encode("utf-8"))
+        worker.stdin.close()
+    except OSError:
+        try:
+            worker.stdin.close()
+        except OSError:
+            pass
+        raise
+    return False
+
+
+def run_background_request():
+    """The worker's side of `call_in_background`: read the request on standard input and do it."""
+    raw = sys.stdin.buffer.read()
+    request = json.loads(raw.decode("utf-8", "replace")) if raw.strip() else {}
+    if not isinstance(request, dict):
+        return
+    module = request.get("module") or "__main__"
+    if module == "__main__":
+        target = sys.modules[__name__]
+    else:
+        import importlib
+        target = importlib.import_module(module)
+    work = getattr(target, str(request.get("name") or ""))
+    args = request.get("args") if isinstance(request.get("args"), list) else []
+    kwargs = request.get("kwargs") if isinstance(request.get("kwargs"), dict) else {}
+    work(*args, **kwargs)
 
 
 if __name__ == "__main__":
     # A hook that fails shows an error in the session and helps nobody: a
     # state folder that cannot be written, or a broken setting, means silence.
     try:
+        if len(sys.argv) > 1 and sys.argv[1] == "--background":
+            run_background_request()
+            raise SystemExit(0)
         main()
     except SystemExit:
         raise

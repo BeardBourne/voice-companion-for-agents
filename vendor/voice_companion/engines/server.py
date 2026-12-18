@@ -17,7 +17,6 @@ sentence without playing it and exits.
 import argparse
 import array
 import collections
-import fcntl
 import json
 import os
 import re
@@ -41,6 +40,7 @@ from voice_companion import __version__  # noqa: E402
 from voice_companion import engines  # noqa: E402
 from voice_companion import microphone  # noqa: E402
 from voice_companion.engines import sound  # noqa: E402
+from voice_companion import platforms  # noqa: E402
 from voice_companion import protocol  # noqa: E402
 from voice_companion import state  # noqa: E402
 
@@ -361,6 +361,8 @@ def _stream_settings(sample_rate, platform=sys.platform):
     """
     if platform == "darwin":
         return 0, MAC_LATENCY_SECONDS
+    if platform == "win32":
+        return 0, None  # WASAPI chooses the bite; Windows converts the rate (see _DevicePlayer)
     return int(sample_rate * 0.5), None
 
 
@@ -411,8 +413,25 @@ class _DevicePlayer:
         self.fed_in_gen = 0
         self.blocksize, latency = _stream_settings(sample_rate)
         options = {} if latency is None else {"latency": latency}
-        self.stream = module.OutputStream(samplerate=sample_rate, channels=1, dtype="float32",
-                                          blocksize=self.blocksize, **options)
+        if sys.platform == "win32":
+            # WASAPI in shared mode, with Windows' own rate conversion: the voice's rate (22050 for
+            # Piper, 24000 for Kokoro) is not the device's (usually 48000), and not every host API
+            # of PortAudio converts. paWinWasapiAutoConvert, which sounddevice's WasapiSettings
+            # turns on, opens the device at its own mix rate and converts to it from ours.
+            settings = getattr(module, "WasapiSettings", None)
+            if settings is not None:
+                options["extra_settings"] = settings(auto_convert=True)
+        try:
+            self.stream = module.OutputStream(samplerate=sample_rate, channels=1, dtype="float32",
+                                              blocksize=self.blocksize, **options)
+        except Exception:
+            if "extra_settings" not in options:
+                raise
+            # The default device is not WASAPI's, and its host API refuses WASAPI's settings: it is
+            # opened as it is. A reading that cannot start is worse than one the system converts.
+            options.pop("extra_settings")
+            self.stream = module.OutputStream(samplerate=sample_rate, channels=1, dtype="float32",
+                                              blocksize=self.blocksize, **options)
         self.stream.start()
         # `ahead`: how long a frame written to a full buffer takes to be heard.
         if self.blocksize:
@@ -622,7 +641,8 @@ class _PipePlayer:
     def __init__(self, argv, sample_rate):
         self.sample_rate = sample_rate
         self.peak = None
-        self.name = os.path.basename(argv[0])
+        script = argv[1] if len(argv) > 1 and argv[1].lower().endswith(".py") else argv[0]
+        self.name = sound.tool_name(script)
         self.stopped = False  # a player that was killed on purpose has not failed
         self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
@@ -719,12 +739,12 @@ def make_sink(name):
         return DeviceSink()
     try:
         sink = DeviceSink()
-        if sys.platform != "darwin":
+        if sys.platform not in ("darwin", "win32"):
             sink.module.query_devices(kind="output")  # PortAudio may be here and have no output
         return sink
     except Exception as error:
         # PortAudio is missing, or has no output. On a Linux desktop the player is there.
-        if sys.platform == "darwin":
+        if sys.platform in ("darwin", "win32"):
             raise
         if _pipe_tool():
             return PipeSink()
@@ -773,6 +793,7 @@ class Server:
         self.turn = 0  # the newest speak request; an older one stops playing
         self.speaking = 0
         self.loaded = False
+        self.token = None  # every request must carry it on a Windows endpoint (see platforms.bind_endpoint)
         self.player = None  # the sound output, kept from one sentence to the next
         self.player_rate = None
         self.player_lock = threading.Lock()
@@ -791,20 +812,25 @@ class Server:
         # server: OSError goes up to main, which logs it.
         os.makedirs(engines.ENGINES_DIR, mode=0o700, exist_ok=True)
         self.lock_handle = open(self.sock_path + ".lock", "a+", encoding="utf-8")
-        os.chmod(self.sock_path + ".lock", 0o600)
         try:
-            fcntl.flock(self.lock_handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.chmod(self.sock_path + ".lock", 0o600)
+        except OSError:
+            pass
+        try:
+            if not platforms.try_lock(self.lock_handle):
+                self.lock_handle.close()
+                self.lock_handle = None
+                return False  # another server for this engine is running
         except OSError:
             self.lock_handle.close()
             self.lock_handle = None
-            return False  # another server for this engine is running
+            return False
         try:
             os.unlink(self.sock_path)
         except OSError:
             pass
-        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.server.bind(self.sock_path)
-        os.chmod(self.sock_path, 0o600)
+        self.server = socket.socket(socket.AF_INET if platforms.IS_WINDOWS else socket.AF_UNIX, socket.SOCK_STREAM)
+        self.token = platforms.bind_endpoint(self.server, self.sock_path)
         self.server.listen(8)
         self.server.setblocking(False)
         threading.Thread(target=self._work, daemon=True).start()
@@ -1101,14 +1127,11 @@ class Server:
         worked = False
         try:
             conn.settimeout(5.0)
-            data = b""
-            while not data.endswith(b"\n"):
-                chunk = conn.recv(65536)
-                if not chunk:
-                    break
-                data += chunk
+            data = platforms.read_request(conn, first_timeout=platforms.FIRST_REQUEST_SECONDS)
             payload = json.loads(data.decode("utf-8")) if data.strip() else {}
             command = payload.get("cmd") if isinstance(payload, dict) else None
+            if not platforms.authorized(payload, self.token):
+                raise ValueError("unauthorized")
             if command in ("speak", "warm"):
                 # Work, as opposed to somebody asking whether we are there.
                 self.last_active = time.time()
@@ -1207,7 +1230,7 @@ class Server:
                 pass
         if self.lock_handle is not None:
             try:
-                fcntl.flock(self.lock_handle, fcntl.LOCK_UN)
+                platforms.unlock(self.lock_handle)
                 self.lock_handle.close()
             except OSError:
                 pass
@@ -1245,6 +1268,7 @@ def selftest(name, voice=None):
 
 
 def main():
+    platforms.utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", required=True)
     parser.add_argument("--selftest", action="store_true")

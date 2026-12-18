@@ -26,11 +26,11 @@ mode are read as they are, with no request (the plain rule is Claude Code's, cla
 The records are codex-brief.json in the state folder, one per session: the turn Brief asked in, when, the reply it
 holds until that turn ends, and whether it ended.
 """
-import fcntl
 import json
 import os
 import time
 
+from voice_companion import platforms
 from voice_companion import state as vc_state
 from vc_agents import modes
 
@@ -52,12 +52,12 @@ class _Locked:
     def __enter__(self):
         vc_state.ensure_dirs()
         self.handle = open(LOCK, "a+", encoding="utf-8")
-        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        platforms.lock(self.handle)
         return self
 
     def __exit__(self, *_exc):
         try:
-            fcntl.flock(self.handle, fcntl.LOCK_UN)
+            platforms.unlock(self.handle)
         finally:
             self.handle.close()
         return False

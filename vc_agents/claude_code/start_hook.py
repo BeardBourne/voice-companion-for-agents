@@ -35,6 +35,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 
 from voice_companion import ownership  # noqa: E402
+from voice_companion import platforms  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
 from voice_companion import words  # noqa: E402
 from vc_agents import harness  # noqa: E402
@@ -301,6 +302,7 @@ def _plugin_moved(only_if_gone=False):
 
 
 def main():
+    platforms.utf8_stdio()
     raw = sys.stdin.buffer.read()
     try:
         data = json.loads(raw.decode("utf-8", "replace")) if raw.strip() else {}

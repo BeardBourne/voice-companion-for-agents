@@ -2,6 +2,72 @@
 # Run a Voice Companion Python entry point with the best available interpreter:
 # the private environment made by `vc setup`, then the system Python.
 VC_DIR="${VC_HOME:-$HOME/.voice-companion}"
+case "$(uname -s)" in
+MINGW*|MSYS*)
+    # Git Bash on Windows (Claude Code's hook shell there): make the same choice as bin\vc-python.cmd and
+    # run the Windows python.exe directly, so that no second cmd.exe can misread quoted arguments. VC_HOME
+    # may be written C:/... or /c/...; cygpath gives the shell one spelling for both when it is there.
+    if command -v cygpath >/dev/null 2>&1; then
+        VC_UNIX=$(cygpath -u "$VC_DIR" 2>/dev/null) && VC_DIR="$VC_UNIX"
+    fi
+    PY=
+    PYARGS=
+    if [ -f "$VC_DIR/venv/Scripts/python.exe" ] && [ -x "$VC_DIR/venv/Scripts/python.exe" ]; then
+        PY="$VC_DIR/venv/Scripts/python.exe"
+    elif [ -f "$VC_DIR/python/python.exe" ] && [ -x "$VC_DIR/python/python.exe" ]; then
+        PY="$VC_DIR/python/python.exe"
+    else
+        # A python on PATH, never the Store's alias under \WindowsApps\, then a py -3 that works.
+        IFS=:
+        for FOLDER in $PATH; do
+            [ -n "$FOLDER" ] || continue
+            for NAME in python.exe python; do
+                VC_CAND="$FOLDER/$NAME"
+                [ -f "$VC_CAND" ] && [ -x "$VC_CAND" ] || continue
+                case "$VC_CAND" in
+                *[Ww][Ii][Nn][Dd][Oo][Ww][Ss][Aa][Pp][Pp][Ss]*) continue ;;
+                esac
+                PY="$VC_CAND"
+                break
+            done
+            [ -n "$PY" ] && break
+        done
+        if [ -z "$PY" ]; then
+            for FOLDER in $PATH; do
+                [ -n "$FOLDER" ] || continue
+                for NAME in py.exe py; do
+                    VC_CAND="$FOLDER/$NAME"
+                    [ -f "$VC_CAND" ] && [ -x "$VC_CAND" ] || continue
+                    case "$VC_CAND" in
+                    *[Ww][Ii][Nn][Dd][Oo][Ww][Ss][Aa][Pp][Pp][Ss]*) continue ;;
+                    esac
+                    if "$VC_CAND" -3 -c "import sys" >/dev/null 2>&1; then
+                        PY="$VC_CAND"
+                        PYARGS=-3
+                        break
+                    fi
+                done
+                [ -n "$PY" ] && break
+            done
+        fi
+        unset IFS
+    fi
+    if [ -z "$PY" ]; then
+        if [ -n "${VC_NO_PYTHON:-}" ] && [ -f "$VC_NO_PYTHON" ]; then
+            # A front end whose output nobody sees, such as an agent's hook, names a shell script that tells
+            # the user in its own way. It runs in Python's place: in this process, with the same words and input.
+            exec sh "$VC_NO_PYTHON" "$@"
+        fi
+        # The same one line as bin\vc-python.cmd, and 127 as a shell answers for a command it cannot find.
+        echo "voice-companion: Python was not found. Run install.ps1 to install Voice Companion with its own Python." >&2
+        exit 127
+    fi
+    if [ -n "$PYARGS" ]; then
+        exec "$PY" $PYARGS "$@"
+    fi
+    exec "$PY" "$@"
+    ;;
+esac
 if [ -x "$VC_DIR/venv/bin/python3" ]; then
     PY="$VC_DIR/venv/bin/python3"
 elif [ "$(uname -s)" != Darwin ] && [ -x /usr/bin/python3 ]; then

@@ -884,8 +884,13 @@ class HookTest(unittest.TestCase):
         is more than ten minutes old at the call, as when Brief's continuation waits on retries. `failed`: the turn
         ends on an error after the call, and no Stop comes."""
         box = {"recap": "Ready.", "ask": "Push it now?", "actions": [{"label": "Push it"}, {"label": "Wait for CI"}]}
+        # What is in the transcript already was read when its own turn ended; then the box's hook worker takes
+        # its look at the transcript, and only after that does the agent write its reply, which the Stop reads.
+        self.mark_transcript_read()
+        looked = self.hook_state_sessions_at()
         self.assertIsNone(self.run_hook({"hook_event_name": "PreToolUse", "session_id": SESSION, "prompt_id": prompt,
                                          "tool_name": WRAP_UP, "tool_input": box, "tool_use_id": "w-" + prompt}))
+        self.wait_update_worker(looked)
         self.turn("u-" + prompt, "a-" + prompt, REPLY)
         self.assertEqual(self.run_hook(stop(REPLY, prompt=prompt)), brief.stop_output(["Push it", "Wait for CI"]))
         if slow:
@@ -899,6 +904,37 @@ class HookTest(unittest.TestCase):
             return
         notes.write(self.transcript, [notes.event("e-" + prompt, "m-e-" + prompt, notes.text(after))])
         self.assertIsNone(self.run_hook(stop(after if spoken is not None else "", prompt=prompt, active=True)))
+
+    def mark_transcript_read(self):
+        """Mark the turn already in the transcript as read, as the Stop that ended it did; the setup turn had none."""
+        code = ("import sys; sys.path[:0] = [%r, %r]; from vc_agents.claude_code import reply_hook; "
+                "reply_hook.mark_turn_read(%r, %r)" % (ROOT, ENGINE, SESSION, self.transcript))
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                              env=helpers.env_for(self.dir), timeout=15)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def hook_state_sessions_at(self):
+        """When an update worker of the reply hook last wrote the session's entry in the hook state, or 0.0."""
+        from voice_companion import state as vc_state
+        try:
+            with open(os.path.join(self.dir, "home", "hook-state.json"), encoding="utf-8") as handle:
+                entry = (json.load(handle).get("sessions") or {}).get(vc_state.session_key(SESSION)) or {}
+            return float(entry.get("at") or 0.0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return 0.0
+
+    def wait_update_worker(self, after, timeout=8.0):
+        """Wait for the update worker a PreToolUse hook leaves behind to have looked at the transcript.
+
+        The worker waits for the transcript to be quiet, then writes the hook state. Only after that is the
+        agent's reply written to the transcript: written before, the box's worker would take it for an update.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.hook_state_sessions_at() > after:
+                return
+            time.sleep(0.02)
+        self.fail("the PreToolUse hook's update worker did not look at the transcript")
 
     def box_ages(self, seconds):
         """The box kept for the end of the turn was shown `seconds` ago."""

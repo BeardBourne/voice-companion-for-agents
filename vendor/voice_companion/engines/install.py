@@ -287,12 +287,13 @@ def _extract(archive, folder):
     root = os.path.realpath(folder)
     with tarfile.open(archive, "r:gz") as tar:
         members = _checked(tar.getmembers())
-        if hasattr(tarfile, "data_filter"):
-            tar.extractall(root, members=members, filter="data")
-        elif platforms.IS_WINDOWS and sys.version_info < (3, 9):
-            # Python 3.8's tarfile on Windows refuses symbolic links. Unpack the other members with
-            # tarfile, then write each link: those _checked has found inside the folder.
-            tar.extractall(root, members=[m for m in members if not (m.issym() or m.islnk())])
+        if platforms.IS_WINDOWS:
+            # tarfile on Windows, with data_filter (3.12+) or without it (3.8), tries to make
+            # symbolic links itself and fails with an invalid argument where the account cannot
+            # create them. Extract only plain files and directories through tarfile; make the
+            # links with _make_link, which writes a copy where Windows refuses a link.
+            tar.extractall(root, members=[m for m in members if not (m.issym() or m.islnk())],
+                           **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
             for member in members:
                 if not (member.issym() or member.islnk()):
                     continue
@@ -305,6 +306,8 @@ def _extract(archive, folder):
                 else:
                     target = os.path.join(root, _inside(member.linkname))
                 _make_link(target, link, member.issym())
+        elif hasattr(tarfile, "data_filter"):
+            tar.extractall(root, members=members, filter="data")
         else:
             tar.extractall(root, members=members)
 

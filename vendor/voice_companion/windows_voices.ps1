@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('list', 'synthesize')][string]$Action,
+    [Parameter(Mandatory = $true)][ValidateSet('list', 'synthesize', 'serve')][string]$Action,
     [string]$Voice = '',
     [double]$Rate = 1.0,
     [double]$Volume = 1.0,
@@ -11,7 +11,10 @@ param(
 # Windows's own OneCore voices, through Windows.Media.SpeechSynthesis (WinRT), from Windows
 # PowerShell 5.1. `list` prints the installed voices; `synthesize` writes one text file to a WAV
 # file (16 kHz, 16-bit mono), or, with -Folder, every NAME.txt in the folder to NAME.wav beside it,
-# so that a sentence's parts start PowerShell once. See windows_voices.py.
+# so that a sentence's parts start PowerShell once. `serve` keeps the synthesizer and the chosen
+# voice loaded for a whole reading: it reads REQ lines (a base64 JSON request: id, text, wav, rate,
+# volume) on stdin and answers OK <id> or ERR <id> <base64 message>, so the next sentence is made
+# while the one before it plays. See windows_voices.py.
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -27,6 +30,15 @@ function Await($WinRtTask, $ResultType) {
     return $netTask.Result
 }
 
+function Find-Voice([string]$Name) {
+    foreach ($v in [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices) {
+        if ($v.DisplayName -ieq $Name -or $v.Id -ieq $Name) {
+            return $v
+        }
+    }
+    return $null
+}
+
 if ($Action -eq 'list') {
     foreach ($v in [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices) {
         Write-Output ("VOICE|" + $v.DisplayName + "|" + $v.Language + "|" + $v.Gender)
@@ -34,6 +46,54 @@ if ($Action -eq 'list') {
     $d = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::DefaultVoice
     if ($null -ne $d) {
         Write-Output ("DEFAULT|" + $d.DisplayName + "|" + $d.Language)
+    }
+    exit 0
+}
+
+if ($Action -eq 'serve') {
+    $synth = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::new()
+    $chosen = Find-Voice $Voice
+    if ($null -eq $chosen) {
+        [Console]::Error.WriteLine("no Windows voice is named " + $Voice)
+        exit 2
+    }
+    $synth.Voice = $chosen
+    [Console]::Out.WriteLine('READY')
+    [Console]::Out.Flush()
+    try {
+        while ($true) {
+            $line = [Console]::In.ReadLine()
+            if ($null -eq $line) { break }
+            $line = $line.Trim()
+            if ($line -eq '') { continue }
+            $id = ''
+            try {
+                if (-not $line.StartsWith('REQ ')) { throw 'unreadable request' }
+                $json = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($line.Substring(4)))
+                $req = $json | ConvertFrom-Json
+                $id = [string]$req.id
+                $synth.Options.SpeakingRate = [Math]::Max(0.5, [Math]::Min(6.0, [double]$req.rate))
+                $synth.Options.AudioVolume = [Math]::Max(0.0, [Math]::Min(1.0, [double]$req.volume))
+                $stream = Await ($synth.SynthesizeTextToStreamAsync([string]$req.text)) ([Windows.Media.SpeechSynthesis.SpeechSynthesisStream])
+                $in = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream)
+                $out = [System.IO.File]::Create([string]$req.wav)
+                try {
+                    $in.CopyTo($out)
+                } finally {
+                    $out.Close()
+                    $in.Close()
+                    $stream.Dispose()
+                }
+                [Console]::Out.WriteLine('OK ' + $id)
+            } catch {
+                $message = [string]$_.Exception.Message
+                $b64 = [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($message))
+                [Console]::Out.WriteLine('ERR ' + $id + ' ' + $b64)
+            }
+            [Console]::Out.Flush()
+        }
+    } finally {
+        $synth.Dispose()
     }
     exit 0
 }

@@ -11,6 +11,8 @@ import time
 import unittest
 from unittest import mock
 
+_WINDOWS_SKIP = "legacy command-output watcher fixtures use POSIX processes and executable scripts"
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 from voice_companion import state as vc_state  # noqa: E402
@@ -192,3 +194,12 @@ class AgentTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The legacy fixtures above are POSIX-only; on Windows every test in this module is reported as
+# skipped with its reason, rather than failing at import. Windows-specific coverage lives in
+# test_windows.py and the engine's Windows suites.
+if os.name == "nt":
+    for _name, _value in list(globals().items()):
+        if isinstance(_value, type) and issubclass(_value, unittest.TestCase):
+            globals()[_name] = unittest.skip(_WINDOWS_SKIP)(_value)

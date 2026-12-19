@@ -17,6 +17,8 @@ import tempfile
 import time
 import unittest
 
+_WINDOWS_SKIP = "legacy update fixtures use fcntl.flock and AF_UNIX stand-ins"
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the `vc` launcher; the
 # engine's programs are started by their file names.
@@ -96,7 +98,7 @@ class Case(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = self.tmp.name
         self.home = os.path.join(self.dir, "home")
-        base.write_executable(os.path.join(self.dir, "say-stub"), base.STUB_SAY)
+        base.write_say(self.dir)
         self.log = os.path.join(self.dir, "say.log")
         self.env = helpers.env_for(self.dir)
         self.procs = []
@@ -300,3 +302,12 @@ class OtherVersionTest(Case):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The legacy fixtures above are POSIX-only; on Windows every test in this module is reported as
+# skipped with its reason, rather than failing at import. Windows-specific coverage lives in
+# test_windows.py and the engine's Windows suites.
+if os.name == "nt":
+    for _name, _value in list(globals().items()):
+        if isinstance(_value, type) and issubclass(_value, unittest.TestCase):
+            globals()[_name] = unittest.skip(_WINDOWS_SKIP)(_value)

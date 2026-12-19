@@ -5,8 +5,10 @@ A voice that talks while its listener dictates, joins a call or records talks
 over them, and the microphone can pick it up. So the controller asks the audio
 system, a few times a second and only while something is playing, waiting or
 held. It asks; it never opens a microphone, needs no permission and records
-nothing. Everything here reads properties of CoreAudio and libproc through
-ctypes, so there is nothing to install.
+nothing. There is nothing to install: on the Mac this reads properties of
+CoreAudio and libproc through ctypes, on Linux it asks PulseAudio or PipeWire
+through `pactl`, and on Windows it reads the user's microphone privacy records
+with the standard library's `winreg` (see WindowsReader).
 
 Three signals say that a microphone is in use. They were measured on one Mac
 (macOS 26), each with a silent watcher that logged them next to our own playback.
@@ -35,10 +37,17 @@ What cannot be told apart is a program that is only listening for a spoken wake
 word, or any program that has the microphone open all the time. The first
 programs found when the controller first looks are treated as background and
 ignored until they have stopped once, and no hold lasts longer than HOLD_CEILING.
+
+On Windows one signal takes the place of the three: the app records Windows keeps
+for the Microphone privacy setting. An app has the microphone while the record's
+LastUsedTimeStop is 0 and its LastUsedTimeStart is set; there is no process id in
+a record, and any app that records counts, whatever device it opens. A record with
+no start, a missing or non-numeric time, or a stop other than 0 is not in use.
 """
 import collections
 import ctypes
 import ctypes.util
+import ntpath
 import os
 import re
 import shutil
@@ -99,6 +108,8 @@ def settle(key):
 def describe(key):
     """A key as a short phrase for the state `vc` shows, and the log."""
     kind, name, pid = key
+    if kind == "app":
+        return name
     if kind == "dictation":
         return "the Mac's built-in dictation"
     if kind == "program":
@@ -107,10 +118,12 @@ def describe(key):
 
 
 # What one look at the audio system found. `programs` are the (process id, bundle id)
-# of the programs whose input flag is on, or None when it was not asked for.
+# of the programs whose input flag is on, or None when it was not asked for. `apps` are
+# the names of the apps Windows's privacy records report as using the microphone now.
 Snapshot = collections.namedtuple(
-    "Snapshot", "input_running same_device programs dictation_flag dictation_pid dictation_cpu")
-EMPTY = Snapshot(False, False, (), False, None, None)
+    "Snapshot", "input_running same_device programs dictation_flag dictation_pid dictation_cpu apps",
+    defaults=(None,))
+EMPTY = Snapshot(False, False, (), False, None, None, ())
 
 
 # --- the audio system ---------------------------------------------------------------
@@ -305,6 +318,7 @@ class StandInReader:
         input running                    the default input device is running
         same device                      input and output are one device
         program 900 com.example.Rec      a program whose input flag is on
+        app chrome.exe                   an app in Windows's microphone privacy records
         dictation flag                   the input flag of com.apple.CoreSpeech is on
         dictation busy                   and its process is using CPU (half a core)
     """
@@ -329,6 +343,16 @@ class StandInReader:
                 found.append((int(words[1]), words[2]))
         return found
 
+    def apps(self):
+        """The names of the apps the stand-in says Windows's privacy records report as using the microphone."""
+        found = []
+        for line in self._lines():
+            if line.lower().startswith("app "):
+                name = line[4:].strip()
+                if name and name not in found:
+                    found.append(name)
+        return found
+
     def snapshot(self, want_programs=False):
         lines = set(self._lines())
         now = time.time()
@@ -339,7 +363,7 @@ class StandInReader:
         flag = "dictation flag" in lines or busy
         same = "same device" in lines
         return Snapshot("input running" in lines, same, tuple(self.programs()) if (same or want_programs) else None,
-                        flag, 826 if flag else None, self._cpu if flag else None)
+                        flag, 826 if flag else None, self._cpu if flag else None, tuple(self.apps()))
 
 
 _PACTL_PID = re.compile(r'application\.process\.id\s*=\s*"(\d+)"')
@@ -462,6 +486,162 @@ class PulseReader:
         return Snapshot(bool(rows), False, tuple(rows) if want_programs else None, False, None, None)
 
 
+# --- Windows: what the privacy records say ------------------------------------------
+
+# Where Windows keeps, for this user, one record for each app that has used the microphone.
+# It is the store behind Settings > Privacy & security > Microphone.
+CONSENT_STORE = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+
+
+def _record_int(value):
+    """A registry time as a whole number, or None when it is missing or not a whole number."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _read_consent_key(key, winreg):
+    """One key of the store as (times, children): its two time values and its subkeys, read the same way."""
+    times = {}
+    for name in ("LastUsedTimeStart", "LastUsedTimeStop"):
+        try:
+            times[name] = winreg.QueryValueEx(key, name)[0]
+        except OSError:
+            pass
+    children = {}
+    index = 0
+    while True:
+        try:
+            name = winreg.EnumKey(key, index)
+        except OSError:
+            break
+        index += 1
+        try:
+            child = winreg.OpenKey(key, name)
+        except OSError:
+            continue  # it went between the listing and now
+        try:
+            children[name] = _read_consent_key(child, winreg)
+        finally:
+            winreg.CloseKey(child)
+    return times, children
+
+
+def _consent_tree():
+    """The microphone store as nested (times, children), or None when it cannot be read."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+    except ImportError:
+        return None
+    try:
+        key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, CONSENT_STORE)
+    except OSError:
+        return None
+    try:
+        return _read_consent_key(key, winreg)
+    except OSError:
+        return None
+    finally:
+        winreg.CloseKey(key)
+
+
+def _app_name(key_name, nonpackaged):
+    """The name `vc` shows for one app of the store.
+
+    A packaged app is known by its package family name, for example
+    Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe. A desktop app's key under NonPackaged is the
+    path of its executable with each backslash written as '#'. It is shown by the file name:
+    the key C:#Program Files#Google#Chrome#Application#chrome.exe becomes chrome.exe.
+    """
+    if not nonpackaged:
+        return key_name
+    decoded = key_name.replace("#", "\\").rstrip("\\")
+    return ntpath.basename(decoded) or key_name
+
+
+def _consent_rows(tree):
+    """[(key name, start, stop, nonpackaged)] for every app record in a consent-store tree.
+
+    Direct children of the store other than NonPackaged are packaged apps. Under NonPackaged a
+    top-level child names the executable, and any key deeper under it belongs to that same app:
+    its values may sit at the top or below.
+    """
+    rows = []
+    _times, children = tree
+    for name, node in children.items():
+        if name.lower() == "nonpackaged":
+            _nonpackaged_rows(node, None, rows)
+        else:
+            times, _children = node
+            rows.append((name, _record_int(times.get("LastUsedTimeStart")),
+                         _record_int(times.get("LastUsedTimeStop")), False))
+    return rows
+
+
+def _nonpackaged_rows(node, owner, rows):
+    """Add the records of one desktop app (its top-level key names it) and of the keys below it."""
+    times, children = node
+    if owner is not None:
+        rows.append((owner, _record_int(times.get("LastUsedTimeStart")),
+                     _record_int(times.get("LastUsedTimeStop")), True))
+    for name, child in children.items():
+        _nonpackaged_rows(child, owner or name, rows)
+
+
+class WindowsReader:
+    """A microphone in use, read from Windows's own microphone privacy records.
+
+    Windows keeps one CapabilityAccessManager record for each app of this user that has asked
+    for the microphone (see CONSENT_STORE). An app has the microphone while its LastUsedTimeStop
+    is 0 and its LastUsedTimeStart is set: Windows writes the stop time when the app lets the
+    microphone go, and leaves it at 0 until then. The same record is what Settings > Privacy &
+    security > Microphone shows as in use. A record that does not carry both times as numbers,
+    with a non-zero start and a zero stop, is not in use: it could not be read.
+
+    A packaged app's record is named by its package family name; a desktop app's by the path of
+    its executable, with '#' for '\\'. There is no process id in a record, so an app is named
+    without one. Only this user's session can be asked; a Windows that keeps no such store says
+    "cannot tell", and then no microphone is ever reported in use.
+    """
+
+    def __init__(self, source=None):
+        self.source = source or _consent_tree
+
+    def _apps(self):
+        """The names of the apps using the microphone now, or None when the store cannot be read."""
+        try:
+            tree = self.source()
+        except Exception:
+            return None
+        if tree is None:
+            return None
+        try:
+            rows = _consent_rows(tree)
+        except (AttributeError, TypeError, ValueError):
+            return None
+        found = []
+        for key_name, start, stop, nonpackaged in rows:
+            if start and stop == 0:
+                name = _app_name(key_name, nonpackaged)
+                if name and name not in found:
+                    found.append(name)
+        return found
+
+    def programs(self):
+        """Windows's records name apps, not process ids: they are in `snapshot().apps`."""
+        return []
+
+    def snapshot(self, want_programs=False):
+        """What the privacy records say now, or None when they cannot be read."""
+        apps = self._apps()
+        if apps is None:
+            return None
+        return Snapshot(False, False, None, False, None, None, tuple(apps))
+
+
 def default_reader():
     """The real audio system; the stand-in file when VC_MIC names one; nothing under a stand-in voice."""
     path = os.environ.get("VC_MIC")
@@ -469,6 +649,8 @@ def default_reader():
         return StandInReader(path)
     if os.environ.get("VC_SAY"):
         return NullReader()  # a test, which must never depend on what this Mac's microphone is doing
+    if sys.platform == "win32":
+        return WindowsReader()
     if sys.platform != "darwin":
         # CoreAudio is macOS's; PulseAudio and PipeWire expose their streams
         # through pactl, which a desktop already has.
@@ -531,6 +713,7 @@ class Microphone:
 
         `own` is the set of our own process ids, or a function that gives it when it is
         needed: the programs of a device that input and output share are listed without them.
+        A Windows app has no process id in its privacy record, so its key ends in 0.
         """
         now = self.clock()
         snapshot = self.reader.snapshot()
@@ -538,7 +721,9 @@ class Microphone:
             return frozenset()
         keys = set()
         self.details = {"input_running": snapshot.input_running, "same_device": snapshot.same_device,
-                        "dictation_flag": snapshot.dictation_flag}
+                        "dictation_flag": snapshot.dictation_flag, "apps": tuple(snapshot.apps or ())}
+        for name in snapshot.apps or ():
+            keys.add(("app", name, 0))
         if snapshot.same_device:
             mine = own() if callable(own) else (own or ())
             for pid, bundle in snapshot.programs or ():
@@ -563,14 +748,17 @@ class Microphone:
                         if bundle != DICTATION_BUNDLE and pid not in mine]
             named.extend(describe(("program", bundle or "a program", pid)) for pid, bundle in programs)
             if not programs:
-                named.append("a program (macOS does not say which)")
+                named.append("a program (Windows does not say which)" if sys.platform == "win32"
+                             else "a program (macOS does not say which)")
         return named
 
     def reason(self, keys):
         """What to write in the log with a hold: the signals that made it, as numbers and names."""
         parts = []
         for key in sorted(keys):
-            if key[0] == "dictation":
+            if key[0] == "app":
+                parts.append("%s is using the microphone (Windows privacy records)" % describe(key))
+            elif key[0] == "dictation":
                 parts.append("dictation: input flag of %s on, process %d busy at %.3f of a core"
                              % (DICTATION_BUNDLE, key[2], self.dictation.share))
             elif key[0] == "program":

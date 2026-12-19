@@ -29,7 +29,7 @@ class FinalReplyTest(unittest.TestCase):
     def test_a_final_reply_is_said_at_the_multiple_of_the_normal_speed(self):
         with helpers.temporary_home() as tmp:
             base.write_config(tmp, rate=NORMAL, speed=MULTIPLE)
-            base.write_executable(os.path.join(tmp, "say-stub"), base.STUB_SAY)
+            base.write_say(tmp)
             transcript = os.path.join(tmp, "transcript.jsonl")
             base.append_turn(transcript, "1", "The fix is in and it passes.")
             done = base.run_hook(transcript, tmp)

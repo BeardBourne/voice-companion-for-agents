@@ -504,8 +504,9 @@ class StateTest(Isolated):
 
     def test_the_state_file_is_private(self):
         self.decide("s1", "Fix it.")
-        self.assertEqual(os.stat(confirm.STATE).st_mode & 0o777, 0o600)
-        self.assertEqual(os.stat(confirm.LOCK).st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(os.stat(confirm.STATE).st_mode & 0o777, 0o600)
+            self.assertEqual(os.stat(confirm.LOCK).st_mode & 0o777, 0o600)
 
 
 class AnswerStateTest(Isolated):
@@ -1346,7 +1347,7 @@ class AnswerFlowTest(Hook):
             self.ended += 1
             self.worker_done(self.ended)
 
-    def worker_done(self, count, timeout=10.0):
+    def worker_done(self, count, timeout=30.0 if os.name == "nt" else 10.0):
         """The worker the Stop leaves behind has marked its turn as ended: it writes nothing after that."""
         path = os.path.join(self.home, "hook-state.json")
         deadline = time.time() + timeout
@@ -1842,6 +1843,7 @@ class WiringTest(Hook):
         tool = [tool for tool in mcp_server.TOOLS if tool["name"] == "unlock"][0]
         self.assertEqual(tool["inputSchema"]["properties"]["answer"]["enum"], [confirm.GO, confirm.DROP])
 
+    @unittest.skipIf(os.name == "nt", "starts the POSIX bin/vc-hook with sh; Windows uses bin/vc-hook.cmd")
     def test_the_launcher_runs_it(self):
         done = subprocess.run(["sh", LAUNCHER, "confirm"], input=json.dumps({
             "hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": "Fix it."}),

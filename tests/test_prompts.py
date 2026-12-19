@@ -609,6 +609,7 @@ class HookTest(unittest.TestCase):
                                                 "session_id": "s", "tool_input": BASH}).encode())
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
 
+    @unittest.skipIf(os.name == "nt", "starts the POSIX bin/vc-hook with sh; Windows uses bin/vc-hook.cmd")
     def test_the_launcher_reaches_the_hook(self):
         payload = {"hook_event_name": "PermissionRequest", "session_id": base.SESSION, "cwd": "/work/alpha",
                    "tool_name": "Write", "tool_input": {"file_path": "/a.txt"}}

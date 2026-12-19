@@ -28,17 +28,22 @@ ENGINE = os.path.join(ROOT, "vendor")
 SCRIPT = r'''
 import json, os, select, socket, sys, time
 sys.path.insert(0, %(engine)r)
-from voice_companion import protocol, state
+from voice_companion import platforms, protocol, state
 session, log = sys.argv[1:3]
 state.ensure_dirs()
 path = state.socket_path(session)
 os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-try:
-    os.unlink(path)
-except OSError:
-    pass
-server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-server.bind(path)
+if sys.platform == "win32":
+    # Windows has no Unix sockets: the engine's Windows front ends use a loopback port and a token.
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    platforms.bind_endpoint(server, path)
+else:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(path)
 server.listen(8)
 with open(state.pid_path(session), "w") as handle:
     handle.write(str(os.getpid()))
@@ -62,6 +67,7 @@ while True:
         conn.close()
         continue
     payload = json.loads(data.decode("utf-8"))
+    payload.pop("token", None)  # the private endpoint's credential is not part of the commands under test
     command = payload.get("cmd")
     with open(log, "a") as handle:
         handle.write(json.dumps(payload) + "\n")

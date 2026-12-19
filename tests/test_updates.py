@@ -63,7 +63,7 @@ class RungsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
-        base.write_executable(os.path.join(self.dir, "say-stub"), base.STUB_SAY)
+        base.write_say(self.dir)
         self.log = os.path.join(self.dir, "say.log")
         self.transcript = os.path.join(self.dir, "transcript.jsonl")
         base.own(self.dir)  # the session of these tests has the voice
@@ -114,7 +114,7 @@ class RungsTest(unittest.TestCase):
         question = {"questions": [{"question": "Which cookie name should we use?"}]}
         for ladder in ("final", "updates", "steps"):
             with tempfile.TemporaryDirectory() as tmp:
-                base.write_executable(os.path.join(tmp, "say-stub"), base.STUB_SAY)
+                base.write_say(tmp)
                 base.write_config(tmp, ladder=ladder)
                 base.own(tmp)
                 path = os.path.join(tmp, "transcript.jsonl")

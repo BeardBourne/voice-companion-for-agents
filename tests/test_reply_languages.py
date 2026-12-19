@@ -38,7 +38,7 @@ class HookLanguageTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
-        base.write_executable(os.path.join(self.dir, "say-stub"), base.STUB_SAY)
+        base.write_say(self.dir)
         self.log = os.path.join(self.dir, "say.log")
 
     def tearDown(self):

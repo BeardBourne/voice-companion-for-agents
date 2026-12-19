@@ -2,10 +2,12 @@
 """The key helper: the program that catches the media keys and Control-Option-R. Is it running? Start it.
 
 On a Mac it is the Now Playing app (media.py, run behind `vc media`), on Linux the MPRIS player
-(media_linux.py). One helper serves the whole machine: it follows the session the keys act on
-(sounding.key_session) and sends the controller of that session Play, Previous, Next and Stop. Where no
-controller runs for that session, it hands Play to the reader front ends (readers.hand_over), so that the
-first press after a login is not lost; the other keys have nothing to act on.
+(media_linux.py), and on Windows the shortcut helper (media_windows.py: the media keys stay with
+Windows's own media controls, and seven global shortcuts carry the same actions instead). One helper
+serves the whole machine: it follows the session the keys act on (sounding.key_session) and sends the
+controller of that session Play, Previous, Next and Stop. Where no controller runs for that session, it
+hands Play to the reader front ends (readers.hand_over), so that the first press after a login is not
+lost; the other keys have nothing to act on.
 
 It is started from two places, and both go through `KeyHelper`, so that it is started in one way:
 
@@ -26,6 +28,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from voice_companion import platforms  # noqa: E402
 from voice_companion import state  # noqa: E402
 
 MEDIA_HELPER = os.environ.get("VC_MEDIA_HELPER") or os.path.join(
@@ -33,6 +36,9 @@ MEDIA_HELPER = os.environ.get("VC_MEDIA_HELPER") or os.path.join(
 )
 MEDIA_LINUX_HELPER = os.environ.get("VC_MEDIA_LINUX_HELPER") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "media_linux.py"
+)
+MEDIA_WINDOWS_HELPER = os.environ.get("VC_MEDIA_WINDOWS_HELPER") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "media_windows.py"
 )
 MEDIA_APP_NAME = "VoiceCompanionMedia.app"
 MEDIA_APP = os.environ.get("VC_MEDIA_APP") or os.path.join(state.VC_HOME, MEDIA_APP_NAME)
@@ -128,8 +134,6 @@ class KeyHelper:
         """
         if os.environ.get("VC_MEDIA", "1") == "0":
             return False
-        if sys.platform == "win32":
-            return False  # media keys are not on Windows yet
         if self.ready():
             return False
         # The helper needs PyObjC (macOS) or dbus and GLib (Linux). Without
@@ -140,6 +144,16 @@ class KeyHelper:
         self.tried = now
         if not state.load_config().get("media_keys", True):
             return False
+        if sys.platform == "win32":
+            # The Windows helper: seven global shortcuts, following the session the keys act on. It
+            # stays (the shared helper), as the Mac's app and Linux's player do; `spawn_detached`
+            # gives it no console window and lets it outlive the hook or app that asked for it.
+            try:
+                self.proc = platforms.spawn_detached([sys.executable, MEDIA_WINDOWS_HELPER])
+            except OSError:
+                self.proc = None
+                return False
+            return True
         if sys.platform != "darwin":
             # One MPRIS player follows the session with the voice; the media
             # keys and the desktop's Now Playing menu talk to it.
@@ -198,8 +212,9 @@ class KeyHelper:
             self.proc.poll()
 
     def release(self):
-        """Stop a helper this process started bare. The app is the desktop's, and is left running."""
-        if self.proc and not self.app:
+        """Stop a helper this process started bare. The app and the Windows shortcut helper are the
+        desktop's, and are left running: the helper stays for the keys and the next controller."""
+        if self.proc and not self.app and sys.platform != "win32":
             try:
                 self.proc.terminate()
             except OSError:

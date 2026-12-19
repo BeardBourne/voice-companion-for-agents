@@ -27,7 +27,7 @@
 //
 // Nothing here may break the harness: every listener catches what it throws, a hook that does not answer is left
 // behind, and a session's hooks run one after another so that they arrive in order.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -146,6 +146,17 @@ export function apply(ctx, config = {}) {
           if (child && child.exitCode === null && child.signalCode === null) {
             // The hook itself did not end in time: it is stopped, and nothing of it holds the harness.
             child.stdin?.destroy();
+            if (WINDOWS && Number.isInteger(child.pid)) {
+              // The direct child is cmd.exe running the batch launcher; killing only cmd would leave the
+              // Python hook (and whatever it started) behind. /T ends that whole process tree.
+              try {
+                const systemRoot = environ.SystemRoot || environ.SYSTEMROOT || "C:\\Windows";
+                spawnSync(join(systemRoot, "System32", "taskkill.exe"),
+                  ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 5000 });
+              } catch {
+                // taskkill unavailable: child.kill below is still the fallback
+              }
+            }
             child.kill("SIGKILL");
             child.unref();
           }
@@ -165,12 +176,14 @@ export function apply(ctx, config = {}) {
       const timer = setTimeout(finish, quick);
       try {
         if (WINDOWS) {
-          // cmd.exe /d /s /c with the quoted launcher: the double quoting is cmd's rule for /c when the program
-          // itself is quoted. No shell is involved beyond this one command line, and no console window shows.
+          // cmd.exe /d /s /c reads the launcher path from an environment variable, so a folder name
+          // containing %VAR% text is not expanded as part of the command line. The outer quotes are
+          // cmd's rule for /c when the program itself is quoted. No shell is involved beyond this one
+          // command line, and no console window shows.
           const comspec = environ.ComSpec || environ.COMSPEC || "cmd.exe";
-          child = spawn(comspec, ["/d", "/s", "/c", `""${hook}" dsh"`], {
+          child = spawn(comspec, ["/d", "/s", "/c", '""%VC_DSH_HOOK_LAUNCHER%" dsh"'], {
             stdio: ["pipe", wants ? "pipe" : "ignore", "ignore"],
-            env: { ...environ, VC_AGENT: "dsh" },
+            env: { ...environ, VC_AGENT: "dsh", VC_DSH_HOOK_LAUNCHER: hook },
             windowsHide: true,
             windowsVerbatimArguments: true,
           });

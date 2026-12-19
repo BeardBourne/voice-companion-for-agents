@@ -22,7 +22,7 @@ sys.path[:0] = [ROOT, ENGINE, os.path.dirname(os.path.abspath(__file__))]
 import test_hook as base  # noqa: E402
 from vc_agents import prompts  # noqa: E402
 from vc_agents.claude_code import reply_hook  # noqa: E402
-from voice_companion import render  # noqa: E402
+from voice_companion import platforms, render  # noqa: E402
 from voice_companion import words  # noqa: E402
 
 START_HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "start_hook.py")
@@ -38,7 +38,7 @@ def env_for(tmp, sleep="0.05"):
     env.update(
         {
             "VC_HOME": os.path.join(tmp, "home"),
-            "VC_SAY": os.path.join(tmp, "say-stub"),
+            "VC_SAY": base.say_stub_path(tmp),
             "VC_SAY_LOG": os.path.join(tmp, "say.log"),
             "VC_SAY_SLEEP": sleep,
             "VC_MEDIA": "0",
@@ -58,10 +58,10 @@ def run(tmp, event, transcript=None, session=base.SESSION, sleep="0.05", **field
 
 def request(tmp, session, payload):
     path = os.path.join(tmp, "home", "control", session + ".sock")
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(2)
+    sock, token = platforms.connect(path, timeout=2)
+    if token:
+        payload = dict(payload, token=token)
     try:
-        sock.connect(path)
         sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
         data = b""
         while not data.endswith(b"\n"):
@@ -75,6 +75,8 @@ def request(tmp, session, payload):
 
 
 def _alive(pid):
+    if os.name == "nt":
+        return platforms.pid_alive(pid)
     try:
         if os.waitpid(pid, os.WNOHANG)[0]:
             return False  # a child of this test that had exited: reaped now
@@ -156,7 +158,10 @@ def stop_controllers(tmp):
         if time.time() > deadline:
             for pid in pids:
                 try:
-                    os.kill(pid, signal.SIGKILL)
+                    if os.name == "nt":
+                        platforms.terminate_pid(pid)
+                    else:
+                        os.kill(pid, signal.SIGKILL)
                 except OSError:
                     pass
             return
@@ -375,7 +380,7 @@ class HookBehaviourTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
-        base.write_executable(os.path.join(self.dir, "say-stub"), base.STUB_SAY)
+        base.write_say(self.dir)
         self.log = os.path.join(self.dir, "say.log")
         self.transcript = os.path.join(self.dir, "transcript.jsonl")
         base.own(self.dir)  # the session of these tests has the voice
@@ -747,7 +752,7 @@ class UnattendedTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = self.tmp.name
-        base.write_executable(os.path.join(self.dir, "say-stub"), base.STUB_SAY)
+        base.write_say(self.dir)
         self.log = os.path.join(self.dir, "say.log")
 
     def tearDown(self):

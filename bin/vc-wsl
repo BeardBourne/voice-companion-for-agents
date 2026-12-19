@@ -1,0 +1,189 @@
+#!/bin/sh
+# Voice Companion inside WSL: hand a command to the Windows install, or leave it to the Linux add-on.
+#
+# Called by bin/vc-python when WSL_DISTRO_NAME is set. Everything the add-on's front-end needs (the
+# state, the locks, the controller, the voice) stays on the Windows side as for a Windows session.
+# This launcher only finds the Windows install, converts path arguments with wslpath -w, and starts
+# the Windows python.exe directly with -X utf8: no socket, no port, and no cmd.exe in the path of a
+# command (cmd.exe is asked once, and the answer cached, to learn the Windows home).
+#
+# Fallback is all or nothing: interop off, no Windows install, or no Windows Python in it leaves the
+# command to the Linux add-on inside WSL, exactly as before. `vc codex` and `vc dsh` always stay on
+# the Linux side, because they inspect or change Codex's or DeepSeek Harness's files in the WSL home.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+VC_WSL_CACHE_SECONDS=600
+
+fallback() {
+    VC_WSL_BRIDGE=off
+    export VC_WSL_BRIDGE
+    exec sh "$ROOT/bin/vc-python" "$@"
+}
+
+# --- Is this WSL, with interop on, and the programs the bridge needs? ---------------------------
+[ -n "${WSL_DISTRO_NAME:-}" ] || fallback "$@"
+INTEROP=${VC_WSL_INTEROP:-/proc/sys/fs/binfmt_misc/WSLInterop}
+[ -r "$INTEROP" ] || fallback "$@"
+grep -q '^enabled' "$INTEROP" 2>/dev/null || fallback "$@"
+command -v wslpath >/dev/null 2>&1 || fallback "$@"
+CMD=${VC_WSL_CMD:-/mnt/c/Windows/System32/cmd.exe}
+[ -x "$CMD" ] || fallback "$@"
+
+TARGET=${1:-}
+[ -n "$TARGET" ] || fallback "$@"
+shift
+MODE=hook
+
+# Harness installation and status belong to the Linux add-on inside WSL: their hooks file, launcher
+# and plug-in patch live with that harness in the WSL home, not in the Windows install.
+is_linux_harness() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --session)
+            shift
+            [ $# -gt 0 ] && shift
+            ;;
+        --session=*|-*)
+            shift
+            ;;
+        codex|dsh) return 0 ;;
+        *)
+            return 1
+            ;;
+        esac
+    done
+    return 1
+}
+
+case "$(basename -- "$TARGET")" in
+cli.py)
+    MODE=cli
+    if is_linux_harness "$@"; then
+        fallback "$TARGET" "$@"
+    fi
+    ;;
+esac
+
+# --- The Windows home: its %VC_HOME%, else %USERPROFILE%\.voice-companion. ----------------------
+# cmd.exe writes its echo in the console code page; /u gives UTF-16LE, which iconv turns into UTF-8
+# (a home with Japanese characters, here, is not mangled by the 932 code page). The two answers are
+# cached for a short while under the WSL user's cache folder; a changed Windows home is seen again
+# when the cache expires. VC_WSL_CACHE_DIR or XDG_CACHE_HOME keeps tests apart.
+ask_cmd() {
+    if command -v iconv >/dev/null 2>&1; then
+        "$CMD" /u /d /c echo "%$1%" </dev/null 2>/dev/null | iconv -f UTF-16LE -t UTF-8 2>/dev/null | tr -d '\015'
+    else
+        "$CMD" /u /d /c echo "%$1%" </dev/null 2>/dev/null | tr -d '\000\015'
+    fi
+}
+
+SAFE_DISTRO=$(printf '%s' "$WSL_DISTRO_NAME" | tr -cd 'A-Za-z0-9._-')
+[ -n "$SAFE_DISTRO" ] || SAFE_DISTRO=wsl
+CACHE_DIR=${VC_WSL_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/voice-companion}
+CACHE_FILE="$CACHE_DIR/wsl-$SAFE_DISTRO.env"
+NOW=$(date +%s 2>/dev/null) || NOW=0
+case "$NOW" in ''|*[!0-9]*) NOW=0 ;; esac
+WIN_PROFILE=
+WIN_VCHOME=
+if [ -f "$CACHE_FILE" ] && [ "$NOW" -gt 0 ]; then
+    CACHED_AT=$(sed -n 's/^at=//p' "$CACHE_FILE" 2>/dev/null | head -n 1)
+    case "$CACHED_AT" in ''|*[!0-9]*) CACHED_AT=0 ;; esac
+    if [ "$CACHED_AT" -gt 0 ] && [ $((NOW - CACHED_AT)) -ge 0 ] && [ $((NOW - CACHED_AT)) -lt "$VC_WSL_CACHE_SECONDS" ]; then
+        WIN_PROFILE=$(sed -n 's/^profile=//p' "$CACHE_FILE" 2>/dev/null | head -n 1)
+        WIN_VCHOME=$(sed -n 's/^vc_home=//p' "$CACHE_FILE" 2>/dev/null | head -n 1)
+    fi
+fi
+if [ -z "$WIN_PROFILE" ]; then
+    WIN_PROFILE=$(ask_cmd USERPROFILE)
+    WIN_VCHOME=$(ask_cmd VC_HOME)
+    case "$WIN_VCHOME" in '%VC_HOME%'|'') WIN_VCHOME= ;; esac
+    if [ -n "$WIN_PROFILE" ]; then
+        mkdir -p "$CACHE_DIR" 2>/dev/null
+        TMP_CACHE="$CACHE_FILE.$$"
+        if printf 'v=1\nat=%s\nprofile=%s\nvc_home=%s\n' "$NOW" "$WIN_PROFILE" "$WIN_VCHOME" > "$TMP_CACHE" 2>/dev/null; then
+            chmod 600 "$TMP_CACHE" 2>/dev/null
+            mv -f "$TMP_CACHE" "$CACHE_FILE" 2>/dev/null || rm -f "$TMP_CACHE" 2>/dev/null
+        else
+            rm -f "$TMP_CACHE" 2>/dev/null
+        fi
+    fi
+fi
+[ -n "$WIN_PROFILE" ] || fallback "$TARGET" "$@"
+if [ -n "$WIN_VCHOME" ]; then
+    WIN_HOME=$WIN_VCHOME
+else
+    WIN_HOME="${WIN_PROFILE}\\.voice-companion"
+fi
+WIN_HOME_LINUX=$(wslpath -a -u "$WIN_HOME" 2>/dev/null) || fallback "$TARGET" "$@"
+[ -n "$WIN_HOME_LINUX" ] && [ -d "$WIN_HOME_LINUX" ] || fallback "$TARGET" "$@"
+
+# The interpreter is the engine's Windows choice: the private environment `vc setup` made, then the
+# Python install.ps1 brought into the home. Never a Store alias, never a Python of the WSL distro.
+WIN_PYTHON=
+for CANDIDATE in "$WIN_HOME_LINUX/venv/Scripts/python.exe" "$WIN_HOME_LINUX/python/python.exe"; do
+    if [ -f "$CANDIDATE" ]; then
+        WIN_PYTHON=$CANDIDATE
+        break
+    fi
+done
+[ -n "$WIN_PYTHON" ] || fallback "$TARGET" "$@"
+
+case "$TARGET" in
+/*) ;;
+*) TARGET="$PWD/$TARGET" ;;
+esac
+WIN_TARGET=$(wslpath -w "$TARGET" 2>/dev/null) || fallback "$TARGET" "$@"
+[ -n "$WIN_TARGET" ] || fallback "$TARGET" "$@"
+
+# The translator needs a Python 3 of the WSL distribution (stdlib only); it is not the add-on's.
+if [ -x /usr/bin/python3 ]; then
+    LINUX_PY=/usr/bin/python3
+else
+    LINUX_PY=$(command -v python3 2>/dev/null) || fallback "$TARGET" "$@"
+    [ -n "$LINUX_PY" ] || fallback "$TARGET" "$@"
+fi
+
+# --- What Windows Python sees of the WSL session. ------------------------------------------------
+# WSLENV is the documented way variables cross to a Windows child. `/w` is WSL to Windows only and
+# `/p` asks WSL to translate the value as a path; `/u` would be the other direction. Entries of ours
+# already in the user's WSLENV are replaced with these. Variables the engine and the add-on read to
+# know the session, the place and the harness cross; HOME, PATH and the test knobs (VC_SAY, VC_SOUND)
+# come from the Windows side as they are.
+KEEP=
+MANAGED=" VC_HOME VC_LAUNCHER VC_AGENT VC_PLACE VC_OFF VC_ATTENDED VC_CODEX_BRIEF_WAIT VC_WSL_BRIDGE VC_WSL_DISTRO CLAUDE_PLUGIN_ROOT CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_ENABLE_TODO_TOOLS CODEX_HOME DSH_HOME VSCODE_PID VSCODE_IPC_HOOK_CLI VSCODE_GIT_IPC_HANDLE TERM_PROGRAM TERMINAL_EMULATOR "
+OLD_IFS=$IFS
+IFS=:
+set -f
+for ENTRY in ${WSLENV:-}; do
+    NAME=${ENTRY%%/*}
+    case "$MANAGED" in
+    *" $NAME "*) continue ;;
+    esac
+    KEEP=${KEEP:+$KEEP:}$ENTRY
+done
+set +f
+IFS=$OLD_IFS
+WSLENV=$KEEP
+add_wslenv() {
+    WSLENV=${WSLENV:+$WSLENV:}$1
+}
+
+VC_HOME=$WIN_HOME
+VC_WSL_BRIDGE=1
+VC_WSL_DISTRO=$WSL_DISTRO_NAME
+export VC_HOME VC_WSL_BRIDGE VC_WSL_DISTRO
+add_wslenv VC_HOME/w
+add_wslenv VC_WSL_BRIDGE/w
+add_wslenv VC_WSL_DISTRO/w
+for NAME in VC_LAUNCHER VC_AGENT VC_PLACE VC_OFF VC_ATTENDED VC_CODEX_BRIEF_WAIT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_ENABLE_TODO_TOOLS VSCODE_PID VSCODE_IPC_HOOK_CLI VSCODE_GIT_IPC_HANDLE TERM_PROGRAM TERMINAL_EMULATOR; do
+    add_wslenv "$NAME/w"
+done
+for NAME in CLAUDE_PLUGIN_ROOT CLAUDE_CONFIG_DIR CODEX_HOME DSH_HOME; do
+    add_wslenv "$NAME/wp"
+done
+export WSLENV
+
+VC_WSL_PY=$WIN_PYTHON
+VC_WSL_SCRIPT=$WIN_TARGET
+VC_WSL_MODE=$MODE
+export VC_WSL_PY VC_WSL_SCRIPT VC_WSL_MODE
+exec "$LINUX_PY" "$ROOT/bin/vc-wsl.py" "$@"

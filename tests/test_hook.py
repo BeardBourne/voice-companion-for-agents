@@ -11,6 +11,8 @@ import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "vendor"))
+from voice_companion import platforms  # noqa: E402
 # What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: nothing but the hook it
 # starts by its file name.
 REACHES = []
@@ -25,6 +27,34 @@ printf '\\n' >> "$VC_SAY_LOG"
 [ -n "$VC_VOLUME" ] && printf 'volume %s\\n' "$VC_VOLUME" >> "$VC_SAY_LOG"
 sleep "${VC_SAY_SLEEP:-0.1}"
 """
+
+# Windows cannot run the POSIX shell stub above. Its engine accepts a Python stand-in named *.py;
+# it receives the same arguments and text, and writes the same log lines.
+STUB_SAY_PY = """import os, sys, time
+log = os.environ.get("VC_SAY_LOG")
+if log:
+    with open(log, "a", encoding="utf-8") as handle:
+        for word in sys.argv[1:]:
+            handle.write(word + "\\n")
+        text = sys.stdin.buffer.read().decode("utf-8", "replace")
+        if text:
+            handle.write(text)
+        handle.write("\\n")
+        volume = os.environ.get("VC_VOLUME")
+        if volume:
+            handle.write("volume %s\\n" % volume)
+time.sleep(float(os.environ.get("VC_SAY_SLEEP") or "0.1"))
+"""
+
+
+def say_stub_path(tmp):
+    return os.path.join(tmp, "say-stub.py" if os.name == "nt" else "say-stub")
+
+
+def write_say(tmp):
+    """Write the stand-in voice this system can start; return the VC_SAY path to name."""
+    write_executable(say_stub_path(tmp), STUB_SAY_PY if os.name == "nt" else STUB_SAY)
+    return say_stub_path(tmp)
 
 
 def write_executable(path, content):
@@ -76,7 +106,7 @@ def run_hook(transcript, tmp, event="Stop", last_message=None):
     for name in ("CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT", "VC_OFF"):
         env.pop(name, None)
     env["VC_HOME"] = os.path.join(tmp, "home")
-    env["VC_SAY"] = os.path.join(tmp, "say-stub")
+    env["VC_SAY"] = say_stub_path(tmp)
     env["VC_SAY_LOG"] = os.path.join(tmp, "say.log")
     env["VC_SAY_SLEEP"] = "0.1"
     env["VC_MEDIA"] = "0"
@@ -94,11 +124,12 @@ def run_hook(transcript, tmp, event="Stop", last_message=None):
 
 def controller_history(tmp):
     path = os.path.join(tmp, "home", "control", SESSION + ".sock")
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(2)
+    sock, token = platforms.connect(path, timeout=2)
     try:
-        sock.connect(path)
-        sock.sendall(b'{"cmd":"history"}\n')
+        payload = {"cmd": "history"}
+        if token:
+            payload["token"] = token
+        sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
         data = b""
         while not data.endswith(b"\n"):
             chunk = sock.recv(65536)
@@ -159,16 +190,16 @@ def shutdown(tmp):
     path = os.path.join(tmp, "home", "control", SESSION + ".sock")
     if not os.path.exists(path):
         return
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(2)
     try:
-        sock.connect(path)
-        sock.sendall(b'{"cmd":"shutdown"}\n')
+        sock, token = platforms.connect(path, timeout=2)
+        payload = {"cmd": "shutdown"}
+        if token:
+            payload["token"] = token
+        sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
         sock.recv(4096)
+        sock.close()
     except OSError:
         pass
-    finally:
-        sock.close()
     deadline = time.time() + 3
     while os.path.exists(path) and time.time() < deadline:
         time.sleep(0.05)
@@ -177,7 +208,7 @@ def shutdown(tmp):
 class HookTest(unittest.TestCase):
     def test_renders_speaks_once_and_dedupes(self):
         with tempfile.TemporaryDirectory() as tmp:
-            write_executable(os.path.join(tmp, "say-stub"), STUB_SAY)
+            write_say(tmp)
             transcript = os.path.join(tmp, "transcript.jsonl")
             append_turn(transcript, "1", "It runs `npm run dev`. The file is here.")
             try:
@@ -196,7 +227,8 @@ class HookTest(unittest.TestCase):
                 with open(state_path, encoding="utf-8") as handle:
                     state = json.load(handle)
                 self.assertIn("a-1", state["spoken"])
-                self.assertEqual(stat.S_IMODE(os.stat(state_path).st_mode), 0o600)
+                if os.name != "nt":
+                    self.assertEqual(stat.S_IMODE(os.stat(state_path).st_mode), 0o600)
 
                 before = read(os.path.join(tmp, "say.log")).count("N P M run dev")
                 result = run_hook(transcript, tmp)
@@ -215,7 +247,7 @@ class HookTest(unittest.TestCase):
 
     def test_stop_prefers_last_assistant_message(self):
         with tempfile.TemporaryDirectory() as tmp:
-            write_executable(os.path.join(tmp, "say-stub"), STUB_SAY)
+            write_say(tmp)
             transcript = os.path.join(tmp, "transcript.jsonl")
             append_turn(transcript, "old", "Old transcript reply.")
             try:
@@ -233,7 +265,7 @@ class HookTest(unittest.TestCase):
 
     def test_voice_config_is_used(self):
         with tempfile.TemporaryDirectory() as tmp:
-            write_executable(os.path.join(tmp, "say-stub"), STUB_SAY)
+            write_say(tmp)
             transcript = os.path.join(tmp, "transcript.jsonl")
             append_turn(transcript, "1", "placeholder")
             write_config(tmp, voice="Test Voice")
@@ -248,7 +280,7 @@ class HookTest(unittest.TestCase):
 
     def test_stop_marks_transcript_blocks_spoken(self):
         with tempfile.TemporaryDirectory() as tmp:
-            write_executable(os.path.join(tmp, "say-stub"), STUB_SAY)
+            write_say(tmp)
             transcript = os.path.join(tmp, "transcript.jsonl")
             append_turn(transcript, "1", "The final reply.")
             write_config(tmp, ladder="updates")
@@ -273,7 +305,7 @@ class HookTest(unittest.TestCase):
         # Nothing is split or taken out: a reply that looks like an old brief and detail is one reading,
         # its heading read as words, and the rules between the parts are left out by the rulebook.
         with tempfile.TemporaryDirectory() as tmp:
-            write_executable(os.path.join(tmp, "say-stub"), STUB_SAY)
+            write_say(tmp)
             transcript = os.path.join(tmp, "transcript.jsonl")
             append_turn(transcript, "1", "placeholder")
             message = "## Brief\n\nThe controller is ready.\n\n---\n---\n\n" + long_detail()
@@ -295,7 +327,7 @@ class HookTest(unittest.TestCase):
 
     def test_an_update_is_not_read_at_the_final_rung(self):
         with tempfile.TemporaryDirectory() as tmp:
-            write_executable(os.path.join(tmp, "say-stub"), STUB_SAY)
+            write_say(tmp)
             transcript = os.path.join(tmp, "transcript.jsonl")
             append_turn(transcript, "1", "An update between tool calls.")
             write_config(tmp, ladder="final")

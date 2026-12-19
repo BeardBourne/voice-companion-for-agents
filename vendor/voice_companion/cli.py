@@ -1317,9 +1317,6 @@ def test_voice(args):
 
 def _microphone_notes():
     """Lines for `vc doctor` about the microphone: the rule, whether it can be read, who has it now."""
-    if sys.platform == "win32" and not os.environ.get("VC_MIC"):
-        print("info     pausing for a microphone in use is not on Windows yet")
-        return
     from voice_companion import microphone
     print("info     speech stops while a microphone is in use")
     watching = microphone.Microphone()
@@ -1455,11 +1452,20 @@ def doctor(args, profile):
             continue
         if error:  # a speech that failed is a problem, whatever else is in order
             line(False, _describe_error(error), "Run `%s` to try again." % as_typed("test"))
-    if config.get("media_keys", True) and pyobjc:
+    if sys.platform == "win32":
+        from voice_companion import hotkeys_windows
+        if config.get("media_keys", True):
+            helper = vc_state.media_helper_pid() is not None
+            print("info     key helper: %s" % ("running" if helper else "starts with the next reading"))
+            print("info     shortcuts: %s" % hotkeys_windows.summary())
+        else:
+            print("info     shortcuts: off (the media-keys setting)")
+        # Not ours on Windows: the hardware media keys stay with Windows's own media controls, whatever the
+        # shortcut setting says, so they are never taken from a player the user started.
+        print("info     media keys: left to Windows's own media controls, so they are never taken from another player")
+    elif config.get("media_keys", True) and pyobjc:
         helper = vc_state.media_helper_pid() is not None
         print("info     media-key helper: %s" % ("running" if helper else "starts with the next reading"))
-    elif sys.platform == "win32":
-        print("info     media keys: not on Windows yet")
     elif sys.platform != "darwin" and config.get("media_keys", True):
         helper = vc_state.media_helper_pid() is not None
         print("info     media-key helper (MPRIS): %s" % (
@@ -2114,8 +2120,8 @@ def main(argv=None, profile=None):
     if argv[:1] == ["media"]:
         # Not for people: the Now Playing app starts its helper this way.
         if sys.platform == "win32":
-            print("Media keys are not on Windows yet.")
-            return 0
+            from voice_companion import media_windows
+            return media_windows.main(argv[1:])
         if sys.platform == "darwin":
             from voice_companion import media
             return media.main(argv[1:])

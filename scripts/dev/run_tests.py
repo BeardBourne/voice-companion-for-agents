@@ -199,6 +199,10 @@ class Map:
         self.by_name = {}       # a file name: the .py files of that name
         for folder, dirs, names in os.walk(self.root):
             dirs[:] = [name for name in dirs if not name.startswith(".") and name != "__pycache__"]
+            if os.path.abspath(folder) == os.path.abspath(self.root):
+                # Other test processes make their throw-away homes under the checkout (tmp...); their
+                # stand-in scripts come and go and are not part of the import map.
+                dirs[:] = [name for name in dirs if not name.startswith("tmp")]
             for name in names:
                 if name.endswith(".py"):
                     path = os.path.relpath(os.path.join(folder, name), self.root).replace(os.sep, "/")

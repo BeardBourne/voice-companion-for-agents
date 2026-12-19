@@ -43,6 +43,7 @@ import sys
 # file's name exactly, so that "Claude" (the desktop app) is a place and "claude" (the command line) is not.
 PASS_THROUGH = frozenset((
     "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "xonsh", "elvish", "pwsh",
+    "powershell", "cmd",
     "login", "sudo", "su", "doas", "env", "nohup", "timeout", "script", "caffeinate", "stdbuf", "time", "nice",
     "python", "python3", "node", "bun", "deno", "npm", "npx", "pnpm", "yarn", "uv", "uvx", "pipx", "java",
     "claude", "codex", "codex-code-mode-host", "vc-hook", "vc-python", "direnv", "mise", "asdf", "rtx",
@@ -60,7 +61,7 @@ FRIENDLY = {
         "warp-terminal", "Hyper", "Tabby", "Rio", "gnome-terminal-", "gnome-terminal-server", "gnome-terminal",
         "kgx", "ptyxis", "konsole", "xterm", "uxterm", "tilix", "terminator", "xfce4-terminal", "foot",
         "footclient", "lxterminal", "mate-terminal", "qterminal", "terminology", "urxvt", "rxvt", "st",
-        "cool-retro-term", "Wave", "Tabby Terminal",
+        "WindowsTerminal", "OpenConsole", "conhost", "cool-retro-term", "Wave", "Tabby Terminal",
     )
 }
 FRIENDLY.update({name.lower(): "VS Code" for name in (
@@ -166,6 +167,9 @@ def chain(pid=None):
     program, of which only the program is kept. [] when neither can be read. Arguments are never read.
     """
     start = os.getppid() if pid is None else pid
+    if os.name == "nt":
+        from vc_agents import processes
+        return processes.parent_names(start)
     if os.path.isdir("/proc/self"):
         return _proc_chain(start)
     try:

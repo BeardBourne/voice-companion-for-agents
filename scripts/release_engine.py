@@ -59,12 +59,15 @@ def files_of(folder):
     return sorted(found)
 
 
-def digest(folder):
+def digest(folder, executables=None):
     """(SHA-256 over the files and whether each can be run, number of files).
 
     Each file contributes its path, one letter for the executable bit and the
     SHA-256 of its bytes, so a renamed, added, removed, changed or newly
     executable file all change the result.
+
+    On Windows there is no executable bit in the file system, and os.access says every file can run. There
+    the names in `executables` are the ones git records as executable; elsewhere the file system says.
     """
     total = hashlib.sha256()
     names = files_of(folder)
@@ -72,9 +75,26 @@ def digest(folder):
         path = os.path.join(folder, *name.split("/"))
         with open(path, "rb") as handle:
             content = hashlib.sha256(handle.read()).hexdigest()
-        mode = "x" if os.access(path, os.X_OK) else "-"
+        if executables is not None:
+            runnable = name in executables
+        else:
+            runnable = os.access(path, os.X_OK)
+        mode = "x" if runnable else "-"
         total.update(("%s\0%s\0%s\n" % (name, mode, content)).encode("utf-8"))
     return total.hexdigest(), len(names)
+
+
+def executable_files(checkout, commit):
+    """The files at the top of the engine's parts that git records as executable."""
+    raw = git(checkout, "ls-tree", "-r", "-z", commit, *PARTS, binary=True)
+    found = set()
+    for entry in raw.split(b"\0"):
+        if not entry or b"\t" not in entry:
+            continue
+        meta, name = entry.split(b"\t", 1)
+        if meta.split(b" ")[0] == b"100755":
+            found.add(name.decode("utf-8", "replace"))
+    return found
 
 
 def git(checkout, *args, binary=False):
@@ -89,7 +109,9 @@ def git(checkout, *args, binary=False):
 
 def export(checkout, commit, into):
     """Put the parts of the engine at `commit` into the folder `into`."""
-    archive = git(checkout, "archive", "--format=tar", commit, *PARTS, binary=True)
+    # The archive is the engine's bytes as the engine keeps them (the .cmd files CRLF by its own attributes,
+    # everything else LF), whatever this machine's core.autocrlf says: ENGINE.json's SHA-256 is over these bytes.
+    archive = git(checkout, "-c", "core.autocrlf=false", "archive", "--format=tar", commit, *PARTS, binary=True)
     done = subprocess.run(["tar", "-x", "-C", into], input=archive, capture_output=True, timeout=120)
     if done.returncode != 0:
         raise Problem("could not unpack the engine: %s" % done.stderr.decode("utf-8", "replace").strip())
@@ -135,9 +157,12 @@ def release(checkout):
             if not os.path.exists(os.path.join(staging, part)):
                 raise Problem("%s has no %s at %s" % (checkout, part, commit[:12]))
         found = facts(staging)
-        sha, count = digest(staging)
+        executables = executable_files(checkout, commit) if os.name == "nt" else None
+        sha, count = digest(staging, executables)
         record = {"engine": "voice-companion-engine", "commit": commit, "version": found["version"],
                   "protocol": found["protocol"], "files": count, "sha256": sha}
+        if executables is not None:
+            record["executables"] = sorted(executables)
         shutil.rmtree(VENDOR, ignore_errors=True)
         os.makedirs(VENDOR)
         for part in PARTS:
@@ -161,7 +186,11 @@ def check(checkout=None):
             raise Problem("vendor/%s has no %s" % (RECORD, key))
     if not re.fullmatch(r"[0-9a-f]{40}", str(record["commit"])):
         raise Problem("the commit in vendor/%s is not a full commit id" % RECORD)
-    sha, count = digest(VENDOR)
+    executables = None
+    if os.name == "nt":
+        listed = record.get("executables")
+        executables = {str(name) for name in listed} if isinstance(listed, list) else set()
+    sha, count = digest(VENDOR, executables)
     if sha != record["sha256"] or count != record["files"]:
         raise Problem(
             "vendor/ is not what vendor/%s says: it holds %d files with SHA-256 %s..., the record names %d with %s... "
@@ -177,7 +206,7 @@ def check(checkout=None):
         git(checkout, "cat-file", "-e", record["commit"] + "^{commit}")
         with tempfile.TemporaryDirectory() as staging:
             export(checkout, record["commit"], staging)
-            again, _ = digest(staging)
+            again, _ = digest(staging, executables)
         if again != record["sha256"]:
             raise Problem("the engine at %s does not hold these files" % record["commit"][:12])
         ahead = git(checkout, "rev-list", "--count", record["commit"] + "..HEAD")

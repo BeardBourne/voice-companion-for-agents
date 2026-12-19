@@ -27,6 +27,7 @@ import re
 import time
 
 from voice_companion import ownership
+from voice_companion import platforms
 from voice_companion import standing
 from voice_companion import state as vc_state
 from vc_agents import pings
@@ -192,10 +193,9 @@ def _counts(entry, digest, key, folder, now):
 
 def _change_scheduled(change, now):
     """Apply `change` to the list of kept prompts that still live, under the lock, and write it if it changed."""
-    import fcntl
     vc_state.ensure_dirs()
     with open(SCHEDULED_LOCK, "a+", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        platforms.lock(lock)
         before = _entries(vc_state.read_json(SCHEDULED))
         entries = [dict(entry) for entry in before if _live(entry, now)]
         change(entries)
@@ -823,6 +823,14 @@ def relist(session_id, transcript_path, config):
     `list`). The user's message does not wait for it.
     """
     from vc_agents.claude_code import reply_hook
+    if platforms.IS_WINDOWS:
+        try:
+            reply_hook.call_in_background(_relist_now, (session_id, transcript_path, config),
+                                          module="vc_agents.claude_code.sessions")
+            return
+        except OSError:
+            _relist_now(session_id, transcript_path, config)  # no detached worker could start: do it here
+            return
     try:
         in_worker = reply_hook.detach()
     except OSError:
@@ -830,6 +838,15 @@ def relist(session_id, transcript_path, config):
     if not in_worker:
         os.wait()
         return
+    try:
+        _relist_now(session_id, transcript_path, config)
+    finally:
+        os._exit(0)
+
+
+def _relist_now(session_id, transcript_path, config):
+    """The work of relist, in the process that makes the list (the worker, or the one hook that could not split)."""
+    from vc_agents.claude_code import reply_hook
     try:
         from voice_companion import client
         from voice_companion import voices
@@ -849,8 +866,6 @@ def relist(session_id, transcript_path, config):
                           vc_state.speech_rate(config))
     except Exception:
         pass  # a list that cannot be made stays as it was
-    finally:
-        os._exit(0)
 
 
 def deliver(owner, text, reading_id, kind, config, language="en", reply=None, sender=None):

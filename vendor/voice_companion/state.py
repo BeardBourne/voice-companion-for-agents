@@ -5,6 +5,8 @@ import os
 import re
 import time
 
+from voice_companion import platforms
+
 VC_HOME = os.environ.get("VC_HOME") or os.path.expanduser("~/.voice-companion")
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 # Where this copy of the engine lives: the folder that holds the package, the
@@ -18,8 +20,9 @@ PLUGIN_ROOT_FILE = os.path.join(VC_HOME, "plugin-root")
 CONTROL_DIR = os.path.join(VC_HOME, "control")
 # A private Python environment made by `vc setup`; bin/vc-python prefers it.
 VENV = os.path.join(VC_HOME, "venv")
-# A `vc` command at a path that does not move when a copy is updated.
-CLI_SHIM = os.path.join(VC_HOME, "bin", "vc")
+# A `vc` command at a path that does not move when a copy is updated: a shell script on macOS and
+# Linux, a .cmd batch on Windows.
+CLI_SHIM = os.path.join(VC_HOME, "bin", "vc.cmd" if platforms.IS_WINDOWS else "vc")
 DISABLED = os.path.join(VC_HOME, "disabled")
 CURRENT = os.path.join(VC_HOME, "current")
 # The session the user pinned the keys to ("vc keys --session NAME"): the media keys act on it whenever nothing
@@ -156,7 +159,7 @@ def record_plugin_root(root):
         os.chmod(tmp, 0o600)
     except OSError:
         pass
-    os.replace(tmp, PLUGIN_ROOT_FILE)
+    platforms.replace_file(tmp, PLUGIN_ROOT_FILE)
     return True
 
 
@@ -167,15 +170,20 @@ def same_folder(first, second):
     return os.path.realpath(first) == os.path.realpath(second)
 
 
+def copy_launcher(root):
+    """The `vc` of a copy of the engine at `root`: bin/vc on macOS and Linux, bin/vc.cmd on Windows."""
+    return os.path.join(root, "bin", "vc.cmd" if platforms.IS_WINDOWS else "vc")
+
+
 def answering_root():
     """The folder whose bin/vc answers the shared `vc` command now, or None.
 
-    The shell script below says the same thing; a test runs both.
+    The script below says the same thing; a test runs both.
     """
     root = recorded_plugin_root()
-    if root and os.path.isfile(os.path.join(root, "bin", "vc")):
+    if root and os.path.isfile(copy_launcher(root)):
         return root
-    if os.path.isfile(os.path.join(STANDALONE, "bin", "vc")):
+    if os.path.isfile(copy_launcher(STANDALONE)):
         return STANDALONE
     return None
 
@@ -183,7 +191,14 @@ def answering_root():
 # Raise the number when the script changes. A copy never writes over a script
 # with a higher number than its own, so an older copy cannot undo a newer one.
 # Number 2: the plugin's copy answers before the standalone reader's (it was the other way round).
-SHIM_VERSION = 2
+# Number 3: on Windows the shim starts the copy's Python with its cli.py directly, so a second cmd.exe
+# never reads the arguments.
+# Number 4: on Windows the shim and bin/vc-python.cmd choose VC_HOME's bundled Python before
+# anything on PATH, never take the Store's alias under \WindowsApps\, and name install.ps1 when
+# there is no Python at all.
+# Number 5: on Windows the shim runs the chosen copy's vc_agents\cli.py when it has one (the add-on
+# root's layout) and its voice_companion\cli.py otherwise, with the same interpreter.
+SHIM_VERSION = 5
 _SHIM = """#!/bin/sh
 # vc-shim %(version)d
 # Voice Companion command line, at a path that stays put. The plugin that
@@ -205,9 +220,90 @@ exec sh "$VC_LAUNCH_ROOT/bin/vc" "$@"
 """
 
 
+# On Windows the shim is a batch file that starts a small Python script beside it: cmd cannot read a
+# UTF-8 path (plugin-root holds one) or pass Unicode arguments safely, but Python can. The home
+# folder is this file's own folder's parent, so the batch file holds no path of its own.
+_SHIM_WINDOWS = """@echo off
+rem vc-shim {version}
+rem Voice Companion command line, at a path that stays put. The plugin that
+rem recorded its folder in plugin-root answers while that folder is there; the
+rem folder moves with every update of the plugin. Otherwise the standalone
+rem reader's own copy answers.
+setlocal
+if not defined VC_HOME set "VC_HOME=%~dp0.."
+if exist "%VC_HOME%\\venv\\Scripts\\python.exe" goto vc_venv
+if exist "%VC_HOME%\\python\\python.exe" goto vc_bundled
+set "PY="
+set "PYARGS="
+for /f "delims=" %%P in ('where python 2^>nul') do if not defined PY call :vc_take "%%P"
+if defined PY goto vc_run
+for /f "delims=" %%P in ('where py 2^>nul') do if not defined PY call :vc_take_py "%%P"
+if defined PY goto vc_run
+>&2 echo voice-companion: Python was not found. Run install.ps1 to install Voice Companion with its own Python.
+exit /b 127
+:vc_venv
+"%VC_HOME%\\venv\\Scripts\\python.exe" "%~dp0vc-shim.py" %*
+exit /b %ERRORLEVEL%
+:vc_bundled
+"%VC_HOME%\\python\\python.exe" "%~dp0vc-shim.py" %*
+exit /b %ERRORLEVEL%
+:vc_run
+"%PY%" %PYARGS% "%~dp0vc-shim.py" %*
+exit /b %ERRORLEVEL%
+:vc_take
+if defined PY exit /b 0
+set "VC_CAND=%~1"
+if /i not "%VC_CAND%"=="%VC_CAND:\\WindowsApps\\=%" exit /b 0
+set "PY=%VC_CAND%"
+exit /b 0
+:vc_take_py
+if defined PY exit /b 0
+set "VC_CAND=%~1"
+if /i not "%VC_CAND%"=="%VC_CAND:\\WindowsApps\\=%" exit /b 0
+"%~1" -3 -c "import sys" >nul 2>nul
+if errorlevel 1 exit /b 0
+set "PY=%~1"
+set "PYARGS=-3"
+exit /b 0
+"""
+_SHIM_WINDOWS_PY = """# vc-shim {version}: the shared `vc` command on Windows (started by vc.cmd beside this file).
+import os
+import subprocess
+import sys
+
+home = os.path.abspath(os.environ.get("VC_HOME") or os.path.join(os.path.expanduser("~"), ".voice-companion"))
+root = None
+try:
+    with open(os.path.join(home, "plugin-root"), "r", encoding="utf-8") as handle:
+        root = handle.read().strip() or None
+except OSError:
+    pass
+chosen = None
+for candidate in ([root] if root else []) + [os.path.join(home, "engine")]:
+    if candidate and os.path.isfile(os.path.join(candidate, "bin", "vc.cmd")):
+        chosen = candidate
+        break
+if chosen is None:
+    message = ("Voice Companion is not installed here: no plugin recorded in %s\\\\plugin-root and no "
+               "standalone reader in %s\\\\engine.\\n" % (home, home))
+    os.write(2, message.encode("utf-8"))
+    sys.exit(1)
+# Run the copy's own Python with its cli.py, as bin/vc-python.cmd would choose it (this script
+# was started with that interpreter): the arguments go from this Python to that one directly, without
+# a second cmd.exe, which would misread the backslash-quote escaping Python writes. An add-on root
+# has vc_agents\\cli.py above its vendored engine and no voice_companion\\cli.py; an engine copy has
+# the latter. The add-on's CLI is preferred when the chosen root carries both.
+cli = os.path.join(chosen, "vc_agents", "cli.py")
+if not os.path.isfile(cli):
+    cli = os.path.join(chosen, "voice_companion", "cli.py")
+env = dict(os.environ, VC_LAUNCH_ROOT=chosen, VC_LAUNCHER=os.path.join(chosen, "bin", "vc.cmd"))
+sys.exit(subprocess.call([sys.executable, cli] + sys.argv[1:], env=env))
+"""
+
+
 def shim_version(text):
     """The version a script of ours says it has; 0 for any other text."""
-    found = re.search(r"^# vc-shim (\d+)$", text or "", re.M)
+    found = re.search(r"^(?:#|rem) vc-shim (\d+)$", text or "", re.M | re.I)
     return int(found.group(1)) if found else 0
 
 
@@ -219,30 +315,63 @@ def ensure_cli_shim():
     was written.
     """
     import shlex
-    content = _SHIM % {"version": SHIM_VERSION, "home": shlex.quote(VC_HOME)}
+    helper = None
+    if platforms.IS_WINDOWS:
+        content = _SHIM_WINDOWS.format(version=SHIM_VERSION)
+        helper_content = _SHIM_WINDOWS_PY.format(version=SHIM_VERSION)
+        helper = os.path.join(os.path.dirname(CLI_SHIM), "vc-shim.py")
+    else:
+        content = _SHIM % {"version": SHIM_VERSION, "home": shlex.quote(VC_HOME)}
     try:
         with open(CLI_SHIM, "r", encoding="utf-8") as handle:
             current = handle.read()
     except OSError:
         current = None
-    if current == content:
-        return False
     if current is not None and shim_version(current) > SHIM_VERSION:
         return False  # a newer copy wrote it; going back would undo its work
+    try:
+        with open(helper, "r", encoding="utf-8") as handle:
+            current_helper = handle.read()
+    except (OSError, TypeError):
+        current_helper = None
+    if current == content and (helper is None or current_helper == helper_content):
+        return False
     ensure_dirs()
     os.makedirs(os.path.dirname(CLI_SHIM), mode=0o700, exist_ok=True)
+    if helper is not None:
+        tmp = helper + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(helper_content)
+        platforms.replace_file(tmp, helper)
     tmp = CLI_SHIM + ".tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
         handle.write(content)
-    os.chmod(tmp, 0o755)
-    os.replace(tmp, CLI_SHIM)
+    if not platforms.IS_WINDOWS:
+        os.chmod(tmp, 0o755)
+    platforms.replace_file(tmp, CLI_SHIM)
     return True
 
 
+# Names Windows keeps for devices, whatever their extension: a file called CON or NUL.txt is the device.
+_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+                   "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"}
+# Marks that NTFS refuses in a name: none of these can be part of a file's name on Windows.
+_NTFS_FORBIDDEN = set('\\/:*?"<>|')
+
+
 def session_key(session_id):
+    """The key a session goes by in file names: letters, digits and - _ . only, safe on every file system.
+
+    A session id is whatever a front end gives (a UUID, a name); it becomes part of file names
+    under the state folder. A name Windows would refuse (a reserved device name such as CON or
+    NUL, a trailing dot or space) is given a leading underscore.
+    """
     raw = str(session_id or "unknown")
-    safe = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in raw)
-    return (safe[:128] or "unknown")
+    safe = "".join(c if ((c.isalnum() or c in "-_.") and c not in _NTFS_FORBIDDEN) else "_" for c in raw)
+    safe = safe[:128].rstrip(" .") or "unknown"
+    if safe.split(".")[0].upper() in _RESERVED_NAMES:
+        safe = "_" + safe
+    return safe
 
 
 # A Unix socket's path must fit in 104 bytes on macOS.
@@ -255,8 +384,10 @@ def socket_file(path):
     A long home folder would make the path too long to bind, and the voice
     would fail for no visible reason. Such a socket lives in a private folder
     in the temporary directory instead, under a name made from its real path.
+    On Windows the endpoint is a file naming a loopback port and its token,
+    which has no length to mind (see platforms.bind_endpoint).
     """
-    if len(path.encode("utf-8")) <= MAX_SOCKET_PATH:
+    if platforms.IS_WINDOWS or len(path.encode("utf-8")) <= MAX_SOCKET_PATH:
         return path
     import hashlib
     import stat
@@ -309,7 +440,7 @@ def set_current(session_id):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(session_key(session_id))
-        os.replace(tmp, CURRENT)
+        platforms.replace_file(tmp, CURRENT)
     finally:
         try:
             os.unlink(tmp)
@@ -339,7 +470,7 @@ def set_keys_pin(session_id):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(session_key(session_id))
-        os.replace(tmp, KEYS_PIN)
+        platforms.replace_file(tmp, KEYS_PIN)
     finally:
         try:
             os.unlink(tmp)
@@ -401,7 +532,7 @@ def write_json(path, data):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(data, handle, separators=(",", ":"))
-        os.replace(tmp, path)
+        platforms.replace_file(tmp, path)
     finally:
         try:
             os.unlink(tmp)
@@ -607,7 +738,7 @@ def log(message):
         ensure_dirs()
         try:
             if os.path.getsize(LOG) > MAX_LOG_BYTES:
-                os.replace(LOG, LOG + ".1")
+                platforms.replace_file(LOG, LOG + ".1")
         except OSError:
             pass
         line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
@@ -633,11 +764,7 @@ def pid_alive(value):
     pid = _pid(value)
     if pid is None:
         return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    return platforms.pid_alive(pid)
 
 
 def media_helper_pid():
@@ -647,20 +774,23 @@ def media_helper_pid():
     file proves nothing by itself: after a crash it can belong to any program,
     and that program must not be sent a signal.
     """
+    if platforms.IS_WINDOWS:
+        return None  # the media-key helper is the Mac's and Linux's (see keyhelper.py)
     pid = _pid(read_json(MEDIA_READY).get("pid"))
     if pid is None or not pid_alive(pid):
         return None
-    import fcntl
     try:
         handle = open(MEDIA_LOCK, "a+", encoding="utf-8")
     except OSError:
         return None
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return pid  # held: a helper is alive
-    else:
-        fcntl.flock(handle, fcntl.LOCK_UN)
+        try:
+            held = not platforms.try_lock(handle)
+        except OSError:
+            return pid  # the lock cannot be asked: taken for held, as it always was
+        if held:
+            return pid  # held: a helper is alive
+        platforms.unlock(handle)
         return None  # nobody holds it: the number is left over
     finally:
         handle.close()
@@ -689,8 +819,4 @@ def terminate(value):
     pid = _pid(value)
     if pid is None:
         return False
-    try:
-        os.kill(pid, 15)
-        return True
-    except OSError:
-        return False
+    return platforms.terminate_pid(pid)

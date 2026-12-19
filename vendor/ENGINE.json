@@ -1,8 +1,13 @@
 {
   "engine": "voice-companion-engine",
-  "commit": "f89347d5926edb1a428a5e3a7c693431d122f6f0",
+  "commit": "6516f038f96b90cc38ceb0914c753b6a2197f8a9",
   "version": "0.1.0",
   "protocol": 12,
-  "files": 54,
-  "sha256": "d6a0f798908128a281e8dd209d8f7489e8b223e710ec438d8e842bcae2e06a7d"
+  "files": 60,
+  "sha256": "f4e1e8b9ee185116bd77a000db4798b2c1b8084f8b30e3962bdc5d45c490a623",
+  "executables": [
+    "bin/vc",
+    "bin/vc-python",
+    "native/VoiceCompanionMedia.app/Contents/MacOS/VoiceCompanionMedia"
+  ]
 }

@@ -24,6 +24,7 @@ import subprocess
 import sys
 import time
 
+from voice_companion import platforms  # noqa: E402
 from voice_companion import protocol
 from voice_companion import state
 
@@ -304,6 +305,8 @@ def python(name):
     """The interpreter an engine's server runs with."""
     if name in ("fake", "espeak"):
         return sys.executable  # neither needs packages of its own
+    if platforms.IS_WINDOWS:
+        return os.path.join(home(name), "venv", "Scripts", "python.exe")
     return os.path.join(home(name), "venv", "bin", "python3")
 
 
@@ -624,10 +627,10 @@ def is_command(argv):
 
 def request(name, payload, timeout=5.0):
     """Send one request to an engine's server and return its answer."""
-    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    conn.settimeout(timeout)
+    conn, token = platforms.connect(socket_path(name), timeout=timeout)
     try:
-        conn.connect(socket_path(name))
+        if token:
+            payload = dict(payload, token=token)
         conn.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
         data = b""
         while not data.endswith(b"\n"):
@@ -717,12 +720,9 @@ def _spawn(name, warm=False):
     except OSError:
         errors = subprocess.DEVNULL
     try:
-        child = subprocess.Popen(
+        child = platforms.spawn_detached(
             [python(name), SERVER, "--engine", name] + (["--warm"] if warm else []),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
             stderr=errors,
-            start_new_session=True,
         )
     except OSError:
         return None
@@ -814,10 +814,7 @@ def stop(name, wait=STOP_PATIENCE):
     if _gone(name, wait):
         return True
     if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 and pid != os.getpid():
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
+        platforms.terminate_pid(pid)
         return _gone(name, wait)
     return False
 

@@ -81,12 +81,12 @@ is kept: only whether a request waits, what set it waiting, the turn, and when a
 ended on a question, with the labels of the reply buttons under it, which the agent wrote.
 """
 import contextlib
-import fcntl
 import os
 import re
 import time
 import unicodedata
 
+from voice_companion import platforms
 from voice_companion import state as vc_state
 from voice_companion import words
 from vc_agents import settings
@@ -403,12 +403,16 @@ def elsewhere_reason():
 @contextlib.contextmanager
 def _locked():
     vc_state.ensure_dirs()
-    descriptor = os.open(LOCK, os.O_WRONLY | os.O_CREAT, 0o600)
+    descriptor = os.open(LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    handle = os.fdopen(descriptor, "a+", encoding="utf-8")
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        platforms.lock(handle)
         yield
     finally:
-        os.close(descriptor)  # closing releases the lock
+        try:
+            platforms.unlock(handle)
+        finally:
+            handle.close()  # closing releases the lock too
 
 
 def _read():

@@ -128,6 +128,8 @@ class KeyHelper:
         """
         if os.environ.get("VC_MEDIA", "1") == "0":
             return False
+        if sys.platform == "win32":
+            return False  # media keys are not on Windows yet
         if self.ready():
             return False
         # The helper needs PyObjC (macOS) or dbus and GLib (Linux). Without

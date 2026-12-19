@@ -39,7 +39,7 @@ EARS_CHOICE = {}
 ENGINE_EAR = {
     "ja": ("kokoro", "kokoro:jf_alpha"),
 }
-SAY = os.environ.get("VC_SAY") or "/usr/bin/say"
+SAY = os.environ.get("VC_SAY") or ("say" if sys.platform == "win32" else "/usr/bin/say")
 # A stand-in for `say`, as the tests use. Every system voice then goes to it,
 # whatever voices this Mac has, so a test can never speak out loud.
 STUBBED = bool(os.environ.get("VC_SAY"))
@@ -149,10 +149,72 @@ def kept_path():
     return os.environ.get("VC_SYSTEM_VOICES") or os.path.join(state.VC_HOME, "system-voices.json")
 
 
+@_fresh_for(VOICE_LIST_SECONDS)
+def _windows_voices():
+    """(rows, default name) from Windows's OneCore voices, or ([], None) off Windows or when PowerShell cannot ask.
+
+    One PowerShell call lists them all (windows_voices.list_voices); the answer is held in memory for the same
+    fifteen seconds as the Mac's lists.
+    """
+    if sys.platform != "win32":
+        return [], None
+    from voice_companion import windows_voices
+    try:
+        return windows_voices.list_voices()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return [], None
+
+
+def _windows_stamp():
+    """(a digest of the voice token keys under Windows's registry, the time the newest changed): adding or removing
+    a voice changes the digest. Reading the registry takes a few milliseconds."""
+    import platform
+    digest = hashlib.sha1(platform.platform().encode("utf-8"))
+    newest = 0.0
+    try:
+        import winreg
+    except ImportError:
+        return digest.hexdigest(), newest
+    for path in (r"SOFTWARE\Microsoft\Speech\Voices\Tokens", r"SOFTWARE\Microsoft\Speech_OneCore\Voices\Tokens"):
+        try:
+            key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path, 0, winreg.KEY_READ)
+        except OSError:
+            digest.update(b"-" + path.encode("utf-8"))
+            continue
+        try:
+            subkeys, _values, modified = winreg.QueryInfoKey(key)
+            digest.update(("%s %d %d\n" % (path, subkeys, modified)).encode("utf-8"))
+            newest = max(newest, modified / 1e7 - 11644473600.0)
+            for index in range(subkeys):
+                try:
+                    name = winreg.EnumKey(key, index)
+                    child = winreg.OpenKey(key, name, 0, winreg.KEY_READ)
+                    try:
+                        _sub, _values, child_modified = winreg.QueryInfoKey(child)
+                    finally:
+                        child.Close()
+                except OSError:
+                    continue
+                digest.update(("%s\\%s %d\n" % (path, name, child_modified)).encode("utf-8", "replace"))
+                newest = max(newest, child_modified / 1e7 - 11644473600.0)
+        except OSError:
+            pass
+        finally:
+            key.Close()
+    return digest.hexdigest(), newest
+
+
 def _stamp():
     """(a digest of the places where macOS keeps its voices, the time the newest of them changed): a voice added or
     removed changes the digest. Looking takes a few milliseconds; asking takes most of a second."""
-    digest = hashlib.sha1(os.uname().version.encode("utf-8"))
+    if sys.platform == "win32":
+        return _windows_stamp()
+    try:
+        seed = os.uname().version
+    except AttributeError:
+        import platform
+        seed = platform.platform()
+    digest = hashlib.sha1(seed.encode("utf-8"))
     newest = 0.0
 
     def look(path, depth):
@@ -189,7 +251,18 @@ def _has_avfoundation():
 
 
 def _ask_installed():
-    """Voices AVFoundation can speak, asked now, or an empty tuple without PyObjC."""
+    """Voices AVFoundation can speak, asked now, or an empty tuple without PyObjC; on Windows, the OneCore voices."""
+    if sys.platform == "win32":
+        rows, _default = _windows_voices()
+        found, seen = [], set()
+        for row in rows:
+            name = str(row.get("name") or "")
+            language = str(row.get("language") or "")
+            if not name or not language or name in seen:
+                continue
+            seen.add(name)
+            found.append(Voice(name, name, language, 1, False))
+        return tuple(found)
     try:
         import AVFoundation
         voices = AVFoundation.AVSpeechSynthesisVoice.speechVoices()
@@ -209,7 +282,17 @@ def _ask_installed():
 
 
 def _ask_default(language):
-    """The identifier macOS itself would pick for a language, asked now, if any."""
+    """The identifier macOS itself would pick for a language, or the name of Windows's default for it, if any."""
+    if sys.platform == "win32":
+        rows, default = _windows_voices()
+        if not default:
+            return None
+        match = next((row for row in rows if row.get("name") == default), None)
+        if match is None:
+            return None
+        spoken = str(match.get("language") or "").lower()
+        wanted = (language or "").lower()
+        return default if wanted == spoken or wanted == _base(spoken) else None
     try:
         import AVFoundation
         voice = AVFoundation.AVSpeechSynthesisVoice.voiceWithLanguage_(language)
@@ -219,7 +302,11 @@ def _ask_default(language):
 
 
 def _ask_say():
-    """Voices `say` lists, asked now: {lower-cased name: (name, language tag)}."""
+    """Voices the system lists, asked now: `say -v ?` on macOS, the OneCore voices' names on Windows."""
+    if sys.platform == "win32":
+        rows, _default = _windows_voices()
+        return {str(row["name"]).lower(): (str(row["name"]), str(row["language"]))
+                for row in rows if row.get("name") and row.get("language")}
     try:
         out = subprocess.run(
             ["/usr/bin/say", "-v", "?"],
@@ -307,20 +394,25 @@ def _looked():
 @_fresh_for(VOICE_LIST_SECONDS)
 def _listed(name):
     """One of the system's lists, "installed", "say" or "defaults": as kept when it is still good, else asked now
-    and kept. Off macOS it is asked, which takes no time there (no `say`, no AVFoundation), and nothing is kept."""
+    and kept. On Linux it is asked, which takes no time there (no `say`, no AVFoundation), and nothing is kept;
+    Windows keeps its OneCore lists like macOS."""
     ask = globals()[_PARTS[name][0]]
-    if sys.platform != "darwin":
+    if sys.platform not in ("darwin", "win32"):
         return ask()
     stamp, avfoundation = _looked()
     found = _kept(name, stamp, avfoundation)
     if found is None:
         found = ask()
-        _keep(name, found, stamp, avfoundation)
+        if found or sys.platform != "win32":
+            # Windows always has a voice: an empty list there is PowerShell that could not answer this time
+            # (slow at the first start after a login, say), asked again next time rather than kept.
+            _keep(name, found, stamp, avfoundation)
     return found
 
 
 def installed():
-    """Voices AVFoundation can speak, or an empty tuple without PyObjC."""
+    """Voices the system can speak: AVFoundation's on macOS (empty without PyObjC), Windows's OneCore voices on
+    Windows."""
     return _listed("installed")
 
 
@@ -341,6 +433,7 @@ def _forget():
     """Forget what this process holds in memory: the next call looks at the kept lists, or asks."""
     _listed.cache_clear()
     _looked.cache_clear()
+    _windows_voices.cache_clear()
 
 
 for _listing in (installed, _system_default, say_voices):
@@ -443,6 +536,11 @@ def _engine_fallback(language):
 
 def fallback_voice(language="en"):
     """The plainest voice that can read a language; used when a better one fails."""
+    if sys.platform == "win32" and not STUBBED:
+        for voice in ladder(language):
+            if not voice.siri:
+                return _target(voice)
+        return _engine_default(language) or _engine_fallback(language)
     if sys.platform != "darwin" and not STUBBED:
         return _engine_default(language) or _engine_fallback(language)
     if _base(language) == "en":
@@ -467,6 +565,9 @@ def _say_entry(value, base=None):
     if entry:
         return entry
     short = [row for key, row in sorted(table.items()) if key.split(" (")[0].strip() == wanted]
+    if not short and sys.platform == "win32" and wanted:
+        # "David" for "Microsoft David", as `say` voice names leave their language in brackets.
+        short = [row for key, row in sorted(table.items()) if key.endswith(" " + wanted)]
     if base:
         for row in short:
             if _base(row[1]) == base:
@@ -655,9 +756,23 @@ def siri_available(language="en"):
     return any(voice.siri for voice in ladder(language))
 
 
+def _windows_hint(language):
+    """What would make a language's Windows voice sound better. The voices Settings adds are of the same kind,
+    and Narrator's natural voices are not offered to programs; for English, Piper, until it is installed."""
+    if _base(language) != "en":
+        return ""
+    try:
+        from voice_companion import engines
+        if engines.installed("piper"):
+            return ""
+    except Exception:
+        return ""
+    return "a Piper voice would sound better: vc setup piper"
+
+
 def describe(language):
     """One line about the voice a language gets: (label, hint)."""
-    if sys.platform != "darwin" and not STUBBED:
+    if sys.platform not in ("darwin", "win32") and not STUBBED:
         chosen = _engine_default(language)
         if chosen:
             from voice_companion import engines
@@ -667,7 +782,13 @@ def describe(language):
     if not best:
         name = _basic_say_voice(language)
         if name:
-            return name, "install PyObjC to use Siri voices"
+            return name, "install PyObjC to use Siri voices" if sys.platform == "darwin" else ""
+        if sys.platform == "win32" and not STUBBED:
+            chosen = _engine_default(language)
+            if chosen:
+                from voice_companion import engines
+                return engines.label(chosen), ""
+            return None, "no Windows voice for this language (Settings, Time & Language, Speech)"
         return None, "no voice installed for this language"
     voice = best[0]
     if voice.siri:
@@ -675,7 +796,12 @@ def describe(language):
     word = QUALITY_WORDS.get(voice.quality, "basic")
     label = "%s (%s, %s)" % (voice.name, word, voice.language)
     chosen = EARS_CHOICE.get(_base(language)) == (voice.name, voice.quality)
-    hint = "" if voice.quality >= 3 or chosen else "a Siri or Premium voice for this language would sound better"
+    if voice.quality >= 3 or chosen:
+        hint = ""
+    elif sys.platform == "win32":
+        hint = _windows_hint(language)
+    else:
+        hint = "a Siri or Premium voice for this language would sound better"
     return label, hint
 
 
@@ -714,6 +840,15 @@ def speech_command(voice, rate, language="en", overrides=None, volume=None):
         return engines.command(voice, rate, language, volume)
     if voice.startswith("com.apple.") and not STUBBED:
         command = [sys.executable, SPEAK_HELPER, "--voice", voice, "--rate", str(rate)]
+        if volume is not None:
+            command += ["--volume", "%.2f" % volume]
+        return command
+    if STUBBED and SAY.lower().endswith(".py"):
+        return [sys.executable, SAY, "-v", voice, "-r", str(rate)]  # a stand-in written in Python (Windows)
+    if sys.platform == "win32" and not STUBBED:
+        # Windows's own voices: a helper that synthesises through WinRT (PowerShell) and plays the WAV.
+        from voice_companion import windows_voices
+        command = [sys.executable, os.path.abspath(windows_voices.__file__), "--voice", voice, "--rate", str(rate)]
         if volume is not None:
             command += ["--volume", "%.2f" % volume]
         return command
@@ -759,7 +894,7 @@ def _check_exists(value):
         if AVFoundation.AVSpeechSynthesisVoice.voiceWithIdentifier_(value) is None:
             return False, f"No installed voice has the identifier {value}."
         return True, ""
-    if sys.platform != "darwin":
+    if sys.platform not in ("darwin", "win32"):
         # There is no `say` whose list a name could be checked against: the
         # voices here are engine voices, written `<engine>:<voice>`.
         return False, ("No installed voice is named %s. On this machine voices are engine voices, "
@@ -774,6 +909,8 @@ def _check_exists(value):
     # not to "Samantha (English (US))".
     known = {name: name for name in names}
     known.update({name.split(" (")[0].strip(): name for name in sorted(names, reverse=True)})
+    if sys.platform == "win32":
+        known.update({name.split(" ", 1)[1]: name for name in sorted(names, reverse=True) if " " in name})
     close = difflib.get_close_matches(value.lower(), sorted(known), n=3, cutoff=0.6)
     found = []
     for name in close:

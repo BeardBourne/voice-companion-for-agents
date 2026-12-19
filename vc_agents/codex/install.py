@@ -32,11 +32,17 @@ import re
 import shlex
 import time
 
+from voice_companion import platforms
 from voice_companion import state as vc_state
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FOLDER = os.path.join(vc_state.VC_HOME, "codex")
 LAUNCHER = os.path.join(FOLDER, "vc-hook")
+LAUNCHER_WINDOWS = os.path.join(FOLDER, "vc-hook.cmd")
+LAUNCHER_HELPER = os.path.join(FOLDER, "vc-hook.py")
+# What the hooks of this machine run: the POSIX launcher on macOS and Linux, the batch launcher on Windows.
+ACTIVE_LAUNCHER = LAUNCHER_WINDOWS if platforms.IS_WINDOWS else LAUNCHER
+ACTIVE_ENTRY = "vc-hook.cmd" if platforms.IS_WINDOWS else "vc-hook"
 ADDON = os.path.join(FOLDER, "add-on")
 RECORD = os.path.join(FOLDER, "installed.json")
 RUNS = os.path.join(FOLDER, "runs.json")
@@ -47,6 +53,7 @@ PLACES = ("the terminal", "the Codex app", "VS Code")
 # The route of a hook: the hooks file this command writes, or a Codex plugin of this add-on at one version.
 HOOKS_FILE = "hooks-file"
 LAUNCHER_VERSION = 1
+WINDOWS_LAUNCHER_VERSION = 1
 # The events and the hook script each one runs (codex/hooks.py). Codex keeps the trust of each by its event and its
 # place in the file: change this list and every user is asked to trust the hooks again.
 EVENTS = (("SessionStart", "start"), ("UserPromptSubmit", "start"), ("PreToolUse", "reply"),
@@ -72,6 +79,58 @@ cat >/dev/null
 exit 0
 """
 
+_LAUNCHER_WINDOWS = """@echo off
+rem vc-codex-hook {version}
+rem Voice Companion's hook for Codex on Windows: Codex runs it for the events `vc codex install` put in its
+rem hooks file (the commandWindows field). Codex trusts a hook by its command, which names this file, so this
+rem file stays here while the add-on moves on with its updates: it finds the add-on through the records in
+rem the voice's folder and hands the event to its own hook entry. No add-on, no sound.
+setlocal
+for %%I in ("%~dp0..") do set "VC_HOME=%%~fI"
+set "VC_AGENT=codex"
+if exist "%VC_HOME%\\venv\\Scripts\\python.exe" goto vc_venv
+if exist "%VC_HOME%\\python\\python.exe" goto vc_bundled
+rem Without the engine's own Python the hook does nothing; the add-on's SessionStart says so once.
+more >nul 2>nul
+exit /b 0
+:vc_venv
+"%VC_HOME%\\venv\\Scripts\\python.exe" "%~dp0vc-hook.py" %*
+exit /b %ERRORLEVEL%
+:vc_bundled
+"%VC_HOME%\\python\\python.exe" "%~dp0vc-hook.py" %*
+exit /b %ERRORLEVEL%
+"""
+
+# The batch file cannot read a UTF-8 path (the add-on's folder is one) or pass Unicode arguments safely, so it
+# runs this small Python helper with the engine's interpreter. The helper finds the add-on through the records
+# in the voice's folder and runs the add-on's own hook with the same interpreter.
+_LAUNCHER_HELPER = """# vc-codex-hook {version}: the stable launcher's Python helper (started by vc-hook.cmd beside this file).
+import os
+import subprocess
+import sys
+
+AGENT = "codex"
+home = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+root = None
+for record in (os.path.join(home, AGENT, "add-on"), os.path.join(home, "plugin-root")):
+    try:
+        with open(record, "r", encoding="utf-8") as handle:
+            candidate = handle.read().strip()
+    except OSError:
+        continue
+    if candidate and os.path.isfile(os.path.join(candidate, "bin", "vc-hook.cmd")):
+        root = candidate
+        break
+if root is None:
+    sys.exit(0)  # no add-on: no sound
+name = sys.argv[1] if len(sys.argv) > 1 else "start"
+hook = os.path.join(root, "vc_agents", "claude_code", name + "_hook.py")
+if os.path.isfile(hook):
+    env = dict(os.environ, VC_HOME=home, VC_AGENT=AGENT)
+    sys.exit(subprocess.call([sys.executable, hook] + sys.argv[2:], env=env))
+sys.exit(0)
+"""
+
 TRUST_HOW = ("Codex runs them only once you trust them: start codex in a terminal, with no --profile, and choose "
              "Trust all when it says the hooks need review; then once more in each profile you use, since a profile "
              "keeps its own trust. This cannot see whether Codex trusts them until one of them has run.")
@@ -88,19 +147,31 @@ def command(name):
     return "sh %s %s" % (shlex.quote(LAUNCHER), name)
 
 
+def windows_command(name):
+    """The command of one hook on Windows: the batch launcher, called by PowerShell's call operator."""
+    return "& %s %s" % ("'" + LAUNCHER_WINDOWS.replace("'", "''") + "'", name)
+
+
 # A command of ours, wherever the voice's folder was when it was written: the launcher, then a script's name.
-_OURS = re.compile(r"(?:^|/)codex/vc-hook'?\s+(?:start|reply|prompt|step|session)\s*$")
+# Both forms are recognised: the sh command of macOS and Linux (`sh '.../codex/vc-hook' start`) and the
+# PowerShell command of Windows (`& 'C:\\...\\codex\\vc-hook.cmd' start`).
+_OURS = re.compile(r"(?:^|[/\\])codex[/\\]vc-hook(?:\.cmd)?['\"]?\s+(?:start|reply|prompt|step|session)\s*$", re.I)
 
 
 def _ours(group):
     """True for an entry of a hooks file that runs Voice Companion's launcher."""
     handlers = group.get("hooks") if isinstance(group, dict) else None
     return isinstance(handlers, list) and any(
-        isinstance(handler, dict) and _OURS.search(str(handler.get("command") or "")) for handler in handlers)
+        isinstance(handler, dict) and any(_OURS.search(str(handler.get(field) or ""))
+                                          for field in ("command", "commandWindows", "command_windows"))
+        for handler in handlers)
 
 
 def _entry(name):
-    return {"hooks": [{"type": "command", "command": command(name), "timeout": TIMEOUT}]}
+    handler = {"type": "command", "command": command(name), "timeout": TIMEOUT}
+    if platforms.IS_WINDOWS:
+        handler["commandWindows"] = windows_command(name)
+    return {"hooks": [handler]}
 
 
 def _read_hooks(path):
@@ -168,23 +239,36 @@ def without(data):
 def write_launcher():
     """Write the launcher, and the record of the add-on it runs: this one. Return True when the launcher changed."""
     os.makedirs(FOLDER, mode=0o700, exist_ok=True)
-    content = _LAUNCHER % {"version": LAUNCHER_VERSION}
-    try:
-        with open(LAUNCHER, "r", encoding="utf-8") as handle:
-            current = handle.read()
-    except OSError:
-        current = None
-    changed = current != content
-    if changed:
-        tmp = LAUNCHER + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            handle.write(content)
-        os.chmod(tmp, 0o755)
-        os.replace(tmp, LAUNCHER)
+    changed = False
+    if platforms.IS_WINDOWS:
+        content = _LAUNCHER_WINDOWS.format(version=WINDOWS_LAUNCHER_VERSION)
+        changed = _write_stable(LAUNCHER_WINDOWS, content)
+        changed = _write_stable(LAUNCHER_HELPER, _LAUNCHER_HELPER.format(version=WINDOWS_LAUNCHER_VERSION)) or changed
+    else:
+        content = _LAUNCHER % {"version": LAUNCHER_VERSION}
+        changed = _write_stable(LAUNCHER, content, 0o755)
     with open(ADDON + ".tmp", "w", encoding="utf-8") as handle:
         handle.write(ROOT)
     os.replace(ADDON + ".tmp", ADDON)
     return changed
+
+
+def _write_stable(path, content, mode=None):
+    """Write a launcher file when its content changed. Return True when it did."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            current = handle.read()
+    except OSError:
+        current = None
+    if current == content:
+        return False
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\r\n" if path.endswith(".cmd") else None) as handle:
+        handle.write(content)
+    if mode is not None:
+        os.chmod(tmp, mode)
+    os.replace(tmp, path)
+    return True
 
 
 def install(given_home=None):
@@ -210,7 +294,7 @@ def install(given_home=None):
             "Voice Companion's hooks were in %s already." % path)
     lines = [head,
              "They name a launcher that stays where it is, %s, so an update of the add-on asks for no new trust." %
-             LAUNCHER]
+             ACTIVE_LAUNCHER]
     lines += proof_lines(HOOKS_FILE, written) or [NOT_RUN, TRUST_HOW]
     lines.append("Take them out with: vc codex remove")
     return 0, "\n".join(lines)
@@ -319,7 +403,7 @@ def remove(given_home=None):
         said.append("Voice Companion's hooks are out of %s." % path)
     else:
         said.append("%s has no hooks of Voice Companion's." % path)
-    for leftover in (RECORD, ADDON, LAUNCHER, RUNS):
+    for leftover in (RECORD, ADDON, LAUNCHER, LAUNCHER_WINDOWS, LAUNCHER_HELPER, RUNS):
         try:
             os.unlink(leftover)
         except OSError:
@@ -331,7 +415,7 @@ def remove(given_home=None):
 def installed_hooks_file():
     """The hooks file that has Voice Companion's hooks, as `vc codex install` recorded it; None when none has."""
     path = vc_state.read_json(RECORD).get("hooks_file")
-    if not isinstance(path, str) or not os.path.isfile(LAUNCHER):
+    if not isinstance(path, str) or not os.path.isfile(ACTIVE_LAUNCHER):
         return None
     data = _read_hooks(path)
     hooks = data.get("hooks") if isinstance(data, dict) and isinstance(data.get("hooks"), dict) else {}
@@ -363,7 +447,7 @@ def doctor_lines():
     path = installed_hooks_file()
     plugins = plugin_ids(home) if os.path.isdir(home) else []
     if path:
-        found.append((None, "Codex: hooks in %s, through %s" % (path, LAUNCHER), None))
+        found.append((None, "Codex: hooks in %s, through %s" % (path, ACTIVE_LAUNCHER), None))
         proof = proof_lines(HOOKS_FILE, _written(record))
         if proof:
             found.append((True, proof[0].rstrip("."), None))
@@ -371,7 +455,7 @@ def doctor_lines():
         else:
             found.append((False, NOT_RUN.rstrip("."), TRUST_HOW))
         root = (open(ADDON, encoding="utf-8").read().strip() if os.path.isfile(ADDON) else "")
-        found.append((os.path.isfile(os.path.join(root, "bin", "vc-hook")), "the launcher finds the add-on in %s" %
+        found.append((os.path.isfile(os.path.join(root, "bin", ACTIVE_ENTRY)), "the launcher finds the add-on in %s" %
                       (root or "no folder"), "Type vc codex install again from the add-on's folder."))
         if plugins:
             found.append((None, "Codex plugin %s: its hooks stand down while the hooks file has these" %

@@ -35,6 +35,7 @@ import sys
 import time
 
 from voice_companion import ownership
+from voice_companion import platforms
 from voice_companion import state as vc_state
 from vc_agents import kinds
 from vc_agents import modes
@@ -59,6 +60,16 @@ def _write(output):
 def _background(work, *args):
     """Do `work` in a process of its own, so that Codex does not wait for the voice. Never fails."""
     from vc_agents.claude_code import reply_hook
+    if platforms.IS_WINDOWS:
+        # No fork on Windows: a detached copy of the hook runs the work, told what to do on its standard input.
+        try:
+            reply_hook.call_in_background(work, args)
+        except OSError:
+            try:
+                work(*args)  # no detached worker could start: do it here, as the hook's own
+            except Exception:
+                pass
+        return
     try:
         worker = reply_hook.detach()
     except OSError:
@@ -159,8 +170,7 @@ def read_notes(found, session_id, turn, config, updates=True, agent="codex"):
     now = time.time()
     audible, opens = [], False
     with reply_hook._state_lock() as lock:
-        import fcntl
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        platforms.lock(lock)
         state = reply_hook.load_state()
         spoken = state.get("spoken", [])
         known = set(spoken)
@@ -200,9 +210,8 @@ def read_notes(found, session_id, turn, config, updates=True, agent="codex"):
 def _end_turn(session_id, turn):
     """Note in the hook state that the turn ended: an update of it that is still on its way is not read after it."""
     from vc_agents.claude_code import reply_hook
-    import fcntl
     with reply_hook._state_lock() as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        platforms.lock(lock)
         state = reply_hook.load_state()
         reply_hook._entry(state, session_id, time.time())["ended"] = turn
         reply_hook.save_state(state)
@@ -325,6 +334,12 @@ def _read_held(text, session_id, turn, config):
         ping(text, session_id, sessions.voice_for(session_id), turn, config)
 
 
+def _watch_held(session_id, turn, config):
+    """`brief.watch` with its read of a held reply, run by the worker `_background` starts."""
+    from vc_agents.codex import brief
+    return brief.watch(session_id, turn, lambda held: _read_held(held, session_id, turn, config))
+
+
 def on_stop(data, session_id):
     """Stop: the final reply is read, or pinged elsewhere, or Brief asks for its spoken version (brief.py)."""
     if data.get("agent_id"):
@@ -352,7 +367,7 @@ def on_stop(data, session_id):
     codex_sessions.note_stop(session_id, prompts.question_line(" ".join(asked.split())) if asked else None)
     if outcome == "asked":
         _write(brief.block_output())
-        _background(brief.watch, session_id, turn, lambda held: _read_held(held, session_id, turn, config))
+        _background(_watch_held, session_id, turn, config)
         return
     if outcome in ("again", "done"):
         return

@@ -96,8 +96,14 @@ class ReleaseTest(Case):
             self.assertTrue(os.path.exists(os.path.join(self.vendor, name)), name)
         self.assertFalse(os.path.exists(os.path.join(self.vendor, "tests")))
         self.assertFalse(os.path.exists(os.path.join(self.vendor, "voice_companion", "uncommitted.py")))
-        self.assertTrue(os.access(os.path.join(self.vendor, "bin", "vc"), os.X_OK))
-        self.assertFalse(os.access(os.path.join(self.vendor, "LICENSE"), os.X_OK))
+        if os.name == "nt":
+            # Windows has no executable bit in the file system: git's record of it is in the record.
+            self.assertIn("bin/vc", record["executables"])
+            self.assertIn("bin/vc-python", record["executables"])
+            self.assertNotIn("LICENSE", record["executables"])
+        else:
+            self.assertTrue(os.access(os.path.join(self.vendor, "bin", "vc"), os.X_OK))
+            self.assertFalse(os.access(os.path.join(self.vendor, "LICENSE"), os.X_OK))
 
     def test_a_second_release_replaces_the_copy_wholesale(self):
         engine = self.engine_repo()
@@ -159,9 +165,10 @@ class CheckTest(Case):
             "a removed file": lambda: os.unlink(os.path.join(self.vendor, "LICENSE")),
             "a renamed file": lambda: os.rename(os.path.join(self.vendor, "voice_companion", "engines", "kokoro.py"),
                                                 os.path.join(self.vendor, "voice_companion", "engines", "kokoro2.py")),
-            "a launcher that cannot run": lambda: os.chmod(os.path.join(self.vendor, "bin", "vc"), 0o644),
-            "a file that can": lambda: os.chmod(os.path.join(self.vendor, "LICENSE"), 0o755),
         }
+        if os.name != "nt":  # Windows has no executable bit to change
+            edits["a launcher that cannot run"] = lambda: os.chmod(os.path.join(self.vendor, "bin", "vc"), 0o644)
+            edits["a file that can"] = lambda: os.chmod(os.path.join(self.vendor, "LICENSE"), 0o755)
         for what, edit in edits.items():
             self.restore()
             edit()

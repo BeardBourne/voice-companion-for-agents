@@ -84,6 +84,25 @@ class StepCase(unittest.TestCase):
     def nothing_said(self, wait=1.5):
         return self.recorder.no_more_readings(0, wait)
 
+    def step_state_at(self):
+        """When a hook worker last wrote the step state of the session, or 0.0."""
+        from voice_companion import state as vc_state
+        try:
+            with open(os.path.join(self.dir, "home", "step-state.json"), encoding="utf-8") as handle:
+                entry = json.load(handle).get(vc_state.session_key(SESSION)) or {}
+            return float(entry.get("at") or 0.0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return 0.0
+
+    def wait_worker_saved(self, after, timeout=8.0):
+        """Wait until a hook worker has written the step state after the moment `after`."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.step_state_at() > after:
+                return
+            time.sleep(0.02)
+        self.fail("the hook worker did not write the step state")
+
     def kept(self, words, timeout=8.0):
         """Wait until the state of the steps holds these words: a hook in the background has written it."""
         path = os.path.join(self.dir, "home", "step-state.json")
@@ -283,7 +302,11 @@ class BeforeToolTest(StepCase):
                  {"content": "Fix the cookie check", "status": "pending", "activeForm": "Fixing the cookie check"}]
         self.before("TodoWrite", {"todos": todos})
         self.assertEqual(self.said(), [(kinds.STEP, "Reading the code.")])
+        # The hook returns before its worker has read the list; this call says nothing, so wait for its worker to
+        # have saved it before the next list comes, or the two workers could take the lists in the other order.
+        saved = self.step_state_at()
         self.before("TodoWrite", {"todos": todos})  # the same list again
+        self.wait_worker_saved(saved)
         todos[0]["status"], todos[1]["status"] = "completed", "in_progress"
         self.before("TodoWrite", {"todos": todos})
         self.assertEqual(self.said(2)[1], (kinds.STEP, "Fixing the cookie check."))

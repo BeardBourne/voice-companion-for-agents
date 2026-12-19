@@ -57,6 +57,7 @@ MAX_PAUSE_MS = 5000
 # with the sentence in it as sound, stays behind; the next helper removes those older than this.
 FOLDER_PREFIX = "vc-windows-voice-"
 STALE_SECONDS = 600
+LIVE_MARKER = ".vc-live"  # this reading is still using its sound folder; refreshed as chunks are consumed
 # How long a request to the worker may take, and how long the worker may take to load the voice.
 WORKER_TIMEOUT = 120.0
 WORKER_READY_SECONDS = 60.0
@@ -118,8 +119,9 @@ def list_voices(timeout=20):
 
 
 def clean_stale(folder=None, now=None):
-    """Remove folders left by helpers ended mid-sentence once STALE_SECONDS old. A stream touches its
-    folder as it consumes chunks, so a live reading stays fresh even if all its sound was prefetched."""
+    """Remove folders left by helpers ended mid-sentence once STALE_SECONDS old. A stream keeps a
+    marker file fresh as it consumes chunks; files the prefetcher writes beside it cannot make a
+    live reading look stale (nor can the marker hide the age of a folder whose helper died)."""
     folder = folder or tempfile.gettempdir()
     now = time.time() if now is None else now
     try:
@@ -131,17 +133,25 @@ def clean_stale(folder=None, now=None):
             continue
         path = os.path.join(folder, name)
         try:
-            if now - os.path.getmtime(path) > STALE_SECONDS and os.path.isdir(path):
+            marker = os.path.join(path, LIVE_MARKER)
+            stamp = os.path.getmtime(marker) if os.path.exists(marker) else os.path.getmtime(path)
+            if now - stamp > STALE_SECONDS and os.path.isdir(path):
                 shutil.rmtree(path, ignore_errors=True)
         except OSError:
             continue
 
 
 def touch_folder(folder):
-    """Mark a live reading's sound folder as still in use, so clean_stale leaves it alone."""
+    """Mark a live reading's sound folder as still in use, so clean_stale leaves it alone.
+
+    The mark is a file of its own: the directory's mtime also moves when the prefetcher makes a
+    new WAV, which can be behind a test clock or another helper's clock and must not decide this.
+    """
     now = time.time()
     try:
-        os.utime(folder, (now, now))
+        with open(os.path.join(folder, LIVE_MARKER), "ab"):
+            pass
+        os.utime(os.path.join(folder, LIVE_MARKER), (now, now))
     except OSError:
         pass
 

@@ -643,6 +643,24 @@ class DialogTest(unittest.TestCase):
         helpers.run(self.dir, "PreToolUse", self.transcript, tool_name="AskUserQuestion",
                     tool_input={"questions": questions}, **fields)
 
+    def wait_spoken(self, uuid, timeout=10.0):
+        """Wait for the detached hook worker to record that it has passed over a lead-in update.
+
+        The prompt line is handed to the voice before the worker marks the transcript text as read.
+        Another hook sent while that worker is still finishing would race it on a busy runner.
+        """
+        path = os.path.join(self.dir, "home", "hook-state.json")
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    if uuid in (json.load(handle).get("spoken") or []):
+                        return
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.02)
+        self.fail("the question's hook worker did not mark %s as read" % uuid)
+
     def test_a_line_for_each_question_in_order_and_no_option(self):
         self.start()
         self.ask([{"question": "Which name should the project use?",
@@ -686,6 +704,8 @@ class DialogTest(unittest.TestCase):
         self.assertNotIn("I need one answer", sent["text"])
         self.assertNotIn("segments", sent)
         # The lead-in counts as read: the hook that runs before the next tool call does not read it then.
+        # Wait for the detached worker to finish that bookkeeping before the next hook starts.
+        self.wait_spoken("a-1")
         notes.write(self.transcript, [notes.event("a-3", "m2", notes.tool("Read"))])
         helpers.run(self.dir, "PreToolUse", self.transcript, tool_name="Read", tool_input={})
         self.assertTrue(self.recorder.no_more_readings(1, wait=1.5))
@@ -805,6 +825,20 @@ class LeadInTest(unittest.TestCase):
         events = [notes.USER] + ([notes.event("a-1", "m1", notes.text(said))] if said else [])
         notes.write(self.transcript, events + [notes.event("a-2", "m1", notes.tool("Bash"))])
 
+    def wait_spoken(self, uuid, timeout=10.0):
+        """Wait for the detached hook worker to finish recording the text it passed over."""
+        path = os.path.join(self.dir, "home", "hook-state.json")
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    if uuid in (json.load(handle).get("spoken") or []):
+                        return
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.02)
+        self.fail("the permission line's hook worker did not mark %s as read" % uuid)
+
     def call_that_waits(self):
         """PreToolUse, then the request for permission, as Claude Code sends them.
 
@@ -841,6 +875,7 @@ class LeadInTest(unittest.TestCase):
                          [(kinds.PROMPT, "Approval needed, run the unit tests.")])
         self.assertTrue(self.recorder.no_more_readings(1, wait=1.5))
         # It counts as read: the hook of the next call does not read it then.
+        self.wait_spoken("a-1")
         notes.write(self.transcript, [notes.event("a-3", "m2", notes.tool("Read"))])
         helpers.run(self.dir, "PreToolUse", self.transcript, tool_name="Read", tool_input={})
         self.assertTrue(self.recorder.no_more_readings(1, wait=1.5))

@@ -196,9 +196,10 @@ def answering_root():
 # Number 4: on Windows the shim and bin/vc-python.cmd choose VC_HOME's bundled Python before
 # anything on PATH, never take the Store's alias under \WindowsApps\, and name install.ps1 when
 # there is no Python at all.
-# Number 5: on Windows the shim runs the chosen copy's vc_agents\cli.py when it has one (the add-on
-# root's layout) and its voice_companion\cli.py otherwise, with the same interpreter.
-SHIM_VERSION = 5
+# Number 5: on Windows the shim runs a front-end's own entry when its root has one, with the same
+# interpreter. The shim itself names no front-end: it runs <root>\bin\vc.py when that file is there
+# and the copy's voice_companion\cli.py otherwise.
+SHIM_VERSION = 6
 _SHIM = """#!/bin/sh
 # vc-shim %(version)d
 # Voice Companion command line, at a path that stays put. The plugin that
@@ -290,10 +291,10 @@ if chosen is None:
     sys.exit(1)
 # Run the copy's own Python with its cli.py, as bin/vc-python.cmd would choose it (this script
 # was started with that interpreter): the arguments go from this Python to that one directly, without
-# a second cmd.exe, which would misread the backslash-quote escaping Python writes. An add-on root
-# has vc_agents\\cli.py above its vendored engine and no voice_companion\\cli.py; an engine copy has
-# the latter. The add-on's CLI is preferred when the chosen root carries both.
-cli = os.path.join(chosen, "vc_agents", "cli.py")
+# a second cmd.exe, which would misread the backslash-quote escaping Python writes. A front-end may
+# provide its own bin\\vc.py entry beside its vendored engine; the shim knows no front-end's name.
+# That entry is preferred when the chosen root carries both; an engine copy has the latter only.
+cli = os.path.join(chosen, "bin", "vc.py")
 if not os.path.isfile(cli):
     cli = os.path.join(chosen, "voice_companion", "cli.py")
 env = dict(os.environ, VC_LAUNCH_ROOT=chosen, VC_LAUNCHER=os.path.join(chosen, "bin", "vc.cmd"))

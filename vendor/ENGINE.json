@@ -1,10 +1,10 @@
 {
   "engine": "voice-companion-engine",
-  "commit": "5e8cd055eba00b162ac71f26d99e8edb6014c4b3",
+  "commit": "cfe4d1b375cca571080840c22a17c72b275ef60e",
   "version": "0.1.0",
   "protocol": 12,
   "files": 62,
-  "sha256": "4993feb34062454d0c9ac2d71cabe4cbc9d49cf8fab97051bb031aabd3e27c7f",
+  "sha256": "49e8f1e977103a50db0041ea9dd737ae78169b7ca94d1c200cdb3d9963cd51a8",
   "executables": [
     "bin/vc",
     "bin/vc-python",

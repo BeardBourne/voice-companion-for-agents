@@ -1,5 +1,6 @@
 # Shell launchers stay LF on a Windows checkout; the .cmd launchers are CRLF.
 bin/vc text eol=lf
+bin/vc.py text eol=lf
 bin/vc-hook text eol=lf
 bin/vc-python text eol=lf
 bin/vc-wsl text eol=lf

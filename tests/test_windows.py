@@ -78,6 +78,14 @@ class WindowsTest(unittest.TestCase):
         return subprocess.run(command, input=json.dumps(payload), capture_output=True,
                               text=True, encoding="utf-8", errors="replace", env=env, timeout=30)
 
+    def test_the_python_entry_runs_the_plugins_vc_commands_under_the_engine_python(self):
+        done = subprocess.run([sys.executable, os.path.join(ROOT, "bin", "vc.py"), "hear"],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              env=self.env, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("You hear", done.stdout)
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, "vendor", "voice_companion", "cli.py")))
+
     def test_without_the_engine_python_a_start_says_so_once_and_does_nothing(self):
         payload = {"hook_event_name": "SessionStart", "session_id": "s1", "cwd": self.dir}
         first = self.hook(payload)

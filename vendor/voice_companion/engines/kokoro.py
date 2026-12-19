@@ -73,7 +73,13 @@ class Kokoro:
         path = os.path.join(self.home, "espeak-ng-data")
         if len(path) <= MAX_DATA_PATH:
             return path
-        short = os.path.join(tempfile.gettempdir(), "vc-espeak-%d" % os.getuid(), "espeak-ng-data")
+        if hasattr(os, "getuid"):
+            owner = str(os.getuid())
+        else:
+            # Windows has no numeric process owner here; its temporary folder is already per
+            # account. Keep a plain name so a domain account or a space cannot break the path.
+            owner = re.sub(r"[^A-Za-z0-9_.-]", "_", os.environ.get("USERNAME") or "user")
+        short = os.path.join(tempfile.gettempdir(), "vc-espeak-" + owner, "espeak-ng-data")
         if not os.path.isdir(short):
             os.makedirs(os.path.dirname(short), mode=0o700, exist_ok=True)
             shutil.copytree(path, short)

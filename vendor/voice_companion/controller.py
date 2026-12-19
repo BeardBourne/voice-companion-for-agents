@@ -850,7 +850,7 @@ class Controller:
                 os.unlink(self.sock_path)
             except OSError:
                 pass
-        self.server = socket.socket(socket.AF_INET if platforms.IS_WINDOWS else socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server = platforms.endpoint_server(self.sock_path)
         self.token = platforms.bind_endpoint(self.server, self.sock_path)
         self.server.listen(64)
         self.server.setblocking(False)
@@ -3717,14 +3717,10 @@ class Controller:
             if self.keep_voice_until:
                 wait = min(wait, max(0.01, self.keep_voice_until - time.time()))  # let it go on time
             try:
-                ready, _, _ = select.select([self.server], [], [], wait)
+                conn = platforms.accept_ready(self.server, wait)
             except OSError:
                 break
-            if not ready:
-                continue
-            try:
-                conn, _ = self.server.accept()
-            except OSError:
+            if conn is None:
                 continue
             conn.settimeout(0.5)
             response = {"ok": False, "error": "bad request"}

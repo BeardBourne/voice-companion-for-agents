@@ -63,8 +63,8 @@ class Listener:
         os.makedirs(DIR, mode=0o700, exist_ok=True)
         self.sock = platforms.datagram_socket()
         try:
-            # On Windows a loopback UDP port with a token in the endpoint file at self.path; on a Unix socket,
-            # the socket itself at self.path.
+            # On Windows a message-mode named pipe with a token in the endpoint file at self.path; on a
+            # Unix socket, the socket itself at self.path.
             self.token = platforms.datagram_bind(self.sock, self.path)
             self.sock.setblocking(False)
             state.write_json(_entry_path(self.pid), {
@@ -76,6 +76,11 @@ class Listener:
 
     def fileno(self):
         return self.sock.fileno()
+
+    def wait_ready(self, timeout):
+        """Windows: wait until the key pipe has a message (the stdin reader watches this too)."""
+        waiter = getattr(self.sock, "wait_ready", None)
+        return bool(waiter(timeout)) if waiter is not None else False
 
     def take(self):
         """The keys that arrived since the last look, oldest first: a list of (key, session or None)."""

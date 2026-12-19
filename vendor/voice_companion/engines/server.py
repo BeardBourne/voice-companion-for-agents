@@ -100,6 +100,7 @@ TONE = struct.pack("<f", 0.5)  # one sample of the fake engine's sound
 # How often the list of sound devices is read again, so that the voice follows
 # the user to the headphones they have just connected.
 DEVICE_REFRESH_SECONDS = 3.0
+OUTPUT_POLL_SECONDS = 0.25  # Windows: how often an open output checks for a moved default
 # The latency asked of the sound output on macOS. It sets the size of the ring
 # PortAudio keeps the sound in: 8192 frames at the voices' rates, about a third
 # of a second. The longest the feeding thread was seen kept waiting is 20 ms
@@ -369,19 +370,57 @@ def _stream_settings(sample_rate, platform=sys.platform):
 _core_audio = None  # the CoreAudio reader, made once when the Mac's output must be known
 
 
-def _default_output_uid():
-    """The UID of the Mac's default sound output, or None elsewhere or when it cannot be read.
+def _default_output_uid(module=None):
+    """The identity of the machine's default output, or None elsewhere or when it cannot be read.
 
-    A UID names the hardware, so it stays the same when the default moves away
-    and back, and differs when the user picks another output.
+    On the Mac a Core Audio UID names the hardware. On Windows the Core Audio endpoint ID
+    does: both stay the same when the default moves away and back, and differ when the
+    user picks another output. Windows is asked directly, not through PortAudio's device
+    list, which is only read again after this has noticed the move. `module` is the
+    sounddevice stand-in of a test; the real Windows query does not need it.
     """
     global _core_audio
+    if platforms.IS_WINDOWS:
+        from voice_companion import output_windows
+        endpoint = output_windows.default_output_id()
+        if endpoint is not None:
+            return endpoint
+        return _sounddevice_output_id(module)
     if sys.platform != "darwin":
         return None
     if _core_audio is None:
         _core_audio = microphone.CoreAudioReader()
     device = _core_audio.default_output()
     return _core_audio.device_uid(device) if device else None
+
+
+def _sounddevice_output_id(module):
+    """A Windows fallback identity from sounddevice's list, for tests or when Core Audio cannot answer.
+
+    PortAudio gives the default's index; the name and host API stay with the output when
+    indices change after the list is read again.
+    """
+    if module is None:
+        return None
+    try:
+        default = module.default.device
+        index = default[1] if isinstance(default, (tuple, list)) else default
+        index = int(index)
+        if index < 0:
+            return None
+        info = module.query_devices(index)
+        name = str(info.get("name") or "")
+        if not name:
+            return None
+        hostapi = info.get("hostapi")
+        try:
+            host = module.query_hostapis(hostapi)
+            hostname = str(host.get("name") or hostapi)
+        except Exception:
+            hostname = str(hostapi)
+        return "win-device:%s:%s" % (hostname, name)
+    except Exception:
+        return None
 
 
 class _DevicePlayer:
@@ -399,6 +438,7 @@ class _DevicePlayer:
     """
 
     def __init__(self, module, sample_rate, closed=None):
+        self.module = module
         self.sample_rate = sample_rate
         self.closed = closed
         self.pending = collections.deque()  # float32 arrays not yet given to PortAudio
@@ -408,6 +448,9 @@ class _DevicePlayer:
         self.most_pending = int(sample_rate * 8.0)  # a second of sound is plenty
         self.underflows = 0  # writes that found the device's buffer empty mid-piece
         self.done = False
+        self.changed = threading.Event()  # the watcher noticed a different default output
+        self.stop_watch = threading.Event()
+        self.watch = None
         self.generation = 0  # one number per write() of a piece, so a hole inside a piece is known
         self.fed_gen = -1
         self.fed_in_gen = 0
@@ -443,9 +486,24 @@ class _DevicePlayer:
             # PortAudio counts it: the ring, the device's buffer and its latency.
             self.ahead = float(self.stream.latency)
         # The output this stream plays to, as the user's default when it opened.
-        self.device = _default_output_uid()
+        self.device = _default_output_uid(module)
+        if platforms.IS_WINDOWS:
+            self.watch = threading.Thread(target=self._watch_output, name="vc-output-watch", daemon=True)
+            self.watch.start()
         self.writer = threading.Thread(target=self._feed, name="vc-audio-feed", daemon=True)
         self.writer.start()
+
+    def _watch_output(self):
+        """Windows: look every few hundred milliseconds while this stream is open."""
+        from voice_companion import output_windows
+        try:
+            while not self.stop_watch.wait(OUTPUT_POLL_SECONDS):
+                now = _default_output_uid(self.module)
+                if now and self.device and now != self.device:
+                    self.changed.set()
+                    return
+        finally:
+            output_windows.uninitialize_thread()
 
     def begin(self):
         pass  # the stream never stopped
@@ -457,7 +515,9 @@ class _DevicePlayer:
         PortAudio keeps the device it opened. The server replaces this player
         between two pieces of a reading, and the new one follows the default.
         """
-        now = _default_output_uid()
+        if self.changed.is_set():
+            return True
+        now = _default_output_uid(self.module)
         return bool(now and self.device and now != self.device)
 
     def _feed(self):
@@ -566,9 +626,13 @@ class _DevicePlayer:
             pass
 
     def close(self):
+        self.stop_watch.set()
         with self.cond:
             self.done = True
             self.cond.notify_all()
+        watch = getattr(self, "watch", None)
+        if watch is not None and watch is not threading.current_thread():
+            watch.join(0.5)
         writer = getattr(self, "writer", None)
         if writer is not None and writer is not threading.current_thread():
             writer.join(0.5)  # it stops once the block it is writing has been taken
@@ -589,9 +653,11 @@ class DeviceSink:
     player found the default moved: that is what lets the voice follow the
     user to another output, a headset turned on in the middle of a reading."""
 
-    def __init__(self):
-        import sounddevice
-        self.module = sounddevice
+    def __init__(self, module=None):
+        if module is None:
+            import sounddevice
+            module = sounddevice
+        self.module = module
         self.guard = threading.Lock()
         self.playing = 0
         self.refreshed = time.time()
@@ -763,6 +829,8 @@ class NoSound(Failed):
 
 def _closed(conn):
     """True when the client on the other end has gone away."""
+    if hasattr(conn, "is_closed"):
+        return conn.is_closed()  # Windows named pipe: select and MSG_PEEK do not apply
     try:
         ready, _, _ = select.select([conn], [], [], 0)
         if not ready:
@@ -829,7 +897,7 @@ class Server:
             os.unlink(self.sock_path)
         except OSError:
             pass
-        self.server = socket.socket(socket.AF_INET if platforms.IS_WINDOWS else socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server = platforms.endpoint_server(self.sock_path)
         self.token = platforms.bind_endpoint(self.server, self.sock_path)
         self.server.listen(8)
         self.server.setblocking(False)
@@ -1198,14 +1266,10 @@ class Server:
                 state.log("ENGINE %s idle exit" % self.name)
                 break
             try:
-                ready, _, _ = select.select([self.server], [], [], wait)
+                conn = platforms.accept_ready(self.server, wait)
             except (OSError, ValueError):
                 break
-            if not ready:
-                continue
-            try:
-                conn, _ = self.server.accept()
-            except OSError:
+            if conn is None:
                 continue
             with self.lock:
                 self.handling += 1  # busy from this moment, not from the handler's first line

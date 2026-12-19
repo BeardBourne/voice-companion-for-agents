@@ -62,6 +62,7 @@ RUNTIME = {
 KOKORO_FILES = os.path.join(PACKAGE_DIR, "kokoro-files.json")
 KOKORO_REQUIREMENTS = os.path.join(PACKAGE_DIR, "kokoro-requirements.txt")
 KOKORO_REQUIREMENTS_LINUX = os.path.join(PACKAGE_DIR, "kokoro-requirements-linux.txt")
+KOKORO_REQUIREMENTS_WINDOWS = os.path.join(PACKAGE_DIR, "kokoro-requirements-windows.txt")
 KOKORO_MIN_GLIBC = (2, 28)  # the oldest glibc the prebuilt Linux wheels support
 PIPER_FILES = os.path.join(PACKAGE_DIR, "piper-files.json")
 PIPER_REQUIREMENTS = os.path.join(PACKAGE_DIR, "piper-requirements.txt")
@@ -72,6 +73,8 @@ PIPER_PACKAGES_BYTES = 90 * 1000 * 1000
 KOKORO_MIN_MACOS = 14  # the oldest macOS the prebuilt onnxruntime supports
 KOKORO_DISK_BYTES = 1500 * 1000 * 1000
 KOKORO_PACKAGES_BYTES = 125 * 1000 * 1000
+# The win_amd64 wheels locked in kokoro-requirements-windows.txt come to 88.5 MB on PyPI.
+KOKORO_PACKAGES_BYTES_WINDOWS = 88_500_000
 
 
 class SetupError(Exception):
@@ -348,6 +351,10 @@ def _requirements():
     """The package list with the hashes of this platform's wheels."""
     if sys.platform == "darwin":
         return KOKORO_REQUIREMENTS
+    if sys.platform == "win32":
+        if not os.path.exists(KOKORO_REQUIREMENTS_WINDOWS):
+            raise SetupError("The Windows package list is missing from this copy of Voice Companion.")
+        return KOKORO_REQUIREMENTS_WINDOWS
     if not os.path.exists(KOKORO_REQUIREMENTS_LINUX):
         raise SetupError("The Linux package list is missing from this copy of Voice Companion.")
     return KOKORO_REQUIREMENTS_LINUX
@@ -371,7 +378,8 @@ def kokoro_plan(voice=None):
     voice_id = (voice or engines.first_voice("kokoro")).split(":")[-1]
     return [
         ("Python %s runtime" % RUNTIME["version"], "github.com", _runtime()["size"]),
-        ("speech packages", "pypi.org and github.com", KOKORO_PACKAGES_BYTES),
+        ("speech packages", "pypi.org and github.com",
+         KOKORO_PACKAGES_BYTES_WINDOWS if sys.platform == "win32" else KOKORO_PACKAGES_BYTES),
         ("Kokoro model and the voice %s" % engines.display_name(engines.find("kokoro:" + voice_id)),
          "huggingface.co", sum(entry["size"] for _path, entry in parts)),
     ]
@@ -388,8 +396,9 @@ def _glibc_version():
 def kokoro_supported():
     """Raise SetupError when this machine cannot run the engine."""
     if sys.platform == "win32":
-        raise SetupError("The Kokoro engine is not set up on Windows yet: its runtime packages are pinned "
-                         "for macOS and Linux only.")
+        if platform.machine().lower() not in ("amd64", "x86_64"):
+            raise SetupError("The Kokoro engine is packaged for 64-bit x86 Windows so far.")
+        return
     if sys.platform == "linux":
         if platform.machine().lower() not in ("x86_64", "amd64", "aarch64", "arm64"):
             raise SetupError("The Kokoro engine is packaged for x86_64 and arm64 Linux so far.")
@@ -399,7 +408,7 @@ def kokoro_supported():
                 KOKORO_MIN_GLIBC + (("%d.%d" % glibc),)))
         return
     if sys.platform != "darwin":
-        raise SetupError("The Kokoro engine is packaged for macOS and Linux so far.")
+        raise SetupError("The Kokoro engine is packaged for macOS, Linux and Windows so far.")
     if not _apple_silicon():
         raise SetupError("The Kokoro engine needs a Mac with Apple silicon; its speech runtime has no build for Intel Macs.")
     try:

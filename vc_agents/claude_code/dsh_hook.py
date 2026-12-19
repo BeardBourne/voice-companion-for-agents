@@ -16,10 +16,12 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 
+from voice_companion import platforms  # noqa: E402
 from vc_agents.dsh import hooks  # noqa: E402
 
 
 def main():
+    platforms.utf8_stdio()
     raw = sys.stdin.buffer.read()
     try:
         data = json.loads(raw.decode("utf-8", "replace")) if raw.strip() else {}

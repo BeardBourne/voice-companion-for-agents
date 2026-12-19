@@ -66,6 +66,8 @@ class ESpeak:
         # --stdin keeps the text off the command line: a sentence that begins
         # with a dash would otherwise be read as an option.
         argv = [binary, "--stdout", "--stdin", "-v", voice, "-s", str(int(speed))]
+        if binary.lower().endswith(".py"):
+            argv = [sys.executable] + argv  # a stand-in for the program in the tests (VC_ESPEAK), run as Python
         done = subprocess.run(argv, input=(text or "").encode("utf-8"), capture_output=True,
                               timeout=MAX_SECONDS)
         if done.returncode != 0:

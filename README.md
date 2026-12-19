@@ -109,6 +109,33 @@ The plugin carries its own copy of the speech engine, a separate project,
 so installing the plugin is enough. Claude Code is the only agent so far;
 [docs/architecture.md](docs/architecture.md) shows where an adapter for another goes.
 
+### On Windows
+
+**Run the engine's installer once.** The plugin carries no Python: a Windows user runs `install.ps1` from a
+checkout of [voice-companion-engine](https://github.com/BeardBourne/voice-companion-engine):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+It puts its own Python in `%VC_HOME%\python` (the default home is `%USERPROFILE%\.voice-companion`), the engine
+in `%VC_HOME%\engine`, and the shared `vc` command in `%VC_HOME%\bin\vc.cmd`. Windows's own voices read without
+setup. The plugin's hooks and its `vc.cmd` use the engine's Python (the private environment `vc setup` made, or
+that Python in `%VC_HOME%\python`) and never a Store alias. Until it is there the hooks do nothing and a new
+session says so once; `vc doctor` names the Python that is missing.
+
+- **Claude Code** runs the plugin's hooks in Git Bash, which Claude Code uses on Windows when Git for Windows
+  is installed; the hooks stay `sh "${CLAUDE_PLUGIN_ROOT}/bin/vc-hook" <name>`. From a terminal, run the
+  plugin's `bin\vc.cmd` (or the shared `%VC_HOME%\bin\vc.cmd` once a session has recorded the plugin's folder).
+- **Codex:** `vc codex install` adds PowerShell hook commands (`commandWindows`) and writes the stable launcher
+  `%VC_HOME%\codex\vc-hook.cmd`, which stays where it is across updates.
+- **DeepSeek Harness:** `vc dsh install` writes the stable launcher `%VC_HOME%\dsh\vc-hook.cmd`, and the
+  harness's plug-in starts it with `cmd.exe` (no `/bin/sh`). The plug-in's Stop answer, which Brief would use,
+  travels on the same pipes.
+- **Brief** is not on Windows yet: replies are read in full and `vc doctor` says so.
+- **Not in this step:** the Windows media keys, pausing for a microphone in use, and a WSL bridge are not
+  built. Running the Linux add-on inside WSL is not covered here.
+
 ## What you hear
 
 One ladder says how much of a turn you hear. `/vc more` and `/vc less` move one
@@ -189,6 +216,10 @@ sentences with no code, paths or lists, ending on one clear question when you mu
 decide something. That is what you hear, a few seconds after the reply. It counts
 as a final reply, so Previous and Next reach it. Updates and steps are read as the
 ladder says.
+
+**Brief is not on Windows yet.** Its speak tool is a server the plugin's manifest starts with `sh`, outside the
+hook shell, and there is no form of that command for all three systems yet. On Windows a reply is read in full,
+and `vc doctor` says so.
 
 - The Stop hook goes on with the turn once, and the agent hands its spoken version
   to a small speak tool and writes nothing else: one short exchange per turn stays

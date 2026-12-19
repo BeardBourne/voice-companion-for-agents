@@ -17,6 +17,7 @@ HOOK = os.path.join(ROOT, "vc_agents", "claude_code", "start_hook.py")
 ENGINE = os.path.join(ROOT, "vendor")
 sys.path[:0] = [ROOT, ENGINE, os.path.dirname(os.path.abspath(__file__))]
 import recorder  # noqa: E402
+import test_hook as base  # noqa: E402
 import test_reliability as helpers  # noqa: E402
 from vc_agents import kinds  # noqa: E402
 from vc_agents.claude_code import start_hook  # noqa: E402
@@ -36,11 +37,9 @@ def run(payload, tmp, config=None, first_run=True, extra_env=None):
     if first_run:
         # Most tests are about something else; the first-run line has its own.
         open(os.path.join(home_dir, "first-run"), "a").close()
-    stub = os.path.join(tmp, "say-stub")
+    stub = base.say_stub_path(tmp)
     if not os.path.exists(stub):
-        with open(stub, "w", encoding="utf-8") as handle:
-            handle.write(STUB_SAY)
-        os.chmod(stub, 0o755)
+        base.write_say(tmp)
     env = dict(os.environ)
     for name in ("CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT", "VC_OFF", "VC_CONFIG"):
         env.pop(name, None)
@@ -264,6 +263,7 @@ class SessionsTest(unittest.TestCase):
             self.assertEqual(owner_of(tmp), "two")
             self.assertEqual([p for p in stand_in.every() if p.get("cmd") != "ping"], [])
 
+    @unittest.skipIf(os.name == "nt", "uses fcntl.flock to hold the media-key helper's lock")
     def test_the_keys_reach_the_new_session_at_once_when_the_helper_holds_them(self):
         import fcntl
         with helpers.temporary_home() as tmp:
@@ -344,6 +344,7 @@ class SessionsTest(unittest.TestCase):
             self.prompt(tmp, "bystander", "hello", cwd="/work/app")
             self.assertEqual(owner_of(tmp), "bystander")
 
+    @unittest.skipIf(os.name == "nt", "checks the POSIX launcher; Windows writes vc.cmd and vc-hook.cmd")
     def test_session_start_leaves_a_command_at_a_stable_path(self):
         with helpers.temporary_home() as tmp:
             run({"hook_event_name": "SessionStart", "session_id": "s1", "source": "startup"}, tmp)
@@ -401,6 +402,7 @@ class FirstRunTest(unittest.TestCase):
         self.stand_in = recorder.Recorder(self.dir, "s1")
         self.addCleanup(self.stand_in.stop)
 
+    @unittest.skipIf(os.name == "nt", "expects the macOS/Linux first-run wording and Siri advice")
     def test_the_words(self):
         self.assertEqual(start_hook.first_line(True, True), (
             "Voice Companion reads replies aloud. Press play or pause twice quickly to stop a reading, and type /vc "
@@ -423,6 +425,7 @@ class FirstRunTest(unittest.TestCase):
                                        "For Siri voices and the media keys, run /vc setup once."))
         self.assertNotIn("setup", said)
 
+    @unittest.skipIf(os.name == "nt", "Windows first-run wording depends on installed OneCore voices")
     def test_the_first_session_says_the_line_and_shows_it_once_ever(self):
         start = {"hook_event_name": "SessionStart", "session_id": "s1", "source": "startup"}
         first = output(run(start, self.dir, first_run=False))
@@ -442,6 +445,7 @@ class FirstRunTest(unittest.TestCase):
         self.assertTrue(self.stand_in.no_more_readings(1, wait=0.5))
         self.assertTrue(os.path.exists(os.path.join(self.dir, "home", "first-run")))
 
+    @unittest.skipIf(os.name == "nt", "Windows first-run wording depends on installed OneCore voices")
     def test_a_first_prompt_hears_the_line_too(self):
         # A session that was already open when the plugin came has no start of its own: its first prompt does it.
         prompt = output(run({"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": "go"}, self.dir,
@@ -466,6 +470,7 @@ class FirstRunTest(unittest.TestCase):
         self.assertTrue(self.stand_in.no_more_readings(0, wait=0.5))
         self.assertFalse(os.path.exists(os.path.join(self.dir, "home", "first-run")))  # it waits for the voice
 
+    @unittest.skipIf(os.name == "nt", "requires an installed voice to build the first-run line; OneCore is unavailable in this harness")
     def test_a_line_no_controller_was_reached_for_is_said_at_the_next_prompt(self):
         # The first try reaches no controller, so the mark is taken back; the next prompt says the line,
         # and after that it is never said again.
@@ -515,6 +520,7 @@ class CommandTest(unittest.TestCase):
                                 "prompt": "what does /vc help do?"}, tmp))
             self.assertNotIn("decision", plain or {})
 
+    @unittest.skipIf(os.name == "nt", "legacy slash-command capture fixture is POSIX-only")
     def test_help_and_the_voice_and_the_speed_run_at_once(self):
         with helpers.temporary_home() as tmp:
             said = {}
@@ -540,6 +546,7 @@ class CommandTest(unittest.TestCase):
                 self.assertEqual(result["reason"], "`%s` is not a command. Type `/vc help` for the commands."
                                  % word.split()[0], word)
 
+    @unittest.skipIf(os.name == "nt", "Brief is not on Windows yet: see modes.BRIEF_NOT_WINDOWS")
     def test_capitals_the_marks_of_dictation_and_the_slash_do_not_count(self):
         briefed = ("You hear replies and updates: the updates between tool calls and the final reply, read in "
                    "brief.")
@@ -614,6 +621,7 @@ class CommandTest(unittest.TestCase):
             with open(os.path.join(tmp, "home", "config.json"), encoding="utf-8") as handle:
                 self.assertEqual(json.load(handle), {"ladder": "final"})  # nothing that was refused was done
 
+    @unittest.skipIf(os.name == "nt", "legacy slash-command capture fixture is POSIX-only")
     def test_inside_a_session_the_help_and_the_messages_name_the_slash_form(self):
         with helpers.temporary_home() as tmp:
             said = {}

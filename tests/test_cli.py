@@ -210,6 +210,7 @@ class CliTest(unittest.TestCase):
         # With the voice on, a step says nothing of the switch.
         self.assertEqual(self.vc("more").stdout.strip(), REPLIES)
 
+    @unittest.skipIf(os.name == "nt", "Brief is not on Windows yet: see modes.BRIEF_NOT_WINDOWS")
     def test_brief_turns_the_other_way_or_as_told_and_waits_at_ping(self):
         on = self.vc("brief")
         self.assertEqual(on.stdout.splitlines()[0],
@@ -309,6 +310,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("Voice Companion is on.", self.vc("hear", "replies").stdout)  # setting it is `more` and `less` too
         self.assertFalse(os.path.exists(os.path.join(self.home, "disabled")))
 
+    @unittest.skipIf(os.name == "nt", "Brief cannot be turned on in Windows yet: see modes.BRIEF_NOT_WINDOWS")
     def test_hear_json_gives_both_settings_as_data_and_changes_nothing(self):
         # For the reader apps' menu, Agent Replies: How Much You Hear is `hear`, How a Reply Is Read is `brief`.
         def state():
@@ -370,6 +372,7 @@ class CliTest(unittest.TestCase):
                              (1, "`%s` is not a command. Type `vc help` for the commands." % word), word)
             self.assertEqual(self.vc("--session", "s-one", word).returncode, 1, word)
 
+    @unittest.skipIf(os.name == "nt", "bin/vc is the POSIX launcher; Windows uses bin/vc.cmd")
     def test_the_vc_launcher_of_the_plugin_runs_the_bridge_with_the_pipes_of_an_app(self):
         # What a Mac app starts: this plugin's `vc` script, which hands over to the right Python and then is the
         # bridge. The bridge talks JSON lines, so nothing else may be written to standard output or standard error,
@@ -486,7 +489,7 @@ class CliTest(unittest.TestCase):
         done = hook({"hook_event_name": "Notification", "session_id": "s-one",
                      "notification_type": "idle_prompt", "message": "Claude is waiting for your input"})
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
-        subprocess.run(["sleep", "0.6"])
+        time.sleep(0.6)
         self.assertFalse(os.path.exists(os.path.join(self.dir, "say.log")))
 
         hook({"hook_event_name": "SessionEnd", "session_id": "s-one", "reason": "other", "cwd": "/work/alpha"})

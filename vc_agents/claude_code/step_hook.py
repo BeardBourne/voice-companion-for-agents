@@ -43,7 +43,6 @@ hook prints becomes instructions for the summary.
 The words of a started task are kept per session in step-state.json, with the lists of the task
 tools that send the whole list, the helpers that started and the turn whose heartbeat is armed.
 """
-import fcntl
 import json
 import os
 import sys
@@ -53,6 +52,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 
 from voice_companion import ownership  # noqa: E402
+from voice_companion import platforms  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
 from vc_agents import harness  # noqa: E402
 from vc_agents import kinds  # noqa: E402
@@ -90,7 +90,7 @@ class _Locked:
     def __enter__(self):
         vc_state.ensure_dirs()
         self.handle = open(STATE_LOCK, "a+", encoding="utf-8")
-        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        platforms.lock(self.handle)
         found = vc_state.read_json(STATE)
         self.state = found if isinstance(found, dict) else {}
         return self
@@ -117,7 +117,7 @@ class _Locked:
 
     def __exit__(self, *_exc):
         try:
-            fcntl.flock(self.handle, fcntl.LOCK_UN)
+            platforms.unlock(self.handle)
         finally:
             self.handle.close()
         return False
@@ -225,6 +225,10 @@ def turn_starts(data, config, received=False):
         return
     session_id = str(data.get("session_id") or "unknown")
     turn = data.get("prompt_id")
+    if platforms.IS_WINDOWS:
+        _detached(arm, (session_id, turn, config),
+                  {"start": True, "transcript": data.get("transcript_path"), "chime": received})
+        return
     if _background():
         try:
             arm(session_id, turn, config, start=True, transcript=data.get("transcript_path"), chime=received)
@@ -254,6 +258,16 @@ def _background():
     if not in_worker:
         os.wait()
     return in_worker
+
+
+def _detached(work, args=(), kwargs=None):
+    """Windows: a detached worker of the add-on's hook runs `work` after this hook has returned. False when none started."""
+    from vc_agents.claude_code import reply_hook
+    try:
+        reply_hook.call_in_background(work, args, kwargs, module="vc_agents.claude_code.step_hook")
+        return True
+    except OSError:
+        return False
 
 
 # --- the step a tool call starts ---------------------------------------------------------
@@ -388,7 +402,33 @@ def _brief_choices(data):
         return None
 
 
+def _after_stop_failure(data, config, kept, since, said, armed):
+    """What a turn that failed still has to say: the held reply, or the choices, the error line and the end of its heartbeat."""
+    if kept:
+        # The reply is read as written (a ping from a session without the voice), and that is the one
+        # line of this turn: the line that it stopped on an error would be a second.
+        from vc_agents.claude_code import reply_hook
+        reply_hook.read_held(kept, data, config)
+    else:
+        if since:
+            try:
+                from vc_agents.claude_code import reply_hook
+                reply_hook.say_brief_choices(data, config, since)  # right after the spoken version
+            except Exception:
+                pass
+        if said:
+            try:
+                from vc_agents.claude_code import sessions
+                sessions.say_failed(data.get("session_id") or "unknown", said,
+                                    data.get("prompt_id") or int(time.time()), config)
+            except Exception:
+                pass
+    if armed:
+        turn_ends(data, config)
+
+
 def main():
+    platforms.utf8_stdio()
     raw = sys.stdin.buffer.read()
     try:
         data = json.loads(raw.decode("utf-8", "replace")) if raw.strip() else {}
@@ -433,38 +473,33 @@ def main():
         kept = _brief_failed(data)  # the reply Brief held for a spoken version that will not come now
         since = None if kept else _brief_choices(data)  # or the spoken version came, and left the choices unnamed
         armed = _peek(session_id).get("armed") or modes.reads_steps(config)
-        if (kept or since or said or armed) and _background():
+        if not (kept or since or said or armed):
+            return 0
+        if platforms.IS_WINDOWS:
+            _detached(_after_stop_failure, (data, config, kept, since, said, armed))
+            return 0
+        if _background():
             try:
-                if kept:
-                    # The reply is read as written (a ping from a session without the voice), and that is the one
-                    # line of this turn: the line that it stopped on an error would be a second.
-                    from vc_agents.claude_code import reply_hook
-                    reply_hook.read_held(kept, data, config)
-                else:
-                    if since:
-                        try:
-                            from vc_agents.claude_code import reply_hook
-                            reply_hook.say_brief_choices(data, config, since)  # right after the spoken version
-                        except Exception:
-                            pass
-                    if said:
-                        try:
-                            sessions.say_failed(session_id, said, data.get("prompt_id") or int(time.time()), config)
-                        except Exception:
-                            pass
-                if armed:
-                    turn_ends(data, config)
+                _after_stop_failure(data, config, kept, since, said, armed)
             finally:
                 os._exit(0)
         return 0
     if not modes.reads_steps(config):
-        if event in ("PostToolUse", "PostToolUseFailure") and _peek(session_id).get("armed") and _background():
+        if event not in ("PostToolUse", "PostToolUseFailure") or not _peek(session_id).get("armed"):
+            return 0
+        if platforms.IS_WINDOWS:
+            _detached(disarm, (session_id, None))
+            return 0
+        if _background():
             try:
                 disarm(session_id, None)  # the ladder moved down during the turn
             finally:
                 os._exit(0)
         return 0
     if vc_state.is_disabled() or not ownership.is_owner(session_id, data.get("cwd"), claim=False):
+        return 0
+    if platforms.IS_WINDOWS:
+        _detached(handle, (data, config))
         return 0
     if _background():
         try:

@@ -12,7 +12,6 @@ Which commands are read is the setting `read_commands`, the names typed with com
 output is read as a final reply is, in this session, which the voice follows to: the user just typed the command
 here. Only what is written after the watcher starts is read, never a command of the past.
 """
-import fcntl
 import json
 import os
 import re
@@ -23,6 +22,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 
+from voice_companion import platforms  # noqa: E402
 from voice_companion import state as vc_state  # noqa: E402
 
 POLL = 1.0  # seconds between two looks at the transcript's size
@@ -105,16 +105,23 @@ def watch(session_id, transcript_path, agent_pid, poll=POLL, read=read):
     """Watch the transcript until the session ends, reading the output of the chosen commands. Run in its own process."""
     marker = _marker(session_id)
     os.makedirs(os.path.dirname(marker), exist_ok=True)
-    lock = open(marker, "a+")
+    lock = open(marker, "a+b")
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        taken = platforms.try_lock(lock)
     except OSError:
+        taken = False
+    if not taken:
         lock.close()
         return  # another watcher has this session
     try:
+        try:
+            os.unlink(marker + ".ended")  # a marker of an ended watcher: this one is the watcher now
+        except OSError:
+            pass
         lock.seek(0)
         lock.truncate()
-        lock.write("%d\n" % os.getpid())
+        # On Windows byte 0 is the lock and cannot be read by another process: the number goes from byte 1.
+        lock.write((b"\0%d\n" if platforms.IS_WINDOWS else b"%d\n") % os.getpid())
         lock.flush()
         from vc_agents import settings
         with open(transcript_path, "rb") as handle:
@@ -133,12 +140,22 @@ def watch(session_id, transcript_path, agent_pid, poll=POLL, read=read):
                 for entry, text in found:
                     read(session_id, transcript_path, entry, text)
     finally:
-        lock.close()
+        try:
+            lock.close()
+        finally:
+            if os.path.exists(marker + ".ended"):
+                for leftover in (marker + ".ended", marker):
+                    try:
+                        os.unlink(leftover)
+                    except OSError:
+                        pass
 
 
 def _still_mine(marker, lock):
     """True while the marker is the file this watcher locked: the session's end takes it away."""
     try:
+        if os.path.exists(marker + ".ended"):
+            return False  # Windows could not take the open marker away: the note beside it ends the watcher
         return os.stat(marker).st_ino == os.fstat(lock.fileno()).st_ino
     except OSError:
         return False
@@ -147,6 +164,8 @@ def _still_mine(marker, lock):
 def _alive(pid):
     if not pid:
         return True
+    if platforms.IS_WINDOWS:
+        return platforms.pid_alive(pid)  # never os.kill(pid, 0) on Windows: it ends the process
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -159,6 +178,9 @@ def _alive(pid):
 def agent_pid(start=None):
     """The process of the agent that ran this hook: the first parent that is no shell, or None when none is found."""
     pid = os.getppid() if start is None else start
+    if platforms.IS_WINDOWS:
+        from vc_agents import processes
+        return processes.first_non_shell(pid, processes.SHELLS)
     for _ in range(8):
         try:
             said = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)], capture_output=True, text=True,
@@ -178,13 +200,15 @@ def agent_pid(start=None):
 def running(session_id):
     """True while a watcher holds this session's marker."""
     try:
-        with open(_marker(session_id)) as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return True
+        handle = open(_marker(session_id), "r+b" if platforms.IS_WINDOWS else "r")
     except OSError:
         return False  # no marker: no watcher
-    return False
+    try:
+        return not platforms.try_lock(handle)
+    except OSError:
+        return False
+    finally:
+        handle.close()
 
 
 def start(session_id, transcript_path):
@@ -192,19 +216,27 @@ def start(session_id, transcript_path):
     try:
         if not transcript_path or not os.path.isfile(transcript_path) or running(session_id):
             return
-        subprocess.Popen([sys.executable, os.path.abspath(__file__), str(session_id), transcript_path,
-                          str(agent_pid() or 0)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        platforms.spawn_detached([sys.executable, os.path.abspath(__file__), str(session_id), transcript_path,
+                                  str(agent_pid() or 0)])
     except (OSError, ValueError):
         pass
 
 
 def stop(session_id):
     """The session ended: its watcher goes within a second."""
+    marker = _marker(session_id)
     try:
-        os.unlink(_marker(session_id))
-    except OSError:
+        os.unlink(marker)
+    except FileNotFoundError:
         pass
+    except OSError:
+        # Windows keeps a marker a watcher holds open from being taken away: a note beside it ends the watcher.
+        try:
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            with open(marker + ".ended", "w", encoding="utf-8") as handle:
+                handle.write("%d\n" % os.getpid())
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

@@ -41,12 +41,12 @@ helper and a menu read too), the names in the records of the sessions (standing.
 settings. `key_session` says from the same records which session a key acts on, so what the
 sentence names is what Play, Previous, Next and Stop steer.
 """
-import fcntl
 import json
 import os
 import time
 
 from voice_companion import ownership
+from voice_companion import platforms
 from voice_companion import standing
 from voice_companion import state
 
@@ -81,6 +81,8 @@ class OneVoice:
         the file that is gone would shut nobody out.
         """
         if self.handle is not None:
+            if platforms.IS_WINDOWS:
+                return self.handle  # the file is not unlinked under a holder on Windows (it cannot be)
             try:
                 if os.fstat(self.handle.fileno()).st_ino == os.stat(LOCK).st_ino:
                     return self.handle
@@ -114,9 +116,8 @@ class OneVoice:
         if handle is None:
             return True
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return False  # another controller has it
+            if not platforms.try_lock(handle):
+                return False  # another controller has it
         except OSError as error:
             self._complain(error)
             return True
@@ -140,20 +141,43 @@ class OneVoice:
         if handle is None:
             return False
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:  # somebody has it (BlockingIOError), or the lock cannot be used
+            if not platforms.try_lock(handle):
+                return False
+        except OSError:  # the lock cannot be used
             return False
         try:
-            if not state.read_json(LOCK):
+            if not self._held_record():
                 return False
             self._write(None)
             state.log("VOICE record of a holder that is gone taken out")
             return True
         finally:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_UN)
-            except (OSError, ValueError):
-                pass
+            platforms.unlock(handle)
+
+    def _held_record(self):
+        """The record in the lock file while this object holds its lock.
+
+        On Windows the lock on byte 0 keeps every other handle, this process's own others included, from reading
+        that byte; the record of a file written by hand starts there (see _record). So it is read through the
+        handle that holds the lock.
+        """
+        if not platforms.IS_WINDOWS or self.handle is None:
+            return _record()
+        try:
+            number = self.handle.fileno()
+            record = None
+            for start in (1, 0):
+                os.lseek(number, start, os.SEEK_SET)
+                data = os.read(number, 1 << 20)
+                try:
+                    record = json.loads(data.decode("utf-8")) if data else None
+                except ValueError:
+                    record = None
+                if isinstance(record, dict):
+                    return record
+            return {}
+        except OSError:
+            return {}
 
     def free(self):
         """Let the voice go. The record goes first, so that nobody reads a name that no longer has it."""
@@ -161,17 +185,21 @@ class OneVoice:
             return
         self.mine = False
         self._write(None)
-        try:
-            fcntl.flock(self.handle, fcntl.LOCK_UN)
-        except (OSError, ValueError):
-            pass
+        platforms.unlock(self.handle)
 
     def _write(self, record):
-        """Say in the lock file who has the voice, or with None that nobody does."""
+        """Say in the lock file who has the voice, or with None that nobody does.
+
+        On Windows the lock is on byte 0 of the file, which no other process may read: the
+        record is written from byte 1 on, and read from there (see _record).
+        """
         try:
             number = self.handle.fileno()
-            os.ftruncate(number, 0)
+            keep = 1 if platforms.IS_WINDOWS else 0
+            os.ftruncate(number, keep)
             if record is not None:
+                if platforms.IS_WINDOWS:
+                    os.lseek(number, keep, os.SEEK_SET)
                 os.write(number, json.dumps(record, separators=(",", ":")).encode("utf-8"))
         except (OSError, ValueError):
             pass  # the lock is what counts: the record is for those who look
@@ -197,9 +225,38 @@ def holder():
     return _holding().get("session")
 
 
+def _record():
+    """The record in the lock file, or {} when there is none or it cannot be read.
+
+    On Windows byte 0 is locked by the holder, and reading it from another process is refused:
+    the record is read from byte 1 on. A state folder written by hand (a test, a tool) holds
+    plain JSON from byte 0, and is read so when the record from byte 1 is not JSON.
+    """
+    if not platforms.IS_WINDOWS:
+        return state.read_json(LOCK)
+    try:
+        with open(LOCK, "rb") as handle:
+            handle.seek(1)
+            data = handle.read()
+            try:
+                record = json.loads(data.decode("utf-8")) if data else None
+            except ValueError:
+                record = None
+            if record is None:
+                handle.seek(0)
+                data = handle.read()
+                try:
+                    record = json.loads(data.decode("utf-8")) if data else None
+                except ValueError:
+                    record = None
+            return record if isinstance(record, dict) else {}
+    except OSError:
+        return {}
+
+
 def _holding():
     """The record of the controller that has the voice now, or {} (see holder)."""
-    record = state.read_json(LOCK)
+    record = _record()
     session = record.get("session")
     if not isinstance(session, str) or not session or not state.pid_alive(record.get("pid")):
         return {}

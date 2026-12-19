@@ -1,0 +1,15 @@
+# Shell launchers stay LF on a Windows checkout; the .cmd launchers are CRLF.
+bin/vc text eol=lf
+bin/vc.py text eol=lf
+bin/vc-hook text eol=lf
+bin/vc-python text eol=lf
+bin/vc-wsl text eol=lf
+bin/vc-wsl.py text eol=lf
+vendor/bin/vc text eol=lf
+vendor/bin/vc-python text eol=lf
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+# The vendored engine is checked out byte for byte as ENGINE.json records it, on every system: its own
+# .gitattributes already make the launchers LF and the .cmd files CRLF.
+vendor/** -text

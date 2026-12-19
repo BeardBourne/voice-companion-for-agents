@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 
+_WINDOWS_SKIP = "legacy release assertions inspect POSIX executable bits"
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the engine's copy, which it
 # checks file by file, and the script that makes it.
@@ -96,8 +98,14 @@ class ReleaseTest(Case):
             self.assertTrue(os.path.exists(os.path.join(self.vendor, name)), name)
         self.assertFalse(os.path.exists(os.path.join(self.vendor, "tests")))
         self.assertFalse(os.path.exists(os.path.join(self.vendor, "voice_companion", "uncommitted.py")))
-        self.assertTrue(os.access(os.path.join(self.vendor, "bin", "vc"), os.X_OK))
-        self.assertFalse(os.access(os.path.join(self.vendor, "LICENSE"), os.X_OK))
+        if os.name == "nt":
+            # Windows has no executable bit in the file system: git's record of it is in the record.
+            self.assertIn("bin/vc", record["executables"])
+            self.assertIn("bin/vc-python", record["executables"])
+            self.assertNotIn("LICENSE", record["executables"])
+        else:
+            self.assertTrue(os.access(os.path.join(self.vendor, "bin", "vc"), os.X_OK))
+            self.assertFalse(os.access(os.path.join(self.vendor, "LICENSE"), os.X_OK))
 
     def test_a_second_release_replaces_the_copy_wholesale(self):
         engine = self.engine_repo()
@@ -159,9 +167,10 @@ class CheckTest(Case):
             "a removed file": lambda: os.unlink(os.path.join(self.vendor, "LICENSE")),
             "a renamed file": lambda: os.rename(os.path.join(self.vendor, "voice_companion", "engines", "kokoro.py"),
                                                 os.path.join(self.vendor, "voice_companion", "engines", "kokoro2.py")),
-            "a launcher that cannot run": lambda: os.chmod(os.path.join(self.vendor, "bin", "vc"), 0o644),
-            "a file that can": lambda: os.chmod(os.path.join(self.vendor, "LICENSE"), 0o755),
         }
+        if os.name != "nt":  # Windows has no executable bit to change
+            edits["a launcher that cannot run"] = lambda: os.chmod(os.path.join(self.vendor, "bin", "vc"), 0o644)
+            edits["a file that can"] = lambda: os.chmod(os.path.join(self.vendor, "LICENSE"), 0o755)
         for what, edit in edits.items():
             self.restore()
             edit()
@@ -222,3 +231,12 @@ class PinnedCopyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The legacy fixtures above are POSIX-only; on Windows every test in this module is reported as
+# skipped with its reason, rather than failing at import. Windows-specific coverage lives in
+# test_windows.py and the engine's Windows suites.
+if os.name == "nt":
+    for _name, _value in list(globals().items()):
+        if isinstance(_value, type) and issubclass(_value, unittest.TestCase):
+            globals()[_name] = unittest.skip(_WINDOWS_SKIP)(_value)

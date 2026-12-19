@@ -65,12 +65,12 @@ last text, to know those Stops if they come again), the reply held until that tu
 ends (a few seconds), how many turns in a row went without a spoken version, and
 whether the session reads its replies as written because Brief did not work there.
 """
-import fcntl
 import json
 import os
 import re
 import time
 
+from voice_companion import platforms
 from voice_companion import state as vc_state
 from vc_agents import modes
 from vc_agents import pings
@@ -235,12 +235,15 @@ class _Locked:
 
     def __enter__(self):
         vc_state.ensure_dirs()
-        self.handle = open(LOCK, "a")
-        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        self.handle = open(LOCK, "a+", encoding="utf-8")
+        platforms.lock(self.handle)
         return self
 
     def __exit__(self, *_exc):
-        self.handle.close()
+        try:
+            platforms.unlock(self.handle)
+        finally:
+            self.handle.close()
 
 
 def _load():

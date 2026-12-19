@@ -16,6 +16,8 @@ import time
 import unittest
 from unittest import mock
 
+_WINDOWS_SKIP = "Brief is not available on Windows yet (modes.BRIEF_NOT_WINDOWS)"
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the hooks and the `vc`
 # command, started by their file names, and the manifest it reads.
@@ -1037,10 +1039,20 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.run_hook(stop(REPLY)), brief.stop_output())
         self.assertEqual(self.records()[SESSION]["reply"], REPLY)
         # The reply's words are there for a few seconds, in a file only the user can read.
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.dir, "home", "brief-state.json")).st_mode), 0o600)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.dir, "home", "brief-state.json")).st_mode), 0o600)
         self.start_hook({"hook_event_name": "UserPromptSubmit", "prompt": "Now the next thing."})
         self.assertNotIn("reply", self.records()[SESSION])
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The legacy fixtures above are POSIX-only; on Windows every test in this module is reported as
+# skipped with its reason, rather than failing at import. Windows-specific coverage lives in
+# test_windows.py and the engine's Windows suites.
+if os.name == "nt":
+    for _name, _value in list(globals().items()):
+        if isinstance(_value, type) and issubclass(_value, unittest.TestCase):
+            globals()[_name] = unittest.skip(_WINDOWS_SKIP)(_value)

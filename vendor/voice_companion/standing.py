@@ -24,11 +24,11 @@ No hook tells of a turn stopped with Esc, or of a session that crashed, so a rec
 the Mac started is over, and a session that works but has sent no event for QUIET seconds is
 said to have sent no news for that long, and is not counted among the sessions that work.
 """
-import fcntl
 import os
 import time
 
 from voice_companion import ownership
+from voice_companion import platforms
 from voice_companion import state
 from voice_companion import words
 
@@ -63,12 +63,12 @@ class _Locked:
     def __enter__(self):
         os.makedirs(DIR, mode=0o700, exist_ok=True)
         self.handle = open(LOCK, "a+", encoding="utf-8")
-        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        platforms.lock(self.handle)
         return self
 
     def __exit__(self, *_exc):
         try:
-            fcntl.flock(self.handle, fcntl.LOCK_UN)
+            platforms.unlock(self.handle)
         finally:
             self.handle.close()
         return False

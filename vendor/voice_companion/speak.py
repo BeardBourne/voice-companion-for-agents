@@ -39,7 +39,7 @@ FLUSH_SECONDS = 0.18
 # never fatal; the controller asks again after the next sentence.
 # SIGINFO is macOS's; SIGWINCH is ignored by default on the systems that have
 # it instead, so an early ask is lost, never fatal.
-STOP_SIGNAL = getattr(signal, "SIGINFO", signal.SIGWINCH)
+STOP_SIGNAL = getattr(signal, "SIGINFO", None) or getattr(signal, "SIGWINCH", None)
 _stop = []  # holds something once the stream has been asked to stop
 
 
@@ -49,6 +49,8 @@ def _asked_to_stop(_number, _frame):
 
 def listen_for_stop():
     """From now on, STOP_SIGNAL ends the stream after the sentence it is saying; one not begun is not begun."""
+    if STOP_SIGNAL is None:
+        return  # a system with neither signal (Windows): the stream is never asked to stop this way
     signal.signal(STOP_SIGNAL, _asked_to_stop)
 
 

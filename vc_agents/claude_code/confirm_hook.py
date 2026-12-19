@@ -51,6 +51,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor")]
 
+from voice_companion import platforms  # noqa: E402
 from vc_agents import harness  # noqa: E402
 from vc_agents import confirm  # noqa: E402
 from vc_agents import settings  # noqa: E402
@@ -172,6 +173,7 @@ def on_start(data, session_id):
 
 
 def main():
+    platforms.utf8_stdio()
     raw = sys.stdin.buffer.read()
     try:
         data = json.loads(raw.decode("utf-8", "replace")) if raw.strip() else {}

@@ -26,7 +26,10 @@ Run it with the system Python: it needs `dbus` and PyGObject's GLib, which a
 desktop Ubuntu has.
 """
 import argparse
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows: these modules are never used there
+    fcntl = None
 import os
 import signal
 import sys
@@ -44,8 +47,28 @@ try:
     from dbus.mainloop.glib import DBusGMainLoop
     from gi.repository import GLib
 except Exception as error:  # pragma: no cover - platform guard
-    print("media helper unavailable: %s" % error, file=sys.stderr)
-    raise SystemExit(1)
+    # Imported cleanly where dbus is not there (Windows never uses it): main() says what is missing.
+    _MISSING = error
+
+    class _StubService:
+        class Object:
+            pass
+
+        @staticmethod
+        def method(*_args, **_kwargs):
+            return lambda function: function
+
+        @staticmethod
+        def signal(*_args, **_kwargs):
+            return lambda function: function
+
+    class _StubDbus:
+        service = _StubService
+
+    dbus = _StubDbus()
+    DBusGMainLoop = GLib = None
+else:
+    _MISSING = None
 
 BUS_NAME = "org.mpris.MediaPlayer2.voicecompanion"
 OBJECT = "/org/mpris/MediaPlayer2"
@@ -319,6 +342,9 @@ class Player(dbus.service.Object):
 
 
 def main(argv=None):
+    if _MISSING is not None:
+        print("media helper unavailable: %s" % _MISSING, file=sys.stderr)
+        return 1
     parser = argparse.ArgumentParser(prog="vc media-linux", description=__doc__)
     parser.add_argument("--session", default=None)
     parser.add_argument("--probe", action="store_true")

@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from voice_companion import __version__  # noqa: E402
 from voice_companion import client  # noqa: E402
 from voice_companion import ownership  # noqa: E402
+from voice_companion import platforms  # noqa: E402
 from voice_companion import prepare  # noqa: E402
 from voice_companion import protocol  # noqa: E402
 from voice_companion import sounding  # noqa: E402
@@ -120,6 +121,8 @@ def _shown_path(path):
     home = os.path.expanduser("~")
     if home not in ("", "/") and path.startswith(home + os.sep) and re.fullmatch(r"[\w./+-]+", path):
         return "~" + path[len(home):]
+    if platforms.IS_WINDOWS:  # cmd takes double quotes; a path without spaces needs none
+        return '"%s"' % path if any(letter in path for letter in ' \t&|<>^') else path
     return shlex.quote(path)
 
 
@@ -336,25 +339,38 @@ def _language_tag(word):
     return tag
 
 
-def print_voice_ladder():
-    """The voice each language gets, and how to do better."""
-    from voice_companion import engines
-    config = vc_state.load_config()
+def _voice_ladder_lines(config=None):
+    """The lines that say which voice each language gets, and how to do better (the head of `vc voice`)."""
+    config = vc_state.load_config() if config is None else config
     overrides = config.get("voices") or {}
+    lines = []
     for language in VOICE_LANGUAGES:
         described, hint = voices.describe(language)
         used = voices.resolve_voice(config.get("voice"), language, overrides)
         own = overrides.get(language) or overrides.get(language.split("-")[0])
         named = (config.get("voice") or voices.AUTO) != voices.AUTO and used == config.get("voice")
         if used in (own, config.get("voice")) and (own or named):
-            print(f"{language:<8} {voices.label(used, language)}  (your choice)")
+            lines.append(f"{language:<8} {voices.label(used, language)}  (your choice)")
         elif described:
-            print(f"{language:<8} {described}" + (f"  - {hint}" if hint else ""))
+            lines.append(f"{language:<8} {described}" + (f"  - {hint}" if hint else ""))
         else:
-            print(f"{language:<8} none installed")
+            lines.append(f"{language:<8} none installed")
+    return lines
+
+
+def print_voice_ladder():
+    """The voice each language gets, and how to do better."""
+    from voice_companion import engines
+    config = vc_state.load_config()
+    for row in _voice_ladder_lines(config):
+        print(row)
     if sys.platform == "darwin":
         print("Each language gets a Siri voice if one is installed, then Premium, Enhanced, basic.")
         print("Download voices in System Settings, Accessibility, Spoken Content, System Voice, Manage Voices.")
+    elif sys.platform == "win32":
+        print("Each language gets its best installed Windows voice (OneCore); with none for a language, "
+              "the first installed engine.")
+        print("Add voices in Settings, Time & Language, Speech.")
     else:
         print("Each language gets the voice of the first installed engine: Piper, then Kokoro, then eSpeak.")
     print("Choose one with `%s`. `%s` lists the voices of a language, and `%s` goes back to the best one. "
@@ -510,7 +526,9 @@ def _voice_lines(needle):
     if listed is None:
         names = sorted(key for key, (_name, tag) in say.items() if keeps(tag, key))
         lines += [say[name][0] for name in names]
-        if names:
+        if names and sys.platform == "win32":
+            lines.append("Add voices in Settings, Time & Language, Speech.")
+        elif names:
             lines.append("Run `%s` to list voice identifiers and use Siri voices." % as_typed("setup"))
     else:
         for voice in listed:
@@ -1185,6 +1203,9 @@ def _read_command(*commands):
 def _clipboard():
     if sys.platform == "darwin":
         return _read_command(["/usr/bin/pbpaste"])
+    if sys.platform == "win32":
+        return _read_command(["powershell", "-NoProfile", "-Command",
+                              "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw"])
     return _read_command(["wl-paste", "--no-newline"], ["xclip", "-o", "-selection", "clipboard"])
 
 
@@ -1204,6 +1225,9 @@ def say_text(args):
     elif args.clipboard:
         source = _clipboard()
     elif args.selection:
+        if sys.platform == "win32":
+            print("Reading the selection is not on Windows yet. Give the text as an argument, with `--clipboard`, or pipe it in.")
+            return 0
         source = _selection()
         if not source.strip():
             print("Nothing is selected, or no selection tool is installed "
@@ -1333,6 +1357,7 @@ def doctor(args, profile):
     line(sys.version_info >= (3, 8), "Python %d.%d at %s" % (sys.version_info[0], sys.version_info[1], sys.executable),
          "Python 3.8 or newer is needed.")
     pyobjc = False
+    windows = False
     if sys.platform == "darwin":
         line(os.access("/usr/bin/say", os.X_OK), "macOS `say` command", "Voice Companion needs macOS.")
         try:
@@ -1346,13 +1371,24 @@ def doctor(args, profile):
     else:
         from voice_companion import engines as _engines
         have = [name for name in _engines.AUTO_ENGINES if _engines.installed(name)]
-        line(bool(have), "a speech engine is installed",
-             "Install one with `%s`, `%s` or `%s`." % (
-                 as_typed("setup piper"), as_typed("setup kokoro"), as_typed("setup espeak")))
-        if sys.platform == "linux":
+        windows = sys.platform == "win32" and bool(voices.installed())
+        if windows and not have:
+            # Windows's own voices are the speech engine a fresh PC starts with; Piper is an addition.
+            line(True, "a speech engine is installed: Windows's own voices")
+        else:
+            line(bool(have), "a speech engine is installed",
+                 "Install one with `%s`, `%s` or `%s`." % (
+                     as_typed("setup piper"), as_typed("setup kokoro"), as_typed("setup espeak")))
+        if sys.platform in ("linux", "win32"):
             from voice_companion.engines import sound
             playable, what, fix = sound.check()
-            if playable:
+            if playable and not what and sys.platform == "win32" and not windows:
+                # No engine and no Windows voice either: there is nothing yet that could prove the sound output.
+                print("info     sound cannot be checked until a voice is installed: "
+                      "the engine's first test proves the output")
+            elif playable:
+                if not what and windows:
+                    what = "through Windows's own voices"
                 print("ok       sound can be played%s" % (" " + what if what else ""))
             else:
                 line(False, what, fix)
@@ -1365,6 +1401,11 @@ def doctor(args, profile):
         line(ok, "voice of other sessions in %s: %s" % (language, voices.label(others)),
              _spelled(problem) + " Set another with `%s`, or `%s`." % (as_typed("voice others NAME"),
                                                                        as_typed("voice others %s auto" % language)))
+    if sys.platform == "win32":
+        # Which Windows voice each language gets, and that Piper would sound better: as `vc voice` says.
+        print("info     the voice each language gets:")
+        for row in _voice_ladder_lines(config):
+            print("info     " + row)
     try:
         vc_state.ensure_dirs()
         writable = os.access(vc_state.VC_HOME, os.W_OK)
@@ -1411,7 +1452,18 @@ def doctor(args, profile):
             continue
         if error:  # a speech that failed is a problem, whatever else is in order
             line(False, _describe_error(error), "Run `%s` to try again." % as_typed("test"))
-    if config.get("media_keys", True) and pyobjc:
+    if sys.platform == "win32":
+        from voice_companion import hotkeys_windows
+        if config.get("media_keys", True):
+            helper = vc_state.media_helper_pid() is not None
+            print("info     key helper: %s" % ("running" if helper else "starts with the next reading"))
+            print("info     shortcuts: %s" % hotkeys_windows.summary())
+        else:
+            print("info     shortcuts: off (the media-keys setting)")
+        # Not ours on Windows: the hardware media keys stay with Windows's own media controls, whatever the
+        # shortcut setting says, so they are never taken from a player the user started.
+        print("info     media keys: left to Windows's own media controls, so they are never taken from another player")
+    elif config.get("media_keys", True) and pyobjc:
         helper = vc_state.media_helper_pid() is not None
         print("info     media-key helper: %s" % ("running" if helper else "starts with the next reading"))
     elif sys.platform != "darwin" and config.get("media_keys", True):
@@ -1518,6 +1570,9 @@ QUICK_ACTION_TARGETS = ("quick-action", "service")
 
 def setup_quick_action(args):
     """Install or remove the Quick Action that reads selected text in any app."""
+    if sys.platform == "win32":
+        print("The Quick Action is not on Windows yet.")
+        return 0
     if sys.platform != "darwin":
         print("The Quick Action uses the macOS Services menu, so it is macOS-only.")
         print("On Linux, bind a key to a command that pipes the selection to `vc say --now`, "
@@ -1620,6 +1675,10 @@ def setup(args):
         return setup_quick_action(args)
     if target:
         return setup_engine(args)
+    if sys.platform == "win32":
+        print("Siri voices and the media keys are macOS-only; here a speech engine reads the text.")
+        print("Install Piper with `%s`." % as_typed("setup piper"))
+        return 0
     if sys.platform != "darwin":
         print("Siri voices and the media keys are macOS-only; here a speech engine reads the text.")
         print("Install one with `%s`, `%s` or `%s`." % (
@@ -2052,6 +2111,7 @@ def _control(args, cmd):
 
 def main(argv=None, profile=None):
     global TERMINAL
+    platforms.utf8_stdio()
     profile = profile or Profile()
     if TYPED == "vc":
         TERMINAL = _terminal_command()
@@ -2059,6 +2119,9 @@ def main(argv=None, profile=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["media"]:
         # Not for people: the Now Playing app starts its helper this way.
+        if sys.platform == "win32":
+            from voice_companion import media_windows
+            return media_windows.main(argv[1:])
         if sys.platform == "darwin":
             from voice_companion import media
             return media.main(argv[1:])

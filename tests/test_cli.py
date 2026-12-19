@@ -84,6 +84,16 @@ class CliTest(unittest.TestCase):
             time.sleep(0.05)
         raise AssertionError("%r was not spoken; log: %r" % (needle, log[-300:]))
 
+    def voice_off(self):
+        """`vc off`, and wait until the switch is off. A controller says "VC off." first and turns the switch off
+        when that line has been said (Controller.off), so the command may return before `disabled` is there."""
+        self.assertEqual(self.vc("off").returncode, 0)
+        path = os.path.join(self.home, "disabled")
+        deadline = time.time() + 8.0
+        while time.time() < deadline and not os.path.exists(path):
+            time.sleep(0.02)
+        self.assertTrue(os.path.exists(path), "the voice did not turn off")
+
     def use_stub_voice(self):
         """Name a voice in the file itself, so playback always goes to the `say` stub."""
         os.makedirs(self.home, exist_ok=True)
@@ -203,7 +213,7 @@ class CliTest(unittest.TestCase):
     def test_more_and_less_turn_the_voice_on_and_say_so(self):
         # `/vc off` offers Ping "instead": Ping that stayed silent would be no way to listen.
         for word, line in (("less", REPLIES), ("less", PINGS)):
-            self.assertEqual(self.vc("off").returncode, 0)
+            self.voice_off()
             done = self.vc(word)
             self.assertEqual((done.returncode, done.stdout.splitlines()[:2]), (0, [line, "Voice Companion is on."]), word)
             self.assertFalse(os.path.exists(os.path.join(self.home, "disabled")), word)

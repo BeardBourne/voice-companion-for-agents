@@ -385,8 +385,8 @@ def socket_file(path):
     A long home folder would make the path too long to bind, and the voice
     would fail for no visible reason. Such a socket lives in a private folder
     in the temporary directory instead, under a name made from its real path.
-    On Windows the endpoint is a file naming a loopback port and its token,
-    which has no length to mind (see platforms.bind_endpoint).
+    On Windows the endpoint is a file naming an owner-only named pipe and its
+    token, which has no socket-path length limit (see platforms.bind_endpoint).
     """
     if platforms.IS_WINDOWS or len(path.encode("utf-8")) <= MAX_SOCKET_PATH:
         return path

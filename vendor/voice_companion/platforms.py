@@ -9,7 +9,7 @@ nothing here changes what those do: their tests pass without an edit.
   - starting a child that outlives its caller (a controller, a voice's server), and one
     with no console window (a speech process);
   - the endpoint of a controller or a voice's server: a Unix socket on macOS and Linux, and
-    on Windows a loopback socket with a token, named by a small file in the state folder;
+    on Windows an owner-only named pipe with a token, named by a small file in the state folder;
   - replacing a file another program may be reading, which Windows refuses for a moment;
   - the time this machine started;
   - standard input and output as UTF-8, whatever the console's code page is;
@@ -239,8 +239,8 @@ def endpoint_file(path):
     """Where the endpoint of a session or an engine is recorded.
 
     On macOS and Linux the endpoint is a Unix socket at this path, moved to a short temporary
-    folder when the home folder is long. On Windows there is no Unix socket to rely on: the file
-    holds the port of a loopback socket and the token every request must carry (see bind_endpoint).
+    folder when the home folder is long. On Windows there is no Unix socket: the file names a
+    named pipe only the current user and SYSTEM may open, and the token every request carries.
     """
     if IS_WINDOWS:
         return path
@@ -262,26 +262,34 @@ def _write_endpoint(path, record):
 
 
 def read_endpoint(path):
-    """The {"host", "port", "token"} a Windows endpoint file holds, or None."""
+    """The {"pipe", "token"} a Windows endpoint file holds, or None."""
     import json
     try:
         with open(path, "r", encoding="utf-8") as handle:
             record = json.load(handle)
     except (OSError, ValueError):
         return None
-    if (isinstance(record, dict) and isinstance(record.get("port"), int) and not isinstance(record.get("port"), bool)
-            and 0 < record["port"] < 65536 and isinstance(record.get("token"), str) and record.get("token")):
+    if (isinstance(record, dict) and isinstance(record.get("pipe"), str)
+            and record["pipe"].startswith("\\\\.\\pipe\\voice-companion-")
+            and isinstance(record.get("token"), str) and record.get("token")):
         return record
     return None
+
+
+def endpoint_server(path):
+    """A listening endpoint for `bind_endpoint`: a Unix socket, or on Windows a named pipe."""
+    if IS_WINDOWS:
+        from voice_companion import winpipes
+        return winpipes.NamedPipeServer(path)
+    return socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 
 
 def bind_endpoint(server, path):
     """Bind `server` to `path` and make it reachable. Return the token, or None on a Unix socket.
 
-    On Windows the server listens on 127.0.0.1 at a port the system chooses, and the endpoint
-    file (in the private state folder of the user, mode 0600) names the port and a token of its
-    own. Every request must carry the token: the loopback port alone lets any program of any
-    user on the machine connect, where a Unix socket's mode kept them out.
+    On Windows `server` is a named pipe from endpoint_server(path), with a DACL for the current
+    user's SID and SYSTEM. The endpoint file names the pipe and a token of its own; every request
+    must carry the token as a second check after the pipe's own access check.
     """
     if not IS_WINDOWS:
         server.bind(path)
@@ -290,15 +298,10 @@ def bind_endpoint(server, path):
         except OSError:
             pass
         return None
-    exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
-    if exclusive is not None:
-        try:
-            server.setsockopt(socket.SOL_SOCKET, exclusive, 1)  # no other program may bind this port beside us
-        except OSError:
-            pass
-    server.bind(("127.0.0.1", 0))
+    from voice_companion import winpipes
     token = secrets.token_hex(32)
-    _write_endpoint(path, {"host": "127.0.0.1", "port": server.getsockname()[1], "token": token})
+    server.bind()
+    _write_endpoint(path, {"pipe": server.name, "token": token})
     return token
 
 
@@ -316,15 +319,23 @@ def connect(path, timeout=2.0):
     record = read_endpoint(path)
     if record is None:
         raise FileNotFoundError(2, "no endpoint", path)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.settimeout(timeout)
+    from voice_companion import winpipes
+    return winpipes.connect(record["pipe"], timeout=timeout), record["token"]
+
+
+def accept_ready(server, timeout):
+    """One connection ready within `timeout`, or None. A Unix socket or a Windows named pipe."""
+    if IS_WINDOWS:
+        return server.accept(timeout)
+    ready, _, _ = select.select([server], [], [], timeout)
+    if not ready:
+        return None
     try:
-        # Always this machine, whatever host the file names: the token goes to nobody else.
-        sock.connect(("127.0.0.1", record["port"]))
+        return server.accept()[0]
     except OSError:
-        sock.close()
-        raise
-    return sock, record["token"]
+        # The client went away between the look and the accept (or the process is out of files for a
+        # moment): no connection this time. The loop goes on serving, as it did before this helper.
+        return None
 
 
 def authorized(payload, token):
@@ -340,10 +351,9 @@ def endpoint_answers(path, timeout=0.3):
     """True when one of ours listens at the endpoint recorded at `path`.
 
     A Unix socket that takes a connection is one of ours: its file is in the private state folder.
-    A loopback port is not: once the program that listened there has died, any program may come to
-    listen on the port its file still names, and taking that one for ours would keep a new
-    controller from ever starting. So on Windows the endpoint is asked (`ping`, with its token), and
-    only an answer in our own form counts. One that is refused for its token is ours too.
+    On Windows a stale file may outlive its pipe; a different controller or test stand-in with
+    the same pipe name and another token is still ours. The endpoint is asked (`ping`, with the
+    token in the file), and an answer in our own form counts; refusal for the token counts too.
     """
     try:
         sock, token = connect(path, timeout=timeout)
@@ -365,14 +375,17 @@ def endpoint_answers(path, timeout=0.3):
 # --- datagrams: the key a reader front end is handed (see readers.py) ---------------------------
 
 def datagram_socket():
-    """A datagram socket for keys handed to a reader front end: a Unix datagram socket on macOS and Linux,
-    and UDP on the loopback address on Windows, whose endpoint is a file with a token (see datagram_bind)."""
-    return socket.socket(socket.AF_INET if IS_WINDOWS else socket.AF_UNIX, socket.SOCK_DGRAM)
+    """A datagram transport for keys handed to a reader front end: a Unix datagram socket on macOS
+    and Linux, and a message-mode named pipe on Windows with a token in its endpoint file."""
+    if IS_WINDOWS:
+        from voice_companion import winpipes
+        return winpipes.PipeDatagram()
+    return socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 
 
 def datagram_bind(sock, path):
     """Bind `sock` so `datagram_send` reaches it, and record the endpoint at `path`. Return the token (None on a
-    Unix socket). On Windows the endpoint file holds the loopback port and a token, as a controller's does."""
+    Unix socket). On Windows a message pipe carries each key apart, with a token as a second check."""
     if not IS_WINDOWS:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         try:
@@ -385,23 +398,25 @@ def datagram_bind(sock, path):
         except OSError:
             pass
         return None
-    sock.bind(("127.0.0.1", 0))
+    from voice_companion import winpipes
     token = secrets.token_hex(32)
-    _write_endpoint(path, {"host": "127.0.0.1", "port": sock.getsockname()[1], "token": token})
+    sock.bind(path)
+    _write_endpoint(path, {"pipe": winpipes.pipe_name_for(path), "token": token})
     return token
 
 
 def datagram_send(sock, path, message):
-    """Send one message (a dict) to the datagram endpoint recorded at `path`. On Windows the message carries the
-    endpoint's token; nobody else on the machine can then make a front end take a key."""
+    """Send one message (a dict) to the datagram endpoint recorded at `path`. On Windows each key is one message
+    on the named pipe and carries the endpoint's token."""
     if not IS_WINDOWS:
         sock.sendto(json.dumps(message).encode("utf-8"), path)
         return
     record = read_endpoint(path)
     if record is None:
         raise FileNotFoundError(2, "no endpoint", path)
+    from voice_companion import winpipes
     payload = dict(message, token=record["token"])
-    sock.sendto(json.dumps(payload).encode("utf-8"), ("127.0.0.1", record["port"]))
+    winpipes.send_message(record["pipe"], json.dumps(payload).encode("utf-8"), timeout=1.0)
 
 
 # The most one request may be. A whole article in one request is far below it.
@@ -416,8 +431,8 @@ FIRST_REQUEST_SECONDS = 0.1
 def read_request(conn, first_timeout=None):
     """One request from a connection: its bytes up to the first newline, or up to where the sender stopped.
 
-    Never more than MAX_REQUEST_BYTES. On Windows any program on the machine can connect to the
-    loopback port before it has shown the token, and it must not be able to fill the memory of the
+    Never more than MAX_REQUEST_BYTES. On Windows a local client that passed the pipe's DACL can
+    connect before it has shown the token, and it must not be able to fill the memory of the
     program that listens. With `first_timeout`, the first bytes must arrive within that many seconds
     or socket.timeout is raised; once they have, the connection's own timeout applies to the rest.
     """
@@ -554,11 +569,15 @@ class PipeReader:
                 if left <= 0:
                     break
                 try:
-                    ready, _, _ = select.select([also], [], [], min(0.02, left))
+                    if hasattr(also, "wait_ready"):
+                        if also.wait_ready(min(0.02, left)):
+                            break
+                    else:
+                        ready, _, _ = select.select([also], [], [], min(0.02, left))
+                        if ready:
+                            break
                 except (OSError, ValueError):
-                    ready = []
-                if ready:
-                    break
+                    pass
             with self.cond:
                 found, self.buffer = self.buffer, b""
             return found

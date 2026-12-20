@@ -1,7 +1,7 @@
 # Voice Companion for Agents
 
 Voice Companion is a Claude Code plugin that reads all your agent sessions aloud
-through one voice, on macOS and Linux. You hear the session you write in, and the
+through one voice, on macOS, Linux and Windows. You hear the session you write in, and the
 others say a short line when they finish or need you, so a long task no longer
 ties you to the screen. It works in the terminal, the desktop app and VS Code.
 
@@ -39,7 +39,8 @@ You need:
   on: a cloud session cannot play sound on yours.
 - Python 3.8 or newer, and git. On a Mac, `python3 --version` in a terminal shows
   whether Python is there; if macOS offers to install the Command Line Tools
-  instead, accept: they bring Python and git.
+  instead, accept: they bring Python and git. On Windows the engine's installer
+  brings its own Python; see [On Windows](#on-windows).
 
 In Claude Code:
 
@@ -66,11 +67,11 @@ next reply is read aloud; the first time, the voice also says how to stop a
 reading and how to change what is read.
 
 **On Linux, set up a voice once.** In Claude Code, type `/vc setup piper`; or,
-before any session, run the plugin's own copy in a terminal (0.2.12 is the
+before any session, run the plugin's own copy in a terminal (0.3.0 is the
 version that `claude plugin list` shows; use the one it shows you):
 
 ```sh
-~/.claude/plugins/cache/voice-companion/voice-companion/0.2.12/bin/vc setup piper
+~/.claude/plugins/cache/voice-companion/voice-companion/0.3.0/bin/vc setup piper
 ```
 
 Voice Companion ships no engine and no voice. A setup downloads an engine with
@@ -119,22 +120,61 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 It puts its own Python in `%VC_HOME%\python` (the default home is `%USERPROFILE%\.voice-companion`), the engine
-in `%VC_HOME%\engine`, and the shared `vc` command in `%VC_HOME%\bin\vc.cmd`. Windows's own voices read without
-setup. The plugin's hooks and its `vc.cmd` use the engine's Python (the private environment `vc setup` made, or
-that Python in `%VC_HOME%\python`) and never a Store alias. Until it is there the hooks do nothing and a new
-session says so once; `vc doctor` names the Python that is missing.
+in `%VC_HOME%\engine`, and the shared `vc` command in `%VC_HOME%\bin\vc.cmd`. It needs no administrator rights.
+Windows's own voices read without setup. A neural voice is one command more: `/vc setup piper` adds Piper with
+Alba; `/vc setup kokoro` adds Kokoro with Emma on 64-bit x86 Windows (about 437 MB to download and about 1 GB on
+disk); `/vc voice add` brings any other voice, one at a time. The plugin's hooks and its `vc.cmd` use the
+engine's Python (the private environment `vc setup` made, or that Python in `%VC_HOME%\python`) and never a
+Store alias. Until it is there the hooks do nothing and a new session says so once; `vc doctor` names the Python
+that is missing.
 
 - **Claude Code** runs the plugin's hooks in Git Bash, which Claude Code uses on Windows when Git for Windows
   is installed; the hooks stay `sh "${CLAUDE_PLUGIN_ROOT}/bin/vc-hook" <name>`. From a terminal, run the
   plugin's `bin\vc.cmd` (or the shared `%VC_HOME%\bin\vc.cmd` once a session has recorded the plugin's folder).
+- **Keys:** the hardware media keys stay with Windows's own media controls. Seven global shortcuts on
+  Ctrl+Alt+Shift do the same and more: R Play/pause (twice quickly: Stop), Period Stop, Left and Right Previous
+  and Next sentence (twice quickly: a paragraph), Up and Down Faster and Slower, V the voice off and on again.
+  The engine's README has the table and the rules the shortcuts share with the media keys.
+- **While another program uses the microphone**, speech stops and comes back about a second after it is free;
+  the engine reads Windows's microphone privacy records and opens no microphone.
 - **Codex:** `vc codex install` adds PowerShell hook commands (`commandWindows`) and writes the stable launcher
   `%VC_HOME%\codex\vc-hook.cmd`, which stays where it is across updates.
 - **DeepSeek Harness:** `vc dsh install` writes the stable launcher `%VC_HOME%\dsh\vc-hook.cmd`, and the
   harness's plug-in starts it with `cmd.exe` (no `/bin/sh`). The plug-in's Stop answer, which Brief would use,
   travels on the same pipes.
-- **Brief** is not on Windows yet: replies are read in full and `vc doctor` says so.
-- **Not in this step:** the Windows media keys, pausing for a microphone in use, and a WSL bridge are not
-  built. Running the Linux add-on inside WSL is not covered here.
+- **Brief** is not on Windows yet: replies are read in full and `vc doctor` says so. The Quick Action is not
+  on Windows yet either.
+
+**What has been tested.** The engine's suite runs in GitHub Actions on Windows's runners (`windows-latest` with
+Python 3.8 and 3.14, and Windows Server 2022 with Python 3.12). The add-on's suite (843 tests in 34 modules)
+passed on a Windows 11 PC with a private home and no sound, with Git for Windows, Windows PowerShell 5.1 and
+Python 3.12; the WSL tests (15) passed on WSL Ubuntu. Heard by ear on a Windows 11 and a Windows 10 PC:
+Windows's own voices, in English and Japanese, and Piper. Not yet tried: a harness's reply by ear on Windows, a
+signed-in Claude Code, Codex or DeepSeek Harness on Windows (their hooks were tried with a stand-in model), a real
+microphone in use (on one PC a recording by a desktop program did not show in Windows's microphone privacy
+records, so the pause may miss some programs), and WSL shutting down in the middle of a reading.
+
+### Inside WSL
+
+Claude Code or Codex can run as a Linux program inside WSL while Voice Companion is installed on Windows by
+`install.ps1`. The add-on then runs its front end, state, locks, controller and voice on the Windows side, so a
+WSL session shares the one voice with the Windows sessions. To set it up:
+
+1. Install on Windows as above, so `%VC_HOME%\python\python.exe` and the engine are in the same Windows home.
+2. Keep WSL interop on (it is on by default).
+3. Inside WSL, install the plugin as usual (`/plugin install voice-companion --marketplace
+   BeardBourne/voice-companion-for-agents`).
+
+Each hook and each `vc` command inside WSL then starts the Windows `python.exe` directly with the Windows path
+of the add-on's own script (through `wslpath`), passing the session's variables through `WSLENV`; no socket or
+port is opened. `vc codex` and `vc dsh` stay in WSL, because the harnesses' hook files live in the WSL home; the
+launchers they write cross to Windows at hook time. With interop off, `wslpath` or `cmd.exe` not reachable, no
+Windows Python, or `VC_WSL_BRIDGE=off` in the WSL environment, the Linux add-on runs inside WSL exactly as on
+Linux (with its own engine and voice setup there). [docs/wsl.md](docs/wsl.md) has the details.
+
+**What has been tested.** The bridge's path and encoding translation and its choice of side are unit-tested
+(`tests/test_wsl.py`, 15 tests, on macOS too) and ran on WSL Ubuntu. No one has yet heard a WSL session through
+the Windows voice, and Brief inside WSL is not verified.
 
 ## What you hear
 
@@ -349,7 +389,7 @@ words it does not take, gets one line that points to `/vc help`.
 | `/vc faster`, `/vc slower` | Step the speed through 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75 and 2 times the normal speed |
 | `/vc say TEXT` | Read any text aloud |
 | `/vc test` | Speak one test sentence |
-| `/vc setup [piper \| kokoro \| espeak \| quick-action]` | Add Siri voices and the media keys on a Mac (about 17 MB), an engine with one voice (Piper with Alba, about 178 MB on a Mac and 183 to 188 MB on Linux; Kokoro with Emma, about 476 MB on a Mac and 480 to 486 MB on Linux; eSpeak NG on Linux, from your package manager), or the Services entry on a Mac. `/vc setup piper --remove` or `kokoro --remove` removes that engine again, sets every voice that was one of its back to automatic, and says how much disk that freed |
+| `/vc setup [piper \| kokoro \| espeak \| quick-action]` | Add Siri voices and the media keys on a Mac (about 17 MB), an engine with one voice (Piper with Alba, about 178 MB on a Mac, 183 to 188 MB on Linux; Kokoro with Emma, about 476 MB on a Mac, 480 to 486 MB on Linux and about 437 MB on 64-bit x86 Windows; eSpeak NG on Linux, from your package manager), or the Services entry on a Mac. `/vc setup piper --remove` or `kokoro --remove` removes that engine again, sets every voice that was one of its back to automatic, and says how much disk that freed |
 | `/vc doctor` | Check the installation, and list the sessions |
 
 The speed is the speed of everything this plugin reads: replies, updates, steps, pings and

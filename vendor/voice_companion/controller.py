@@ -3377,6 +3377,7 @@ class Controller:
         state.log("MIC hold overridden: the listener started speech")
         self.held = False
         self.held_by = []
+        self.watch.override()  # the same use of the microphone does not hold again until it has stopped once
 
     # --- the heartbeat ---------------------------------------------------
     def heartbeat(self, payload):

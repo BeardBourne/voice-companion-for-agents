@@ -800,6 +800,7 @@ class Watch:
         self.changed = 0.0
         self.last = None
         self.lapsed = None  # the first look after a gap that outlived a hold, until the hold is found or over
+        self.let_go = None  # the same, for such a hold the listener overrode: what is found then is that use
 
     def update(self, users, now, stood_still=False):
         """Take one look. Return "hold", "free", "ceiling" or None. `stood_still`: looks were wanted since the last
@@ -826,6 +827,11 @@ class Watch:
             self.ignored |= users
         else:
             self.ignored &= users  # one that is not there has stopped once, and counts again
+        if self.let_go is not None:
+            if now - self.let_go < LAPSED_SECONDS:
+                self.ignored |= users  # found again after the gap: the use the listener overrode (see override)
+            else:
+                self.let_go = None
         for key in users - self.ignored:
             self.seen[key] = now
         for key in [key for key, at in self.seen.items() if now - at >= settle(key)]:
@@ -851,3 +857,19 @@ class Watch:
             self.lapsed = None  # nothing was found for that long after the gap: the hold it outlived is over
             return "free"
         return None
+
+    def override(self):
+        """The listener started speech over a hold: what is using the microphone now is let go, as the ceiling lets it go.
+
+        The keys in use are ignored until they have stopped once (see `update`): they do not hold again while the
+        same use goes on, however long the controller goes without a look, and a use that comes after they have
+        stopped is held as ever.
+        """
+        self.ignored |= set(self.members)
+        self.seen.clear()
+        self.holding = False
+        self.members = frozenset()
+        if self.lapsed is not None:
+            # The hold had outlived a gap in the looks, and its use is not found again yet (the built-in
+            # dictation takes a second): what the looks find while it is waited for is that use, let go the same way.
+            self.let_go, self.lapsed = self.lapsed, None

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Reply hook behaviour added for reliability: repeats, questions, ownership, a hook that never fails."""
 import contextlib
+import ctypes
+import ctypes.util
 import json
 import os
 import re
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -91,15 +94,80 @@ def _alive(pid):
     return True
 
 
-def _running(pattern, orphans=False):
+def _running(pattern, orphans=False, home=None):
     """The pids of the processes whose command line matches `pattern`, ours left out. With `orphans`, only those whose
-    parent is gone: what a hook detaches (a worker) and what it starts (a controller) have lost theirs."""
+    parent is gone: what a hook detaches (a worker) and what it starts (a controller) have lost theirs. With `home`,
+    only those started with that VC_HOME, or whose start this system cannot read (see _start_home)."""
     try:
         done = subprocess.run(["pgrep"] + (["-P", "1"] if orphans else []) + ["-f", pattern],
                               capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return []
-    return [int(word) for word in done.stdout.split() if word.isdigit() and int(word) != os.getpid()]
+    pids = [int(word) for word in done.stdout.split() if word.isdigit() and int(word) != os.getpid()]
+    if home is None:
+        return pids
+    mine = os.path.realpath(home)
+    return [pid for pid in pids if _start_home(pid) in (None, mine)]
+
+
+_LIBC = []
+
+
+def _start_home(pid):
+    """The VC_HOME a process was started with, as a real path: "" when it had none, None when this system cannot tell.
+
+    What a hook detaches and the controller it starts inherit the home the test gave the hook, so the home tells a
+    test's own processes from those of a test that runs at the same time in another module, which have the same
+    command lines (the same hooks, the same session name). Read from the process's starting environment, which a
+    process of the same user may read: /proc on Linux, the kernel's record of its arguments on macOS.
+    """
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/%d/environ" % pid, "rb") as handle:
+                entries = handle.read().split(b"\0")
+        except OSError:
+            return None
+    elif sys.platform == "darwin":
+        entries = _darwin_environment(pid)
+    else:
+        return None
+    if not entries:
+        return None  # gone, or an environment this system keeps from us
+    for entry in entries:
+        if entry.startswith(b"VC_HOME="):
+            return os.path.realpath(os.fsdecode(entry[len(b"VC_HOME="):]))
+    return ""
+
+
+def _darwin_environment(pid):
+    """macOS: the environment a process started with (sysctl KERN_PROCARGS2), or None."""
+    try:
+        if not _LIBC:
+            libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+            libc.sysctl.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p,
+                                    ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+            _LIBC.append(libc)
+        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+        size = ctypes.c_size_t(0)
+        if _LIBC[0].sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0:
+            return None
+        buffer = ctypes.create_string_buffer(size.value)
+        if _LIBC[0].sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
+            return None
+        raw = buffer.raw[:size.value]
+    except (OSError, AttributeError, TypeError, ValueError):
+        return None
+    # The count of arguments, the program's path and its padding, the arguments, then the environment.
+    if len(raw) < 4:
+        return None
+    count = struct.unpack_from("i", raw)[0]
+    rest = raw[4:]
+    at = rest.find(b"\0")
+    while 0 <= at < len(rest) and rest[at:at + 1] == b"\0":
+        at += 1
+    if at < 0:
+        return None
+    return [entry for entry in rest[at:].split(b"\0")[count:] if entry]
 
 
 def _sessions_of(home):
@@ -124,8 +192,10 @@ def stop_controllers(tmp):
     That is every controller (or stand-in for one) of the home `tmp`/home that has a pid file. Each is asked to shut
     down, and one still there after a few seconds is killed by its pid. A controller can also be about to appear: a
     hook detaches a worker that starts the controller of its session when it has waited for it, and a hook that has
-    just started one leaves it a moment without a pid file. The test is not over until those are in the list too
-    (a little while only: the worker of another test, run at the same time, would keep this one waiting).
+    just started one leaves it a moment without a pid file. The test is not over until those are in the list too,
+    a little while only. Only this home's are waited for: where the system lets a test read the home a process
+    started with (macOS, Linux), the workers and controllers of tests that run at the same time in other modules are
+    left out, as they have the same command lines and would hold every test to the full while.
 
     A test that starts a controller, itself or through a hook or the `vc` command, calls this before it removes its
     folder, so a full run of the suite leaves none behind.
@@ -150,8 +220,8 @@ def stop_controllers(tmp):
                     pass
         pids = {pid for pid in listed.values() if _alive(pid)}
         pending = time.time() < patience and (
-            _running(hooks, orphans=True)
-            or any(_running(r"controller\.py --session %s( |$)" % re.escape(session))
+            _running(hooks, orphans=True, home=home)
+            or any(_running(r"controller\.py --session %s( |$)" % re.escape(session), home=home)
                    for session in _sessions_of(home) - set(listed)))
         if not pids and not pending:
             return

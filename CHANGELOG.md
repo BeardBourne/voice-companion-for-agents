@@ -7,7 +7,7 @@ voice-companion@voice-companion`, and start a new session.
 
 ### Voice Companion on Windows, and inside WSL
 
-Engine 5d2ffca, protocol 12, as before.
+Engine f8e707c, protocol 12, as before.
 
 - The add-on runs on Windows. The engine's installer (`install.ps1`) brings Python 3.12 and the engine, and the
   plugin's launchers, hooks and `vc` command use that Python and never the Microsoft Store alias. Claude Code
@@ -23,8 +23,19 @@ Engine 5d2ffca, protocol 12, as before.
   WSL's interop), so a WSL session shares the one voice with the Windows sessions; the state, locks, controller
   and voice stay on the Windows side. `vc codex` and `vc dsh` stay in WSL, where the harnesses' hook files are.
   With interop off or no Windows Python, the Linux add-on runs inside WSL as before. See `docs/wsl.md`.
-- Not on Windows yet: Brief (replies are read in full) and the Quick Action. Not yet tried on Windows: hearing
-  a voice, a real microphone in use, Windows 10, and signing in to Claude Code, Codex and DeepSeek Harness.
+- Not on Windows yet: Brief (replies are read in full) and the Quick Action.
+- Heard by ear on a Windows 11 and a Windows 10 PC: Windows's own voices, in English and Japanese, and Piper.
+  Not yet tried on Windows: a harness's reply by ear (each harness's hooks handed one to a stand-in voice, with a
+  stand-in model and no sign-in), signing in to Claude Code, Codex and DeepSeek Harness, and a real microphone in
+  use. On one PC a recording by a desktop program did not show in Windows's microphone privacy records, so the
+  pause may miss some programs.
+
+### A microphone you overrode does not stop speech again
+
+- When you start speech with a key while a microphone is in use (Previous, or Play on a reply kept unheard),
+  speech wins as before, and now that use of the microphone does not stop speech again while it goes on. Before,
+  a busy machine could take it for a new use and cut off the reading you had started. A use that begins after the
+  microphone is free stops speech as ever.
 
 ## 0.2.12
 

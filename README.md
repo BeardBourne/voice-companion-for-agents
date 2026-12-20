@@ -148,8 +148,11 @@ that is missing.
 **What has been tested.** The engine's suite runs in GitHub Actions on Windows's runners (`windows-latest` with
 Python 3.8 and 3.14, and Windows Server 2022 with Python 3.12). The add-on's suite (843 tests in 34 modules)
 passed on a Windows 11 PC with a private home and no sound, with Git for Windows, Windows PowerShell 5.1 and
-Python 3.12; the WSL tests (15) passed on WSL Ubuntu. Not yet tried: hearing a voice on Windows by ear, a real microphone in use, a signed-in
-Claude Code, Codex or DeepSeek Harness on Windows, Windows 10, and WSL shutting down in the middle of a reading.
+Python 3.12; the WSL tests (15) passed on WSL Ubuntu. Heard by ear on a Windows 11 and a Windows 10 PC:
+Windows's own voices, in English and Japanese, and Piper. Not yet tried: a harness's reply by ear on Windows, a
+signed-in Claude Code, Codex or DeepSeek Harness on Windows (their hooks were tried with a stand-in model), a real
+microphone in use (on one PC a recording by a desktop program did not show in Windows's microphone privacy
+records, so the pause may miss some programs), and WSL shutting down in the middle of a reading.
 
 ### Inside WSL
 

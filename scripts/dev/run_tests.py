@@ -457,7 +457,7 @@ def main():
             code = subprocess.run([sys.executable, "-W", "error::ResourceWarning", "-m", "unittest", *names],
                                   cwd=ROOT, env=env).returncode
             sys.exit(code)
-        jobs = max(1, min(len(names), args.jobs or min(8, (os.cpu_count() or 2) - 1)))
+        jobs = max(1, min(len(names), args.jobs or min(8, os.cpu_count() or 2)))
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
             results = list(pool.map(lambda name: run_one(name, env), names))
     finally:

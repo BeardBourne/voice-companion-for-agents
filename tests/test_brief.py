@@ -502,6 +502,9 @@ class HookTest(unittest.TestCase):
         self.recorder = recorder.Recorder(self.dir, SESSION)
         self.addCleanup(base.clean_tmp, self.tmp)
         self.addCleanup(self.recorder.stop)
+        # First of all: a hook's worker still under way once the stand-in is gone would start a real controller,
+        # which would make the folder again after it is removed and stay two minutes.
+        self.addCleanup(helpers.stop_controllers, self.dir)
         base.write_config(self.dir, mode="brief", ladder="updates")
         base.own(self.dir, SESSION)  # Brief is the owner's: a session without the voice pings (build item 4)
         self.transcript = os.path.join(self.dir, "transcript.jsonl")

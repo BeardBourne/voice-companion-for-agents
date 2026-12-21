@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -94,8 +95,12 @@ class Run:
                     if not key.startswith(("CLAUDE_", "VC_"))}
         self.env.update(HOME=os.path.join(self.home, "home"), VC_HOME=os.path.join(self.home, "vc"),
                         CLAUDE_CONFIG_DIR=os.path.join(self.home, "claude"), VC_SAY=self.voice,
-                        VC_SAY_LOG=self.log, VC_MEDIA="0", CLAUDE_CODE_SESSION_ATTENDED="1")
+                        VC_SAY_LOG=self.log, VC_MEDIA="0", CLAUDE_CODE_SESSION_ATTENDED="1",
+                        # A socket whose path would be too long goes to the temporary folder (state.socket_file),
+                        # with a lock file that stays: this run's folder, removed at the end.
+                        TMPDIR=scratch)
         self.steps = 0
+        self.working = []  # the read ends of the pipes of the hooks run since the voice last went quiet
 
     def vc(self, *args):
         done = subprocess.run(["sh", VC, "--session", self.session] + list(args), capture_output=True, text=True,
@@ -104,24 +109,42 @@ class Run:
 
     def hook(self, name, payload):
         payload = dict(payload, session_id=self.session, cwd=self.home, transcript_path=self.transcript)
-        done = subprocess.run(["sh", HOOK, name], input=json.dumps(payload), capture_output=True, text=True,
-                              env=self.env, timeout=60)
+        # The hook hands its work to processes in the background (reply_hook.detach), which keep every handle of
+        # the hook but the standard ones: the end of this pipe that it is given closes once the hook and all of
+        # them are gone. What they start to stay, a controller, gets none of their handles (platforms.spawn_detached).
+        read, write = os.pipe()
+        self.working.append(read)
+        try:
+            done = subprocess.run(["sh", HOOK, name], input=json.dumps(payload), capture_output=True, text=True,
+                                  env=self.env, timeout=60, pass_fds=(write,))
+        finally:
+            os.close(write)
         return done.stdout
 
     def stop(self):
         """Ask the helpers of this home, the playback controller, to leave, so none is left running."""
         self.vc("helpers", "stop")
+        self.forget()
+
+    def forget(self):
+        while self.working:
+            os.close(self.working.pop())
 
     def quiet(self):
         """Wait until the voice has said what it was given."""
-        # A hook hands its work to a process in the background: give it a moment to start the voice.
-        begun = time.time() + 2.5
-        while time.time() < begun and not os.path.exists(self.log):
-            time.sleep(0.1)
+        # First until the hooks and the processes they handed their work to are gone: all of it is with the
+        # controller then, or was dropped.
+        deadline = time.time() + 30
+        while self.working and time.time() < deadline:
+            for end in select.select(self.working, [], [], max(0, deadline - time.time()))[0]:
+                if not os.read(end, 1):  # nothing writes to it: readable means closed
+                    os.close(end)
+                    self.working.remove(end)
+        self.forget()
+        # Then until the controller has said it: nothing plays and nothing waits, twice in a row.
         calm = 0
         deadline = time.time() + 30
-        while time.time() < deadline and calm < 3:
-            time.sleep(0.25)
+        while time.time() < deadline and calm < 2:
             status = self.vc()  # the state
             calm = calm + 1 if re.search(r"playing=False paused=False queue=0", status) or "No playback" in status else 0
 

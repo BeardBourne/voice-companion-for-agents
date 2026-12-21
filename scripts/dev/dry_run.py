@@ -99,6 +99,14 @@ class Run:
                         # A socket whose path would be too long goes to the temporary folder (state.socket_file),
                         # with a lock file that stays: this run's folder, removed at the end.
                         TMPDIR=scratch)
+        if sys.platform != "darwin" and os.name != "nt":
+            # On Linux a voice is there only once a speech engine is installed, and the first-run line waits for one
+            # (start_hook._has_voice): a stand-in eSpeak NG, the stand-in voice, is what this home has installed.
+            engine = os.path.join(self.home, "vc", "engines", "espeak")
+            os.makedirs(engine)
+            with open(os.path.join(engine, "installed.json"), "w", encoding="utf-8") as handle:
+                json.dump({"engine": "espeak"}, handle)
+            self.env["VC_ESPEAK"] = self.voice
         self.steps = 0
         self.working = []  # the read ends of the pipes of the hooks run since the voice last went quiet
 

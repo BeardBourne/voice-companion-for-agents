@@ -32,3 +32,46 @@ jobs:
       # what stands is the stricter of the two old runs.
       - name: Unit tests
         run: /usr/bin/python3 scripts/dev/run_tests.py --jobs 4
+
+  linux:
+    # Linux has no system voice: the tests that need one give their private home a stand-in eSpeak NG.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show the tools
+        run: |
+          cat /etc/os-release
+          /usr/bin/python3 --version
+          rsync --version | head -1
+      - name: The pinned engine is what its record says
+        run: /usr/bin/python3 scripts/release_engine.py --check
+      - name: Unit tests
+        run: /usr/bin/python3 scripts/dev/run_tests.py --jobs 4
+
+  windows:
+    # The add-on carries no Python on Windows (the engine's installer brings its own), so the runner's Python runs
+    # the suite; Git for Windows, on the runner, gives the tests their `sh`.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # The checkout as it is in git, with LF line endings: the engine's record hashes the files' bytes, and the
+      # shell scripts would not run with CRLF.
+      - name: Keep the line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Show the tools
+        run: |
+          [System.Environment]::OSVersion.VersionString
+          python --version
+          sh --version
+      - name: The pinned engine is what its record says
+        run: python scripts/release_engine.py --check
+      - name: Unit tests
+        run: python scripts/dev/run_tests.py --jobs 4

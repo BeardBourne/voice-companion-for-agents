@@ -33,17 +33,14 @@ session, log = sys.argv[1:3]
 state.ensure_dirs()
 path = state.socket_path(session)
 os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-if sys.platform == "win32":
-    # Windows has no Unix sockets: the engine's Windows front ends use a loopback port and a token.
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    platforms.bind_endpoint(server, path)
-else:
+if sys.platform != "win32":
     try:
         os.unlink(path)
     except OSError:
         pass
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(path)
+# The engine's own endpoint: a Unix socket, or on Windows a named pipe with a token, as a controller has.
+server = platforms.endpoint_server(path)
+platforms.bind_endpoint(server, path)
 server.listen(8)
 with open(state.pid_path(session), "w") as handle:
     handle.write(str(os.getpid()))
@@ -51,12 +48,11 @@ open(log + ".ready", "w").close()
 listed = []
 parent = os.getppid()
 while True:
-    ready, _, _ = select.select([server], [], [], 0.05)
-    if not ready:
+    conn = platforms.accept_ready(server, 0.05)
+    if conn is None:
         if os.getppid() != parent:
             break  # the test process that started this stand-in is gone
         continue
-    conn, _ = server.accept()
     data = b""
     while not data.endswith(b"\n"):
         chunk = conn.recv(65536)

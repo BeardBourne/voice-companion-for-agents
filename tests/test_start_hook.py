@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # What these tests reach other than by an import, for scripts/dev/run_tests.py --changed: the `vc` launcher; the hooks
@@ -53,6 +54,22 @@ def run(payload, tmp, config=None, first_run=True, extra_env=None):
         env=env,
         timeout=10,
     )
+
+
+def stand_in_voice(tmp, test):
+    """On Linux a voice is there only once a speech engine is installed (start_hook._has_voice): give the private
+    home a stand-in eSpeak NG, a program that says nothing, so the first-run line is said as on a Mac."""
+    stub = os.path.join(tmp, "espeak-stub")
+    with open(stub, "w", encoding="utf-8") as handle:
+        handle.write("#!/bin/sh\ncat >/dev/null\n")
+    os.chmod(stub, 0o755)
+    engine = os.path.join(tmp, "home", "engines", "espeak")
+    os.makedirs(engine, exist_ok=True)
+    with open(os.path.join(engine, "installed.json"), "w", encoding="utf-8") as handle:
+        json.dump({"engine": "espeak"}, handle)
+    patch = mock.patch.dict(os.environ, VC_ESPEAK=stub)
+    patch.start()
+    test.addCleanup(patch.stop)
 
 
 def output(result):
@@ -401,6 +418,8 @@ class FirstRunTest(unittest.TestCase):
         self.addCleanup(helpers.stop_controllers, self.dir)  # last in, first out: before the folder goes
         self.stand_in = recorder.Recorder(self.dir, "s1")
         self.addCleanup(self.stand_in.stop)
+        if sys.platform != "darwin" and os.name != "nt":
+            stand_in_voice(self.dir, self)
 
     @unittest.skipIf(os.name == "nt", "expects the macOS/Linux first-run wording and Siri advice")
     def test_the_words(self):
@@ -420,7 +439,7 @@ class FirstRunTest(unittest.TestCase):
         self.assertEqual(start_hook.first_line(True, True)[1], words.say("first_run"))
         self.assertEqual(start_hook.first_line(True, False)[1], words.say("first_run.no_keys"))
         # Without PyObjC the line that is shown says how to get the media keys; the voice does not.
-        shown, said = start_hook.first_line(False, True)
+        shown, said = start_hook.first_line(False, True, mac=True)
         self.assertTrue(shown.endswith("Type /vc stop to stop a reading, and /vc to change what is read. "
                                        "For Siri voices and the media keys, run /vc setup once."))
         self.assertNotIn("setup", said)

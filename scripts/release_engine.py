@@ -97,6 +97,27 @@ def executable_files(checkout, commit):
     return found
 
 
+def checked_in_executables():
+    """The files of vendor/ that this checkout's git records as executable, as paths inside vendor/.
+
+    A record pinned on a Mac or Linux has no list of executables, since the file system says there; on Windows,
+    where it cannot, the index of this checkout does.
+    """
+    try:
+        raw = git(ROOT, "ls-files", "-s", "-z", "--", "vendor", binary=True)
+    except Problem:
+        return set()
+    found = set()
+    for entry in raw.split(b"\0"):
+        if not entry or b"\t" not in entry:
+            continue
+        meta, name = entry.split(b"\t", 1)
+        name = name.decode("utf-8", "replace")
+        if meta.split(b" ")[0] == b"100755" and name.startswith("vendor/"):
+            found.add(name[len("vendor/"):])
+    return found
+
+
 def git(checkout, *args, binary=False):
     try:
         done = subprocess.run(["git", "-C", checkout] + list(args), capture_output=True, timeout=120)
@@ -189,7 +210,7 @@ def check(checkout=None):
     executables = None
     if os.name == "nt":
         listed = record.get("executables")
-        executables = {str(name) for name in listed} if isinstance(listed, list) else set()
+        executables = {str(name) for name in listed} if isinstance(listed, list) else checked_in_executables()
     sha, count = digest(VENDOR, executables)
     if sha != record["sha256"] or count != record["files"]:
         raise Problem(

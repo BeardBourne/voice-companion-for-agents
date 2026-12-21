@@ -186,10 +186,35 @@ def _sessions_of(home):
     return {name for name in found if isinstance(name, str) and re.fullmatch(r"[\w.-]+", name)}
 
 
+def _end_watchers(home):
+    """End the command-output watchers of the home `home` the way command_output.stop does, by taking their markers
+    away. A watcher otherwise stays until the process of its agent ends: in a test, the test runner's."""
+    folder = os.path.join(home, "watchers")
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        if name.endswith(".ended"):
+            continue
+        marker = os.path.join(folder, name)
+        try:
+            os.unlink(marker)
+        except FileNotFoundError:
+            pass
+        except OSError:  # Windows keeps a marker a watcher holds open from being taken away: a note beside it ends it
+            try:
+                with open(marker + ".ended", "w", encoding="utf-8") as handle:
+                    handle.write("%d\n" % os.getpid())
+            except OSError:
+                pass
+
+
 def stop_controllers(tmp):
     """Stop what a test started in its home, and wait until the processes are gone.
 
-    That is every controller (or stand-in for one) of the home `tmp`/home that has a pid file. Each is asked to shut
+    That is every command-output watcher of the home `tmp`/home, which a start hook leaves until the test runner
+    ends, and every controller (or stand-in for one) of that home that has a pid file. Each controller is asked to shut
     down, and one still there after a few seconds is killed by its pid. A controller can also be about to appear: a
     hook detaches a worker that starts the controller of its session when it has waited for it, and a hook that has
     just started one leaves it a moment without a pid file. The test is not over until those are in the list too,
@@ -206,6 +231,7 @@ def stop_controllers(tmp):
     patience = time.time() + 2
     deadline = time.time() + 6
     while True:
+        _end_watchers(home)  # at every turn: a watcher makes its marker a moment after it starts
         try:
             names = os.listdir(control)
         except OSError:
